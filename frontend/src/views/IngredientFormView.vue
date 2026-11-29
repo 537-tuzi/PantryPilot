@@ -13,9 +13,12 @@ import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import type { InventoryItem, InventoryUpdateRequest } from '@/types/api'
 import { compareDecimal, isValidDecimal } from '@/utils/decimal'
 import { mapErrorMessage, showErrorToast } from '@/utils/errorMap'
+import { filtersToQuery, queryToFilters } from '@/utils/inventoryQuery'
 
 const route = useRoute()
 const router = useRouter()
+// 只回传已知筛选键：直接带 route.query 会把 /inventory/new?任意参数 原样带进列表页 URL
+const inventoryQuery = filtersToQuery(queryToFilters(route.query))
 const id = computed(() => route.params.id as string | undefined)
 const isEdit = computed(() => Boolean(id.value))
 
@@ -137,13 +140,13 @@ async function onSubmit(event?: Event): Promise<void> {
       const body = buildDiff()
       if (Object.keys(body).length === 1) {
         dirty.value = false
-        router.push({ name: 'inventory' })
+        router.push({ name: 'inventory', query: inventoryQuery })
         return
       }
       await inventoryApi.update(id.value, body)
       ElMessage.success('已保存')
       dirty.value = false
-      router.push({ name: 'inventory' })
+      router.push({ name: 'inventory', query: inventoryQuery })
     } else {
       await inventoryApi.create({
         display_name: name,
@@ -155,7 +158,7 @@ async function onSubmit(event?: Event): Promise<void> {
       })
       ElMessage.success('已新增')
       dirty.value = false
-      router.push({ name: 'inventory' })
+      router.push({ name: 'inventory', query: inventoryQuery })
     }
   } catch (e) {
     const err = e as NormalizedError
@@ -167,7 +170,7 @@ async function onSubmit(event?: Event): Promise<void> {
       } catch (e2) {
         const err2 = e2 as NormalizedError
         if (err2.code === 'RESOURCE_NOT_FOUND') {
-          router.push({ name: 'inventory' })
+          router.push({ name: 'inventory', query: inventoryQuery })
         } else {
           conflict.value = mapErrorMessage(err2)
         }
@@ -181,7 +184,7 @@ async function onSubmit(event?: Event): Promise<void> {
 }
 
 function onCancel(): void {
-  router.push({ name: 'inventory' })
+  router.push({ name: 'inventory', query: inventoryQuery })
 }
 
 defineExpose({ form, onSubmit, dirty, validationError, loadItem })

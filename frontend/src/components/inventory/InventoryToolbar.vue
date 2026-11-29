@@ -11,9 +11,17 @@ const emit = defineEmits<{ change: [filters: InventoryFilters]; create: [] }>()
 const local = reactive<InventoryFilters>({ ...props.modelValue })
 
 // 同步父级 filters（深链注入 name/status 时 toolbar 可见）
+//
+// 必须是"先清后赋"：父级传进来的对象可能**少几个键**（例如从
+// ?name=牛奶&status=expiring 导航到 ?status=expired，name 不再存在）。
+// 只 Object.assign 的话旧键会留在 local 里 —— 工具栏显示的筛选与列表/URL 不一致，
+// 用户动一下工具栏就会把陈旧筛选原样发回去，旧筛选"复活"。
 watch(
   () => props.modelValue,
   (v) => {
+    for (const key of Object.keys(local) as (keyof typeof local)[]) {
+      delete local[key]
+    }
     Object.assign(local, v)
   },
   { deep: true },

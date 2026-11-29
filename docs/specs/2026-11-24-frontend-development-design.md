@@ -244,7 +244,7 @@ export interface ShoppingItem {
 | D14 | InventoryTable 用响应式 div 列表（CSS grid）替代 el-table | jsdom 可测 + NFR-009；功能等价 | 审查 Task 11 |
 | D15 | 日期用 el-input type=date、unit 自由输入替代 el-date-picker/el-select | jsdom 可测；功能等价 | 实现 |
 | D16 | reason 全自动推导（增 add/减 consume/元数据 adjust），无用户选择器 | 契约正确；用户不可 override 为 adjust（minor 延后） | 审查 Minor |
-| D17 | 筛选 query 镜像部分实现（toolbar watch 同步深链；完整 page/query 镜像与创建编辑保留 query 延后） | 深链筛选可见已修；刷新保留筛选 minor 延后 | 审查 #4 |
+| D17 | 筛选 query 镜像已补齐（筛选变化写回 URL、深链四个参数全认、新增/编辑保留筛选）；**分页页码未镜像**仍延后 | 刷新/分享不丢筛选；代价是浏览器后退不撤销筛选（用 replace 避免搜索框防抖塞满历史记录），已作为产品取舍披露 | 审查 #4 + 2026-11-29 补齐 |
 | D18 | preferences/shopping/mealPlans service 签名文件延后 Sprint 2/3 | 类型已冻结（types/api.ts）；本轮仅 4 个 service | spec §4.5 |
 | D19 | 单位预设常量未建；expiring 大数组渲染上限未做；useAsyncState 序号守卫未加 | minor 延后 | 审查 Minor |
 
