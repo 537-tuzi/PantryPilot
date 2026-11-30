@@ -3,7 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { createPinia, setActivePinia } from 'pinia'
 
-vi.mock('@/api/inventory', () => ({ expiring: vi.fn() }))
+vi.mock('@/api/inventory', () => ({ expiring: vi.fn(), get: vi.fn(), update: vi.fn() }))
 import * as api from '@/api/inventory'
 import ExpiryView from '@/views/ExpiryView.vue'
 import type { InventoryItem } from '@/types/api'
@@ -98,4 +98,50 @@ it('查看库存携带 name 筛选', async () => {
   await btn!.trigger('click')
   await flushPromises()
   expect(router.currentRoute.value.query.name).toBe('牛奶')
+})
+
+it('快捷耗尽确认后刷新临期列表', async () => {
+  vi.mocked(api.expiring).mockResolvedValueOnce([item()]).mockResolvedValueOnce([])
+  vi.mocked(api.update).mockResolvedValue(item({ quantity: '0.000', version: 2 }))
+  const { w } = await mountExpiry()
+  const consumeBtn = w.findAll('button').find((b) => b.text() === '耗尽')
+  expect(consumeBtn).toBeDefined()
+  await consumeBtn!.trigger('click')
+  await flushPromises()
+  const confirmBtn = w.findAll('button').find((b) => b.text().includes('确认耗尽'))
+  await confirmBtn!.trigger('click')
+  await flushPromises()
+  expect(api.update).toHaveBeenCalledWith('i1', { expected_version: 1, quantity: '0', reason: 'consume' })
+  expect(api.expiring).toHaveBeenCalledTimes(2)
+})
+
+it('快捷耗尽 404 移除后立即剔除并刷新，错误态重试清空旧列表显示骨架', async () => {
+  let resolveRetry!: (v: InventoryItem[]) => void
+  vi.mocked(api.expiring)
+    .mockResolvedValueOnce([item()])
+    .mockRejectedValueOnce({ code: 'NETWORK_ERROR', message: 'net', requestId: 'r', status: 0 })
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRetry = resolve
+        }),
+    )
+  vi.mocked(api.update).mockRejectedValueOnce({ code: 'RESOURCE_NOT_FOUND', message: 'gone', requestId: 'r', status: 404 })
+
+  const { w } = await mountExpiry()
+  const consumeBtn = w.findAll('button').find((b) => b.text() === '耗尽')
+  await consumeBtn!.trigger('click')
+  await flushPromises()
+  const confirmBtn = w.findAll('button').find((b) => b.text().includes('确认耗尽'))
+  await confirmBtn!.trigger('click')
+  await flushPromises()
+  // 刷新失败进入错误态后点击重试：先清空旧数据，显示骨架而非闪烁陈旧行
+  const retryBtn = w.findAll('button').find((b) => b.text().includes('重试'))
+  expect(retryBtn).toBeDefined()
+  await retryBtn!.trigger('click')
+  await flushPromises()
+  expect(w.findComponent({ name: 'ElSkeleton' }).exists()).toBe(true)
+  resolveRetry([])
+  await flushPromises()
+  expect(w.text()).toContain('暂无临期或过期食材')
 })

@@ -92,3 +92,32 @@ it('InventoryTable 数量为 0 行禁用耗尽', () => {
   const consume = w.findAll('button').find((b) => b.text().includes('耗尽'))
   expect(consume!.attributes('disabled')).toBeDefined()
 })
+
+it('ConsumeDialog 提交中禁用输入与按钮并阻止关闭，401 静默关闭不写内联告警', async () => {
+  let rejectFn!: (err: unknown) => void
+  vi.mocked(api.update).mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        rejectFn = reject
+      }),
+  )
+  const w = mount(ConsumeDialog, { props: { modelValue: true, item: item() } })
+  await flushPromises()
+  const confirm = w.findAll('button').find((b) => b.text().includes('确认耗尽'))
+  await confirm!.trigger('click')
+  await flushPromises()
+
+  // 提交在途：输入框、取消、一键耗尽、确认均禁用，关闭事件被拦截
+  expect(w.find('input').attributes('disabled')).toBeDefined()
+  const cancel = w.findAll('button').find((b) => b.text().includes('取消'))
+  expect(cancel!.attributes('disabled')).toBeDefined()
+  w.findComponent({ name: 'ElDialog' }).vm.$emit('update:modelValue', false)
+  await flushPromises()
+  expect(w.emitted('update:modelValue')).toBeFalsy()
+
+  // 401 返回：关闭对话框且不重复显示内联告警
+  rejectFn({ code: 'UNAUTHENTICATED', message: 'expired', requestId: 'r', status: 401 })
+  await flushPromises()
+  expect(w.emitted('update:modelValue')?.[0]).toEqual([false])
+  expect(w.text()).not.toContain('登录已过期')
+})
