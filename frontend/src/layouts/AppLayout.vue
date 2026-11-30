@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
-import { RouterLink, RouterView, useRouter } from 'vue-router'
+import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { ArrowDown } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 
@@ -8,6 +8,7 @@ import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
 const router = useRouter()
+const route = useRoute()
 
 const navItems = [
   { name: 'home', label: '首页概览' },
@@ -17,6 +18,16 @@ const navItems = [
   { name: 'shopping', label: '采购清单' },
   { name: 'preferences', label: '个人偏好' },
 ]
+
+// 精确按路由名判定高亮：RouterLink 默认前缀匹配会让 "/" 在所有页面常亮。
+const NAV_GROUPS: Record<string, string[]> = {
+  inventory: ['inventory', 'ingredient-form', 'ingredient-edit'],
+  planner: ['planner', 'plan-result'],
+}
+function isNavActive(itemName: string): boolean {
+  const names = NAV_GROUPS[itemName] ?? [itemName]
+  return typeof route.name === 'string' && names.includes(route.name)
+}
 
 onMounted(() => {
   if (auth.token && !auth.user) {
@@ -63,7 +74,7 @@ function onCommand(command: string): void {
           :key="item.name"
           :to="{ name: item.name }"
           class="nav"
-          active-class="nav-active"
+          :class="{ 'nav-active': isNavActive(item.name) }"
         >
           {{ item.label }}
         </RouterLink>
@@ -80,6 +91,7 @@ function onCommand(command: string): void {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 12px;
   background: #fff;
   border-bottom: 1px solid var(--pp-line);
   padding: 14px 24px;
@@ -88,8 +100,14 @@ function onCommand(command: string): void {
   font-size: 18px;
   font-weight: bold;
   color: var(--pp-navy);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .user-trigger {
+  flex-shrink: 0;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -117,6 +135,8 @@ function onCommand(command: string): void {
   color: var(--pp-ink);
   text-decoration: none;
   font-size: 14px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .nav:hover {
   background: #eaf1f8;
@@ -133,10 +153,24 @@ function onCommand(command: string): void {
 @media (max-width: 760px) {
   .body {
     grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
   }
   .sidebar {
     flex-direction: row;
+    align-items: center;
     overflow-x: auto;
+    border-right: none;
+    border-bottom: 1px solid var(--pp-line);
+    padding: 8px 12px;
+  }
+  .header {
+    padding: 12px 16px;
+  }
+  .brand {
+    font-size: 15px;
+  }
+  .main {
+    padding: 16px;
   }
 }
 </style>

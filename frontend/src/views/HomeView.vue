@@ -117,9 +117,14 @@ function daysLabel(item: InventoryItem): string {
 <style scoped>
 .stat-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
   margin-bottom: 8px;
+}
+@media (max-width: 600px) {
+  .stat-cards {
+    grid-template-columns: 1fr;
+  }
 }
 .stat-card {
   background: #fff;

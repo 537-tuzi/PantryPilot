@@ -83,7 +83,7 @@ function goPlanner(): void {
 }
 .expiry-row {
   display: grid;
-  grid-template-columns: 2fr 1fr 1fr 1fr 1fr auto;
+  grid-template-columns: minmax(100px, 1fr) auto auto auto auto auto;
   align-items: center;
   gap: 12px;
   background: #fff;
@@ -91,12 +91,15 @@ function goPlanner(): void {
   border-radius: 8px;
   padding: 12px 16px;
 }
+.expiry-row > :not(.expiry-name) {
+  white-space: nowrap;
+}
 .expiry-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-@media (max-width: 760px) {
+@media (max-width: 960px) {
   .expiry-row {
     grid-template-columns: 1fr 1fr;
   }

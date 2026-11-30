@@ -44,7 +44,7 @@ function isDepleted(item: InventoryItem): boolean {
 }
 .inv-row {
   display: grid;
-  grid-template-columns: 2fr 1fr 1fr 1fr auto;
+  grid-template-columns: minmax(120px, 1fr) minmax(64px, auto) auto auto auto;
   align-items: center;
   gap: 12px;
   background: #fff;
@@ -57,11 +57,17 @@ function isDepleted(item: InventoryItem): boolean {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.inv-qty,
+.inv-status,
+.inv-date,
+.inv-actions {
+  white-space: nowrap;
+}
 .inv-actions {
   display: flex;
   gap: 4px;
 }
-@media (max-width: 760px) {
+@media (max-width: 960px) {
   .inv-row {
     grid-template-columns: 1fr 1fr;
   }
