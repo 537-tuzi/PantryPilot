@@ -228,25 +228,25 @@ export interface ShoppingItem {
 
 | # | 偏差/风险 | 处理 | 依据 |
 |---|---|---|---|
-| D1 | **FR-005 分类 Must 不可实现**：无 category 列/catalog 端点，seed 不写 ingredient_id → 分类筛选 demo 必空 | 静态选项 + 诚实空态提示；**PO 签字部分交付** | DS-06/F22 |
-| D2 | **FR-010 统计与列表口径不一致**：dashboard 过滤 qty>0，列表不过滤 | 首页跳转目标修正（§6 UI-02）+ 显式口径说明 | 批评 G1/T3 |
+| D1 | ~~FR-005 分类 Must 不可实现~~：**已闭环** —— 新增 `GET /inventory/categories`（后端返回真实食材库分类）+ seed 关联 `ingredient_id`，分类筛选接真实后端 | 实测：categories 返回 乳制品/肉类/蔬菜/蛋类，演示数据 6 条全部关联 | PR #19 |
+| D2 | ~~FR-010 统计与列表口径不一致~~：**已闭环** —— dashboard 与列表统一按 `quantity > 0` 统计 | 实测：dashboard.inventory_count = 6 = 列表 total | PR #19 |
 | D3 | 名称长度 03 §5 1~80 vs 后端 1~200 | 创建 80、编辑容忍 200；登记文档同步 | G21 |
 | D4 | **台账 Sprint计划 row3 vs Backlog Sprint 列矛盾**（确认扣减/采购 Sprint1 vs Sprint3） | 以 Backlog+01+README 三源为准；登记待 PO 确认 | F16 |
-| D5 | Backlog "已完成"实指后端，前端全占位 | 本 spec 即前端真实起点 | F2 |
+| D5 | ~~Backlog "已完成"实指后端、前端全占位~~：**已过时** —— 10 个页面均已实现（UI-01~UI-10） | 本 spec 的起点描述已失效 | PR #12/#13/#19 |
 | D6 | 文档"用户时区" vs ADR-0001 应用时区 | 以 ADR-0001 为准（appToday）；登记 | F10 |
 | D7 | 05 §7 confirm 示例缺 meal_plan_ingredient_id（P0） | Sprint 3 实现前必须修文档；types 已冻结正确契约 | F1/ADR-0002 |
 | D8 | 05 §10 认证契约漏 user/is_active | types 以代码为准补全；登记文档同步 | F4 |
 | D9 | 注册密码强度 Unicode vs ASCII 残余差异 | 用 Unicode property escapes 近似 + 登记 | 批评 W3 |
-| D10 | R-08 隐私信任差异 | 前端隐私说明 + AI 关闭入口（Sprint 2）；不宣称"数据不出户" | R-08 |
+| D10 | ~~R-08 隐私信任差异~~：**已闭环** —— 前端隐私说明（明确写出数据会离开本设备）+ 个人偏好里的 AI 关闭入口（设备级） | "不得宣称数据不出户"已有守卫用例（文案里出现该说法即失败） | PR #18/#19 |
 | D11 | 无服务端登出/刷新，token localStorage XSS 可读 | 客户端登出 + 不日志 token + 无 v-html；登记限制 | DS-07 |
 | D12 | Sprint 2 AI 依赖 C 组后端 + 模型选型前置 | 前端 Mock 先行，契约按 06 §4 冻结 | 02 §10 |
 | D13 | jsdom 下 el-form 字段不注册（validate 恒 true） | onSubmit 确定性手动守卫保证提交门禁；IngredientForm 内联 validationError 反馈；auth 表单 el-form 规则兜底生产 UX | 审查 Task 10 |
 | D14 | InventoryTable 用响应式 div 列表（CSS grid）替代 el-table | jsdom 可测 + NFR-009；功能等价 | 审查 Task 11 |
 | D15 | 日期用 el-input type=date、unit 自由输入替代 el-date-picker/el-select | jsdom 可测；功能等价 | 实现 |
 | D16 | reason 全自动推导（增 add/减 consume/元数据 adjust），无用户选择器 | 契约正确；用户不可 override 为 adjust（minor 延后） | 审查 Minor |
-| D17 | 筛选 query 镜像部分实现（toolbar watch 同步深链；完整 page/query 镜像与创建编辑保留 query 延后） | 深链筛选可见已修；刷新保留筛选 minor 延后 | 审查 #4 |
-| D18 | preferences/shopping/mealPlans service 签名文件延后 Sprint 2/3 | 类型已冻结（types/api.ts）；本轮仅 4 个 service | spec §4.5 |
-| D19 | 单位预设常量未建；expiring 大数组渲染上限未做；useAsyncState 序号守卫未加 | minor 延后 | 审查 Minor |
+| D17 | 筛选 query 镜像**已补齐**（筛选写回 URL、深链四参全认、新增/编辑保留筛选）；**分页页码仍未镜像** | 刷新/分享不丢筛选；代价是浏览器后退不撤销筛选（用 replace，避免搜索框防抖塞满历史），已作为产品取舍披露 | PR #17 |
+| D18 | ~~preferences/shopping/mealPlans service 签名文件延后~~：**已实现** | api/ 下已按域拆分 | PR #19 |
+| D19 | ~~单位预设常量未建；expiring 大数组渲染上限未做；useAsyncState 序号守卫未加~~：**三项均已补齐** | 单位预设（只提示不强制、不改写用户输入）；渲染上限 100 条并显式告知未显示条数（统计口径仍按全部条目）；序号守卫照 usePagination 的既有模式 | PR #14/#21 |
 
 ---
 

@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 
 import type { NormalizedError } from '@/api/client'
 import * as inventoryApi from '@/api/inventory'
+import { UNIT_PRESETS } from '@/constants/units'
 import DecimalInput from '@/components/DecimalInput.vue'
 import FourState from '@/components/FourState.vue'
 import PageHeader from '@/components/PageHeader.vue'
@@ -201,6 +202,18 @@ defineExpose({ form, onSubmit, dirty, validationError, loadItem })
         <el-form-item label="单位" required>
           <el-input v-model="form.unit" :disabled="isEdit" maxlength="32" />
           <span v-if="isEdit" class="hint">单位创建后不可修改</span>
+          <!-- 常用单位预设：只做提示，不强制、不改写用户输入（见 constants/units.ts） -->
+          <div v-if="!isEdit" class="unit-presets">
+            <button
+              v-for="preset in UNIT_PRESETS"
+              :key="preset"
+              type="button"
+              class="unit-preset"
+              @click="form.unit = preset"
+            >
+              {{ preset }}
+            </button>
+          </div>
         </el-form-item>
         <el-form-item label="购买日期">
           <el-input v-model="form.purchase_date" type="date" />
@@ -229,6 +242,26 @@ defineExpose({ form, onSubmit, dirty, validationError, loadItem })
 <style scoped>
 .ingredient-form {
   max-width: 560px;
+}
+.unit-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.unit-preset {
+  border: 1px solid var(--pp-line);
+  background: #fff;
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--pp-ink);
+  cursor: pointer;
+}
+.unit-preset:hover {
+  border-color: var(--pp-navy);
+  color: var(--pp-navy);
 }
 .hint {
   color: #64748b;

@@ -21,6 +21,13 @@ const items = computed(() => data.value ?? [])
 const expiredCount = computed(() => items.value.filter((i) => i.status === 'expired').length)
 const expiringCount = computed(() => items.value.filter((i) => i.status === 'expiring').length)
 
+// 渲染上限：/inventory/expiring 返回**裸数组且无分页**，条目多时一次性渲染会拖慢页面
+// （spec D19 登记的延后项）。这里只截断**渲染**，统计口径仍按全部条目计算，
+// 并明确告知还有多少条没显示、到哪里去看全部。
+const MAX_RENDER = 100
+const visibleItems = computed(() => items.value.slice(0, MAX_RENDER))
+const hiddenCount = computed(() => items.value.length - visibleItems.value.length)
+
 const consumeVisible = ref(false)
 const consumeItem = ref<InventoryItem | null>(null)
 
@@ -59,6 +66,10 @@ function onRetry(): void {
   reset()
   void execute()
 }
+function goInventoryAll(): void {
+  // 到库存页看全部临期/过期条目（带上状态筛选，避免用户自己筛）
+  router.push({ name: 'inventory', query: { status: 'expiring' } })
+}
 function goPlanner(): void {
   router.push({ name: 'planner' })
 }
@@ -83,8 +94,19 @@ function goPlanner(): void {
       <div class="expiry-summary">
         已过期 {{ expiredCount }} 项 · 临期 {{ expiringCount }} 项
       </div>
+      <el-alert
+        v-if="hiddenCount > 0"
+        type="info"
+        :closable="false"
+        class="expiry-truncated"
+        :title="`共 ${items.length} 项，此处只显示前 ${MAX_RENDER} 项，还有 ${hiddenCount} 项未显示`"
+      >
+        <el-button size="small" @click="goInventoryAll">
+          到库存页查看全部
+        </el-button>
+      </el-alert>
       <div class="expiry-list">
-        <div v-for="item in items" :key="item.id" class="expiry-row">
+        <div v-for="item in visibleItems" :key="item.id" class="expiry-row">
           <span class="expiry-name" :title="item.display_name">{{ item.display_name }}</span>
           <QuantityText :quantity="item.quantity" :unit="item.unit" />
           <span>{{ item.expiry_date }}</span>
@@ -115,6 +137,9 @@ function goPlanner(): void {
   margin-bottom: 12px;
   color: #64748b;
   font-size: 13px;
+}
+.expiry-truncated {
+  margin-bottom: 12px;
 }
 .expiry-list {
   display: flex;
