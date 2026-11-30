@@ -7,6 +7,7 @@ vi.mock('@/api/dashboard', () => ({ summary: vi.fn() }))
 vi.mock('@/api/inventory', () => ({ expiring: vi.fn() }))
 import * as dash from '@/api/dashboard'
 import * as inv from '@/api/inventory'
+import { useAiSettingsStore } from '@/stores/aiSettings'
 import HomeView from '@/views/HomeView.vue'
 import type { DashboardSummary, InventoryItem } from '@/types/api'
 
@@ -39,6 +40,7 @@ function makeRouter() {
       { path: '/inventory', name: 'inventory', component: { render: () => null } },
       { path: '/inventory/new', name: 'ingredient-form', component: { render: () => null } },
       { path: '/expiry', name: 'expiry', component: { render: () => null } },
+      { path: '/planner', name: 'planner', component: { render: () => null } },
     ],
   })
 }
@@ -90,12 +92,20 @@ it('库存卡注明口径差异', async () => {
   expect(w.text()).toContain('已耗尽')
 })
 
-it('开始规划禁用且 Sprint 2 提示', async () => {
+it('开始规划随 AI 开关联动：开启跳 planner，关闭禁用', async () => {
   vi.mocked(dash.summary).mockResolvedValue(summary)
   vi.mocked(inv.expiring).mockResolvedValue([])
-  const { w } = await mountHome()
+  const { w, router } = await mountHome()
   const btn = w.findAll('button').find((b) => b.text().includes('开始规划'))
-  expect(btn!.attributes('disabled')).toBeDefined()
+  expect(btn!.attributes('disabled')).toBeUndefined()
+  await btn!.trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.name).toBe('planner')
+
+  useAiSettingsStore().setAiEnabled(false)
+  const { w: wDisabled } = await mountHome()
+  const btnDisabled = wDisabled.findAll('button').find((b) => b.text().includes('开始规划'))
+  expect(btnDisabled!.attributes('disabled')).toBeDefined()
 })
 
 it('过期卡跳 expiry', async () => {

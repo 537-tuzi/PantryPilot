@@ -37,7 +37,7 @@ it('隐私说明不得出现"数据不出户"这类不实宣称（R-08）', () =
   expect(text).not.toContain('离线运行')
 })
 
-it('三个 AI 桩页都展示隐私说明', () => {
+it('三个 AI 相关页面都展示隐私说明', () => {
   for (const view of [AiEntryView, PlannerView, PlanResultView]) {
     const w = mount(view)
     expect(w.findComponent({ name: 'AiPrivacyNotice' }).exists()).toBe(true)

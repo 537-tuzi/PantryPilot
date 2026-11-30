@@ -8,11 +8,13 @@ import PageHeader from '@/components/PageHeader.vue'
 import QuantityText from '@/components/QuantityText.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import { useAsyncState } from '@/composables/useAsyncState'
+import { useAiSettingsStore } from '@/stores/aiSettings'
 import type { DashboardSummary, InventoryItem } from '@/types/api'
 import { expiryDayLabel } from '@/utils/appToday'
 import { mapErrorMessage } from '@/utils/errorMap'
 
 const router = useRouter()
+const aiSettings = useAiSettingsStore()
 const summaryState = useAsyncState<DashboardSummary>(() => dashboardApi.summary())
 const expiringState = useAsyncState<InventoryItem[]>(() => inventoryApi.expiring())
 
@@ -74,7 +76,10 @@ function daysLabel(item: InventoryItem): string {
       <el-button @click="router.push({ name: 'expiry' })">
         查看临期
       </el-button>
-      <el-tooltip content="AI 膳食规划将在 Sprint 2 开放" placement="top">
+      <el-button v-if="aiSettings.aiEnabled" @click="router.push({ name: 'planner' })">
+        开始规划
+      </el-button>
+      <el-tooltip v-else content="已在个人偏好中关闭 AI 功能" placement="top">
         <span>
           <el-button disabled>
             开始规划

@@ -12,6 +12,7 @@ import ConsumeDialog from '@/components/inventory/ConsumeDialog.vue'
 import InventoryToolbar from '@/components/inventory/InventoryToolbar.vue'
 import FourState from '@/components/FourState.vue'
 import HomeView from '@/views/HomeView.vue'
+import { useAiSettingsStore } from '@/stores/aiSettings'
 import { appError, clearAppError, setAppError } from '@/utils/appError'
 import type { InventoryItem } from '@/types/api'
 
@@ -102,7 +103,8 @@ it('#6b 分类选项来自后端真实端点（无硬编码）', async () => {
   expect(api.categories).toHaveBeenCalled()
 })
 
-it('#7 首页禁用规划按钮由 span 包裹（tooltip 可显示）', async () => {
+it('#7 首页关闭 AI 时禁用规划按钮由 span 包裹（tooltip 可显示）', async () => {
+  useAiSettingsStore().setAiEnabled(false)
   vi.mocked(dash.summary).mockResolvedValue({ statistics_date: '2026-11-24', inventory_count: 0, expiring_count: 0, expired_count: 0 })
   vi.mocked(api.expiring).mockResolvedValue([])
   const router = createRouter({
@@ -112,6 +114,7 @@ it('#7 首页禁用规划按钮由 span 包裹（tooltip 可显示）', async ()
       { path: '/inventory', name: 'inventory', component: { render: () => null } },
       { path: '/inventory/new', name: 'ingredient-form', component: { render: () => null } },
       { path: '/expiry', name: 'expiry', component: { render: () => null } },
+      { path: '/planner', name: 'planner', component: { render: () => null } },
     ],
   })
   router.push({ name: 'home' })
@@ -119,6 +122,7 @@ it('#7 首页禁用规划按钮由 span 包裹（tooltip 可显示）', async ()
   const w = mount(HomeView, { global: { plugins: [router] } })
   await flushPromises()
   const btn = w.findAll('button').find((b) => b.text().includes('开始规划'))
+  expect(btn!.attributes('disabled')).toBeDefined()
   expect(btn!.element.parentElement?.tagName).toBe('SPAN')
 })
 
