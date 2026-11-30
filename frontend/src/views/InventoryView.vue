@@ -56,7 +56,7 @@ function onConsume(item: InventoryItem): void {
 async function onArchive(item: InventoryItem): Promise<void> {
   const ok = await useConfirm({
     title: '删除食材',
-    message: `删除后「${item.display_name}（${formatQuantityDisplay(item.quantity, item.unit)}）将归档，不再出现在默认列表，流水保留。确认删除？`,
+    message: `删除后「${item.display_name}（${formatQuantityDisplay(item.quantity, item.unit)}）」将归档，不再出现在默认列表，流水保留。确认删除？`,
     type: 'warning',
   })
   if (!ok) {

@@ -77,6 +77,11 @@ function goSourcePlan(): void {
   padding: 0;
 }
 .shop-status {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  justify-self: start;
+  white-space: nowrap;
   font-size: 12px;
   padding: 2px 8px;
   border-radius: 12px;

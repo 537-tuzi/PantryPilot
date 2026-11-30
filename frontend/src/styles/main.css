@@ -36,6 +36,8 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  width: fit-content;
+  justify-self: start;
   padding: 2px 8px;
   border-radius: 12px;
   font-size: 12px;

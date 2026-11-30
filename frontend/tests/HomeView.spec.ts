@@ -112,6 +112,7 @@ it('过期卡跳 expiry', async () => {
   vi.mocked(dash.summary).mockResolvedValue(summary)
   vi.mocked(inv.expiring).mockResolvedValue([])
   const { w, router } = await mountHome()
+  expect(w.text()).toContain('另有 1 项已过期')
   const card = w.findAll('.stat-card').find((c) => c.text().includes('过期'))
   await card!.trigger('click')
   await flushPromises()

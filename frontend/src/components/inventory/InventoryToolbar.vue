@@ -81,12 +81,14 @@ function onArchived(value: boolean): void {
     <el-checkbox :model-value="local.include_archived" @change="onArchived">
       显示已归档
     </el-checkbox>
-    <el-button type="primary" @click="emit('create')">
-      新增食材
-    </el-button>
-    <el-button @click="emit('aiEntry')">
-      AI 录入
-    </el-button>
+    <div class="toolbar-actions">
+      <el-button type="primary" @click="emit('create')">
+        新增食材
+      </el-button>
+      <el-button @click="emit('aiEntry')">
+        AI 录入
+      </el-button>
+    </div>
   </div>
 </template>
 
@@ -97,6 +99,11 @@ function onArchived(value: boolean): void {
   gap: 8px;
   align-items: center;
   margin-bottom: 16px;
+}
+.toolbar-actions {
+  display: inline-flex;
+  gap: 8px;
+  flex-wrap: nowrap;
 }
 .toolbar-search {
   width: 200px;

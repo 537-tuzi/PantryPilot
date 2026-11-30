@@ -156,12 +156,17 @@ function onCommand(command: string): void {
     grid-template-rows: auto 1fr;
   }
   .sidebar {
-    flex-direction: row;
-    align-items: center;
-    overflow-x: auto;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
     border-right: none;
     border-bottom: 1px solid var(--pp-line);
     padding: 8px 12px;
+  }
+  .nav {
+    text-align: center;
+    padding: 7px 6px;
+    font-size: 13px;
   }
   .header {
     padding: 12px 16px;

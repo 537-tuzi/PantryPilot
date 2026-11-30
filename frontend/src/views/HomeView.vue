@@ -99,8 +99,14 @@ function daysLabel(item: InventoryItem): string {
           重试
         </el-button>
       </div>
-      <div v-else-if="expiringCards.length === 0" class="muted">
-        暂无临期食材
+      <div v-else-if="expiringCards.length === 0" class="muted expiring-empty">
+        <span>暂无临期食材</span>
+        <template v-if="(summary?.expired_count ?? 0) > 0">
+          <span>（另有 {{ summary!.expired_count }} 项已过期）</span>
+          <el-button link type="primary" size="small" @click="router.push({ name: 'expiry' })">
+            前往临期管理处理
+          </el-button>
+        </template>
       </div>
       <div v-else>
         <div class="expiring-cards">
@@ -188,5 +194,11 @@ function daysLabel(item: InventoryItem): string {
 }
 .muted {
   color: #64748b;
+}
+.expiring-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 </style>
