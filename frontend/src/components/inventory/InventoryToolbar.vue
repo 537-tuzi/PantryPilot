@@ -6,7 +6,7 @@ import type { InventoryFilters } from '@/api/inventory'
 import type { InventoryStatus } from '@/types/api'
 
 const props = defineProps<{ modelValue: InventoryFilters }>()
-const emit = defineEmits<{ change: [filters: InventoryFilters]; create: [] }>()
+const emit = defineEmits<{ change: [filters: InventoryFilters]; create: []; aiEntry: [] }>()
 
 const local = reactive<InventoryFilters>({ ...props.modelValue })
 
@@ -83,6 +83,9 @@ function onArchived(value: boolean): void {
     </el-checkbox>
     <el-button type="primary" @click="emit('create')">
       新增食材
+    </el-button>
+    <el-button @click="emit('aiEntry')">
+      AI 录入
     </el-button>
   </div>
 </template>

@@ -8,7 +8,18 @@
  * 因此这里**明确说明数据会离开本设备**，并列出发送范围与不发送的内容，
  * 不使用任何"本地处理/数据不出户"的说法。
  */
+import { inject } from 'vue'
+import { routerKey } from 'vue-router'
+
+import { useAiSettingsStore } from '@/stores/aiSettings'
+
 defineProps<{ compact?: boolean }>()
+const aiSettings = useAiSettingsStore()
+const router = inject(routerKey, undefined)
+
+function goPreferences(): void {
+  router?.push({ name: 'preferences' })
+}
 </script>
 
 <template>
@@ -20,11 +31,11 @@ defineProps<{ compact?: boolean }>()
       <p>
         本项目的 AI 功能使用<strong>云端</strong>大模型服务（模型服务商可配置），
         为完成当前任务所必需的食材信息会发送到该服务商。<strong>AI 处理在云端完成，本应用不是纯本地工具。</strong>
-        以下为 AI 功能开放后的数据处理约定。
+        以下为使用 AI 功能时的数据处理约定。
       </p>
       <ul>
         <li>
-          <strong>会发送：</strong>仅当前任务需要的食材名称、数量、单位、到期日与临期状态；
+          <strong>会发送：</strong>当前任务你输入的自然语言描述，或必需的食材名称、数量、单位、到期日与临期状态；
           过敏原与忌口只发送<strong>枚举值</strong>，不发送自由文本备注。
         </li>
         <li>
@@ -37,7 +48,11 @@ defineProps<{ compact?: boolean }>()
       </ul>
       <p v-if="!compact" class="ai-privacy-note">
         详细的数据处理约定见项目文档《AI 技术设计与评测方案》。若你不希望使用 AI 功能，
-        手动录入与临期管理不受影响。
+        可在
+        <el-button link type="primary" size="small" class="ai-privacy-link" @click="goPreferences">
+          个人偏好
+        </el-button>
+        中随时关闭（当前状态：{{ aiSettings.aiEnabled ? '已开启' : '已关闭' }}），手动录入与临期管理不受影响。
       </p>
     </div>
   </el-alert>
@@ -61,5 +76,9 @@ defineProps<{ compact?: boolean }>()
 .ai-privacy-note {
   color: var(--pp-ink);
   opacity: 0.75;
+}
+.ai-privacy-link {
+  padding: 0 2px;
+  vertical-align: baseline;
 }
 </style>

@@ -21,7 +21,7 @@ const navItems = [
 
 // 精确按路由名判定高亮：RouterLink 默认前缀匹配会让 "/" 在所有页面常亮。
 const NAV_GROUPS: Record<string, string[]> = {
-  inventory: ['inventory', 'ingredient-form', 'ingredient-edit'],
+  inventory: ['inventory', 'ingredient-form', 'ingredient-edit', 'ai-entry'],
   planner: ['planner', 'plan-result'],
 }
 function isNavActive(itemName: string): boolean {

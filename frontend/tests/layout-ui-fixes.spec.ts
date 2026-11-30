@@ -23,6 +23,7 @@ function makeRouter() {
           { path: 'inventory', name: 'inventory', component: stub },
           { path: 'inventory/new', name: 'ingredient-form', component: stub },
           { path: 'inventory/:id/edit', name: 'ingredient-edit', component: stub },
+          { path: 'ai-entry', name: 'ai-entry', component: stub },
           { path: 'expiry', name: 'expiry', component: stub },
           { path: 'planner', name: 'planner', component: stub },
           { path: 'plans/:id', name: 'plan-result', component: stub },
@@ -54,7 +55,7 @@ it('侧栏高亮：首页只在 / 高亮', async () => {
 })
 
 it('侧栏高亮：库存相关路由只高亮食材库存，首页不常亮', async () => {
-  for (const p of ['/inventory', '/inventory/new', '/inventory/i1/edit']) {
+  for (const p of ['/inventory', '/inventory/new', '/inventory/i1/edit', '/ai-entry']) {
     expect(await activeLabels(p)).toEqual(['食材库存'])
   }
 })

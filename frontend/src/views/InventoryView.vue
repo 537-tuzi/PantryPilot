@@ -90,7 +90,12 @@ function onRemoved(id: string): void {
 <template>
   <div>
     <PageHeader title="食材库存" description="搜索、分类/状态筛选、分页。耗尽与删除需二次确认并保留流水。" page-id="UI-03" />
-    <InventoryToolbar :model-value="filters" @change="onFilterChange" @create="router.push({ name: 'ingredient-form' })" />
+    <InventoryToolbar
+      :model-value="filters"
+      @change="onFilterChange"
+      @create="router.push({ name: 'ingredient-form' })"
+      @ai-entry="router.push({ name: 'ai-entry' })"
+    />
     <FourState
       :loading="loading && items.length === 0"
       :error="error"
