@@ -1,0 +1,556 @@
+import { beforeEach, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { createPinia, setActivePinia } from 'pinia'
+
+vi.mock('@/api/mealPlans', () => ({ getDetail: vi.fn(), confirm: vi.fn() }))
+vi.mock('@/api/inventory', () => ({ get: vi.fn() }))
+vi.mock('@/api/shopping', () => ({ importFromMealPlan: vi.fn() }))
+
+import * as inventoryApi from '@/api/inventory'
+import * as mealPlansApi from '@/api/mealPlans'
+import * as shoppingApi from '@/api/shopping'
+import ShoppingItemRow from '@/components/shopping/ShoppingItemRow.vue'
+import type { InventoryItem, MealPlanConfirmResult, MealPlanDetail, ShoppingItem } from '@/types/api'
+import { buildConfirmFingerprint, formatShoppingImportMessage, parseRecipeSnapshot, parseRequestConstraints } from '@/utils/mealPlanSnapshot'
+import PlanResultView from '@/views/PlanResultView.vue'
+
+const PLAN_A = '11111111-1111-4111-8111-111111111111'
+const PLAN_B = '22222222-2222-4222-8222-222222222222'
+const ING_1 = '33333333-3333-4333-8333-333333333331'
+const ING_2 = '33333333-3333-4333-8333-333333333332'
+const ING_3 = '33333333-3333-4333-8333-333333333333'
+const INV_EGG = '44444444-4444-4444-8444-444444444441'
+const INV_TOMATO = '44444444-4444-4444-8444-444444444442'
+
+function stockItem(over: Partial<InventoryItem> = {}): InventoryItem {
+  return {
+    id: INV_EGG,
+    ingredient_id: null,
+    display_name: '鸡蛋',
+    quantity: '6.000',
+    unit: '个',
+    purchase_date: '2026-11-28',
+    expiry_date: '2026-12-03',
+    storage_location: '冷藏',
+    status: 'normal',
+    version: 1,
+    archived_at: null,
+    created_at: '2026-11-28T00:00:00Z',
+    updated_at: '2026-11-28T00:00:00Z',
+    ...over,
+  }
+}
+
+function makePlan(over: Partial<MealPlanDetail> = {}): MealPlanDetail {
+  return {
+    id: PLAN_A,
+    plan_date: '2026-11-30',
+    title: '周日晚餐方案',
+    request_constraints: { servings: 2, max_cooking_minutes: 30, use_expiring_first: true, allergens: ['花生'] },
+    status: 'draft',
+    ai_provider: 'manual',
+    confirmed_at: null,
+    created_at: '2026-11-30T00:00:00Z',
+    updated_at: '2026-11-30T00:00:00Z',
+    items: [
+      {
+        id: 'item-1',
+        recipe_id: 'rec-1',
+        recipe_snapshot: {
+          name: '番茄炒蛋',
+          steps: ['打散鸡蛋', '番茄切块翻炒出汁'],
+        },
+        sort_order: 1,
+        recipe: {
+          id: 'rec-1',
+          user_id: null,
+          name: '番茄炒蛋',
+          description: '家常快手菜',
+          servings: 2,
+          estimated_minutes: 15,
+          source_type: 'manual',
+        },
+        ingredients: [
+          {
+            id: ING_1,
+            inventory_item_id: INV_EGG,
+            display_name: '鸡蛋',
+            required_quantity: '2.000',
+            actual_quantity: null,
+            unit: '个',
+            is_missing: false,
+          },
+          {
+            id: ING_2,
+            inventory_item_id: null,
+            display_name: '葱花',
+            required_quantity: '10.000',
+            actual_quantity: null,
+            unit: 'g',
+            is_missing: true,
+          },
+        ],
+      },
+    ],
+    ...over,
+  }
+}
+
+function makeRouter() {
+  return createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/', name: 'home', component: { render: () => null } },
+      { path: '/shopping', name: 'shopping', component: { render: () => null } },
+      { path: '/plans/:id', name: 'plan-result', component: PlanResultView },
+    ],
+  })
+}
+
+async function mountPlan(id: string = PLAN_A) {
+  const router = makeRouter()
+  router.push(`/plans/${id}`)
+  await router.isReady()
+  const w = mount(PlanResultView, { global: { plugins: [router] } })
+  await flushPromises()
+  return { w, router }
+}
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.clearAllMocks()
+  vi.mocked(inventoryApi.get).mockResolvedValue(stockItem())
+})
+
+it('工具函数：安全解析快照与约束、1:1 幂等指纹、4 种导入文案', () => {
+  expect(parseRecipeSnapshot(null).steps).toEqual([])
+  expect(parseRecipeSnapshot({ name: ' 蛋汤 ', steps: ['烧水', 123, ''] })).toMatchObject({
+    name: '蛋汤',
+    steps: ['烧水'],
+  })
+  const chips = parseRequestConstraints({ servings: 2, use_expiring_first: true, allergens: ['花生', '海鲜'] })
+  expect(chips).toContainEqual({ key: 'servings', label: '用餐人数', value: '2 人' })
+  expect(chips).toContainEqual({ key: 'use_expiring_first', label: '优先消耗临期', value: '是' })
+  expect(chips).toContainEqual({ key: 'allergens', label: '过敏原', value: '花生、海鲜' })
+
+  const fp1 = buildConfirmFingerprint(PLAN_A, [
+    { meal_plan_ingredient_id: ING_2, inventory_item_id: INV_TOMATO, actual_quantity: '1.5', unit: 'g' },
+    { meal_plan_ingredient_id: ING_1, inventory_item_id: INV_EGG, actual_quantity: '2', unit: '个' },
+  ])
+  const fp2 = buildConfirmFingerprint(PLAN_A.toUpperCase(), [
+    { meal_plan_ingredient_id: ING_1, inventory_item_id: INV_EGG, actual_quantity: '2.000', unit: '个' },
+    { meal_plan_ingredient_id: ING_2, inventory_item_id: INV_TOMATO, actual_quantity: '1.500', unit: 'g' },
+  ])
+  expect(fp1).toBe(fp2)
+
+  expect(formatShoppingImportMessage({ meal_plan_id: PLAN_A, created_count: 2, skipped_count: 1 })).toContain('新增 2 项')
+  expect(formatShoppingImportMessage({ meal_plan_id: PLAN_A, created_count: 0, skipped_count: 3 })).toContain('均已在采购清单中')
+  expect(formatShoppingImportMessage({ meal_plan_id: PLAN_A, created_count: 0, skipped_count: 0 })).toContain('没有需要补充')
+})
+
+it('非法 UUID 直接展示友好提示且不发请求', async () => {
+  const { w } = await mountPlan('not-a-uuid')
+  expect(mealPlansApi.getDetail).not.toHaveBeenCalled()
+  expect(w.text()).toContain('计划标识无效')
+})
+
+it('草稿态渲染菜谱/步骤/实时库存，确认扣减经二次确认带 meal_plan_ingredient_id 与 Idempotency-Key', async () => {
+  vi.mocked(mealPlansApi.getDetail)
+    .mockResolvedValueOnce(makePlan())
+    .mockResolvedValueOnce(makePlan({ status: 'confirmed', confirmed_at: '2026-11-30T01:05:00Z' }))
+  const confirmResp: MealPlanConfirmResult = {
+    meal_plan_id: PLAN_A,
+    status: 'confirmed',
+    confirmed_at: '2026-11-30T01:05:00Z',
+    deducted: [{ inventory_item_id: INV_EGG, delta_quantity: '-2.000', unit: '个' }],
+    missing: [{ meal_plan_ingredient_id: ING_2, display_name: '葱花', required_quantity: '10.000', actual_quantity: null, unit: 'g' }],
+  }
+  vi.mocked(mealPlansApi.confirm).mockResolvedValue(confirmResp)
+
+  const { w } = await mountPlan()
+  expect(w.text()).toContain('当前为建议草稿')
+  expect(w.text()).toContain('番茄炒蛋')
+  expect(w.text()).toContain('打散鸡蛋')
+  expect(w.text()).toContain('当前库存：6个')
+  expect(w.text()).toContain('未绑定库存')
+
+  const openBtn = w.findAll('button').find((b) => b.text().includes('确认用量并扣减库存'))
+  await openBtn!.trigger('click')
+  await flushPromises()
+  expect(w.text()).toContain('确认扣减库存')
+  expect(w.text()).toContain('2个')
+
+  const okBtn = w.findAll('button').find((b) => b.text() === '确认扣减')
+  await okBtn!.trigger('click')
+  await flushPromises()
+
+  expect(mealPlansApi.confirm).toHaveBeenCalledTimes(1)
+  const [calledPlanId, payload, key] = vi.mocked(mealPlansApi.confirm).mock.calls[0]
+  expect(calledPlanId).toBe(PLAN_A)
+  expect(payload).toEqual({
+    items: [
+      {
+        meal_plan_ingredient_id: ING_1,
+        inventory_item_id: INV_EGG,
+        actual_quantity: '2.000',
+        unit: '个',
+      },
+    ],
+  })
+  expect(key).toMatch(/^[0-9a-f-]{36}$/)
+  expect(w.text()).toContain('计划已确认')
+  expect(w.text()).toContain('2026-11-30 09:05')
+})
+
+it('确认 200 后后台 getDetail 刷新失败时，保留已确认结果且只展示非破坏性警告', async () => {
+  vi.mocked(mealPlansApi.getDetail)
+    .mockResolvedValueOnce(makePlan())
+    .mockRejectedValueOnce({ code: 'NETWORK_ERROR', message: 'net', requestId: 'r1', status: 0 })
+  vi.mocked(mealPlansApi.confirm).mockResolvedValue({
+    meal_plan_id: PLAN_A,
+    status: 'confirmed',
+    confirmed_at: '2026-11-30T01:05:00Z',
+    deducted: [{ inventory_item_id: INV_EGG, delta_quantity: '-2.000', unit: '个' }],
+    missing: [],
+  })
+
+  const { w } = await mountPlan()
+  await w.findAll('button').find((b) => b.text().includes('确认用量并扣减库存'))!.trigger('click')
+  await flushPromises()
+  await w.findAll('button').find((b) => b.text() === '确认扣减')!.trigger('click')
+  await flushPromises()
+
+  expect(w.text()).toContain('计划已确认')
+  expect(w.text()).toContain('库存扣减已成功，但刷新最新详情失败')
+})
+
+it('同内容网络失败重试复用同一 Idempotency-Key；修改用量后轮换新 Key', async () => {
+  vi.mocked(mealPlansApi.getDetail).mockResolvedValue(makePlan())
+  vi.mocked(mealPlansApi.confirm).mockRejectedValue({
+    code: 'NETWORK_ERROR',
+    message: 'timeout',
+    requestId: 'req-net',
+    status: 0,
+  })
+
+  const { w } = await mountPlan()
+  // 第一次确认
+  await w.findAll('button').find((b) => b.text().includes('确认用量并扣减库存'))!.trigger('click')
+  await flushPromises()
+  await w.findAll('button').find((b) => b.text() === '确认扣减')!.trigger('click')
+  await flushPromises()
+  expect(w.text()).toContain('req-net')
+
+  // 原样重试 → 同一个 Idempotency-Key
+  await w.findAll('button').find((b) => b.text().includes('确认用量并扣减库存'))!.trigger('click')
+  await flushPromises()
+  await w.findAll('button').find((b) => b.text() === '确认扣减')!.trigger('click')
+  await flushPromises()
+
+  const key1 = vi.mocked(mealPlansApi.confirm).mock.calls[0][2]
+  const key2 = vi.mocked(mealPlansApi.confirm).mock.calls[1][2]
+  expect(key2).toBe(key1)
+
+  // 修改数量 → 轮换新 Key
+  await w.find('input[inputmode="decimal"]').setValue('3')
+  await flushPromises()
+  await w.findAll('button').find((b) => b.text().includes('确认用量并扣减库存'))!.trigger('click')
+  await flushPromises()
+  await w.findAll('button').find((b) => b.text() === '确认扣减')!.trigger('click')
+  await flushPromises()
+
+  const key3 = vi.mocked(mealPlansApi.confirm).mock.calls[2][2]
+  expect(key3).not.toBe(key1)
+})
+
+it('拦截空 ai_provider、404 已归档批次与单位不一致批次', async () => {
+  // 1) 空 ai_provider
+  vi.mocked(mealPlansApi.getDetail).mockResolvedValueOnce(makePlan({ ai_provider: '   ' }))
+  const { w: w1 } = await mountPlan()
+  expect(w1.text()).toContain('ai_provider')
+  expect(w1.findAll('button').find((b) => b.text().includes('确认用量并扣减库存'))!.attributes('disabled')).toBeDefined()
+
+  // 2) 单位不一致（库存 盒 vs 计划 个）
+  vi.mocked(mealPlansApi.getDetail).mockResolvedValueOnce(makePlan())
+  vi.mocked(inventoryApi.get).mockResolvedValueOnce(stockItem({ unit: '盒' }))
+  const { w: w2 } = await mountPlan()
+  expect(w2.text()).toContain('单位不一致')
+  expect(w2.findAll('button').find((b) => b.text().includes('确认用量并扣减库存'))!.attributes('disabled')).toBeDefined()
+
+  // 3) 404 批次（自动取消勾选且确认按钮禁用）
+  vi.mocked(mealPlansApi.getDetail).mockResolvedValueOnce(makePlan())
+  vi.mocked(inventoryApi.get).mockRejectedValueOnce({ code: 'RESOURCE_NOT_FOUND', message: 'gone', requestId: '', status: 404 })
+  const { w: w3 } = await mountPlan()
+  expect(w3.text()).toContain('批次不存在或已归档')
+  expect(w3.findAll('button').find((b) => b.text().includes('确认用量并扣减库存'))!.attributes('disabled')).toBeDefined()
+})
+
+it('跨菜品同名共用批次展示合并扣减提示与弹窗合并区，409 INSUFFICIENT_STOCK 关框保输入并刷新库存', async () => {
+  const sharedPlan = makePlan({
+    items: [
+      {
+        id: 'd1',
+        recipe_id: null,
+        recipe_snapshot: { name: '番茄炒蛋' },
+        sort_order: 1,
+        recipe: null,
+        ingredients: [
+          { id: ING_1, inventory_item_id: INV_EGG, display_name: '鸡蛋', required_quantity: '2.000', actual_quantity: null, unit: '个', is_missing: false },
+        ],
+      },
+      {
+        id: 'd2',
+        recipe_id: null,
+        recipe_snapshot: { name: '紫菜蛋花汤' },
+        sort_order: 2,
+        recipe: null,
+        ingredients: [
+          { id: ING_3, inventory_item_id: INV_EGG, display_name: '鸡蛋', required_quantity: '3.000', actual_quantity: null, unit: '个', is_missing: false },
+        ],
+      },
+    ],
+  })
+  vi.mocked(mealPlansApi.getDetail).mockResolvedValue(sharedPlan)
+  vi.mocked(inventoryApi.get)
+    .mockResolvedValueOnce(stockItem({ quantity: '6.000' }))
+    .mockResolvedValueOnce(stockItem({ quantity: '4.000' }))
+  vi.mocked(mealPlansApi.confirm).mockRejectedValueOnce({
+    code: 'INSUFFICIENT_STOCK',
+    message: 'Insufficient stock',
+    requestId: 'req-409',
+    status: 409,
+  })
+
+  const { w } = await mountPlan()
+  expect(w.text()).toContain('跨菜品合并扣减')
+  expect(w.text()).toContain('预计扣减：5个')
+
+  // 修改第一行用量验证 409 后输入保留
+  const qtyInputs = w.findAll('input[inputmode="decimal"]')
+  await qtyInputs[0].setValue('2.5')
+  await flushPromises()
+  expect(w.text()).toContain('预计扣减：5.5个')
+
+  await w.findAll('button').find((b) => b.text().includes('确认用量并扣减库存'))!.trigger('click')
+  await flushPromises()
+  expect(w.text()).toContain('按库存批次合并扣减')
+
+  await w.findAll('button').find((b) => b.text() === '确认扣减')!.trigger('click')
+  await flushPromises()
+
+  expect(w.text()).toContain('库存不足')
+  expect(w.text()).toContain('req-409')
+  expect((w.findAll('input[inputmode="decimal"]')[0].element as HTMLInputElement).value).toBe('2.5')
+  expect(inventoryApi.get).toHaveBeenCalledTimes(2)
+  expect(mealPlansApi.confirm).toHaveBeenCalledTimes(1)
+})
+
+it('409 STATE_CONFLICT 若服务端已确认则同步为已确认态', async () => {
+  vi.mocked(mealPlansApi.getDetail)
+    .mockResolvedValueOnce(makePlan())
+    .mockResolvedValueOnce(makePlan({ status: 'confirmed', confirmed_at: '2026-11-30T01:10:00Z' }))
+  vi.mocked(mealPlansApi.confirm).mockRejectedValueOnce({
+    code: 'STATE_CONFLICT',
+    message: 'Meal plan was already confirmed',
+    requestId: 'req-c',
+    status: 409,
+  })
+
+  const { w } = await mountPlan()
+  await w.findAll('button').find((b) => b.text().includes('确认用量并扣减库存'))!.trigger('click')
+  await flushPromises()
+  await w.findAll('button').find((b) => b.text() === '确认扣减')!.trigger('click')
+  await flushPromises()
+
+  expect(w.text()).toContain('计划已确认')
+})
+
+it('已确认计划支持将缺失食材导入采购清单且可重复触发', async () => {
+  vi.mocked(mealPlansApi.getDetail).mockResolvedValue(
+    makePlan({
+      status: 'confirmed',
+      confirmed_at: '2026-11-30T01:05:00Z',
+    }),
+  )
+  vi.mocked(shoppingApi.importFromMealPlan)
+    .mockResolvedValueOnce({ meal_plan_id: PLAN_A, created_count: 1, skipped_count: 0 })
+    .mockResolvedValueOnce({ meal_plan_id: PLAN_A, created_count: 0, skipped_count: 1 })
+
+  const { w } = await mountPlan()
+  const importBtn = w.findAll('button').find((b) => b.text().includes('将缺失食材加入采购清单'))
+  expect(importBtn).toBeDefined()
+  await importBtn!.trigger('click')
+  await flushPromises()
+  expect(shoppingApi.importFromMealPlan).toHaveBeenCalledWith(PLAN_A)
+  expect(w.text()).toContain('已新增 1 项到采购清单')
+
+  // 不永久禁用，再次点击展示已跳过提示
+  await importBtn!.trigger('click')
+  await flushPromises()
+  expect(w.text()).toContain('缺失食材均已在采购清单中')
+})
+
+it('路由从 PLAN_A 切到 PLAN_B 时彻底重置并加载新计划', async () => {
+  vi.mocked(mealPlansApi.getDetail)
+    .mockResolvedValueOnce(makePlan({ id: PLAN_A, title: '计划甲' }))
+    .mockResolvedValueOnce(makePlan({ id: PLAN_B, title: '计划乙', status: 'confirmed', confirmed_at: '2026-11-30T02:00:00Z' }))
+
+  const { w, router } = await mountPlan(PLAN_A)
+  expect(w.text()).toContain('计划甲')
+
+  await router.push(`/plans/${PLAN_B}`)
+  await flushPromises()
+  expect(w.text()).toContain('计划乙')
+  expect(w.text()).toContain('计划已确认')
+  expect(mealPlansApi.getDetail).toHaveBeenCalledWith(PLAN_B)
+})
+
+it('ShoppingItemRow 展示来自膳食计划回链并跳转 UI-08', async () => {
+  const router = makeRouter()
+  router.push('/shopping')
+  await router.isReady()
+  const shopItem: ShoppingItem = {
+    id: 's-1',
+    display_name: '葱花',
+    ingredient_id: null,
+    quantity: '10.000',
+    unit: 'g',
+    status: 'pending',
+    source_meal_plan_id: PLAN_A,
+    created_at: '2026-11-30T00:00:00Z',
+    updated_at: '2026-11-30T00:00:00Z',
+  }
+  const w = mount(ShoppingItemRow, { props: { item: shopItem }, global: { plugins: [router] } })
+  const linkBtn = w.findAll('button').find((b) => b.text().includes('来自膳食计划'))
+  expect(linkBtn).toBeDefined()
+  await linkBtn!.trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.fullPath).toBe(`/plans/${PLAN_A}`)
+})
+
+it('S1 竞态守卫：PLAN_A 确认与后台刷新在途切到 PLAN_B 时绝不污染 PLAN_B', async () => {
+  let resolveConfirmA!: (v: MealPlanConfirmResult) => void
+  vi.mocked(mealPlansApi.getDetail)
+    .mockResolvedValueOnce(makePlan({ id: PLAN_A, title: '计划甲' }))
+    .mockResolvedValueOnce(makePlan({ id: PLAN_B, title: '计划乙', status: 'draft' }))
+  vi.mocked(mealPlansApi.confirm).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolveConfirmA = resolve
+      }),
+  )
+
+  const { w, router } = await mountPlan(PLAN_A)
+  await w.findAll('button').find((b) => b.text().includes('确认用量并扣减库存'))!.trigger('click')
+  await flushPromises()
+  await w.findAll('button').find((b) => b.text() === '确认扣减')!.trigger('click')
+  await flushPromises()
+
+  // 确认在途切到 PLAN_B
+  await router.push(`/plans/${PLAN_B}`)
+  await flushPromises()
+  expect(w.text()).toContain('计划乙')
+
+  // 旧请求 resolve，不得污染 PLAN_B 为已确认
+  resolveConfirmA({
+    meal_plan_id: PLAN_A,
+    status: 'confirmed',
+    confirmed_at: '2026-11-30T01:05:00Z',
+    deducted: [{ inventory_item_id: INV_EGG, delta_quantity: '-2.000', unit: '个' }],
+    missing: [],
+  })
+  await flushPromises()
+  expect(w.text()).toContain('计划乙')
+  expect(w.text()).toContain('当前为建议草稿')
+  expect(w.text()).not.toContain('计划已确认')
+})
+
+it('409 STATE_CONFLICT 仍为草稿时轮换 Idempotency-Key 并展示 requestId；部分扣减展示缺口', async () => {
+  vi.mocked(mealPlansApi.getDetail)
+    .mockResolvedValueOnce(makePlan())
+    .mockResolvedValueOnce(makePlan())
+    .mockResolvedValueOnce(
+      makePlan({
+        status: 'confirmed',
+        confirmed_at: '2026-11-30T01:15:00Z',
+        items: [
+          {
+            ...makePlan().items[0],
+            ingredients: [
+              { id: ING_1, inventory_item_id: INV_EGG, display_name: '鸡蛋', required_quantity: '2.000', actual_quantity: '1.000', unit: '个', is_missing: true },
+            ],
+          },
+        ],
+      }),
+    )
+  vi.mocked(mealPlansApi.confirm)
+    .mockRejectedValueOnce({ code: 'STATE_CONFLICT', message: 'archived', requestId: 'req-sc', status: 409 })
+    .mockResolvedValueOnce({
+      meal_plan_id: PLAN_A,
+      status: 'confirmed',
+      confirmed_at: '2026-11-30T01:15:00Z',
+      deducted: [{ inventory_item_id: INV_EGG, delta_quantity: '-1.000', unit: '个' }],
+      missing: [{ meal_plan_ingredient_id: ING_1, display_name: '鸡蛋', required_quantity: '2.000', actual_quantity: '1.000', unit: '个' }],
+    })
+
+  const { w } = await mountPlan()
+  await w.find('input[inputmode="decimal"]').setValue('1')
+  await flushPromises()
+  await w.findAll('button').find((b) => b.text().includes('确认用量并扣减库存'))!.trigger('click')
+  await flushPromises()
+  await w.findAll('button').find((b) => b.text() === '确认扣减')!.trigger('click')
+  await flushPromises()
+  expect(w.text()).toContain('req-sc')
+
+  // 再次提交 → 必须轮换新 Idempotency-Key，且确认后展示缺口 1个
+  await w.findAll('button').find((b) => b.text().includes('确认用量并扣减库存'))!.trigger('click')
+  await flushPromises()
+  await w.findAll('button').find((b) => b.text() === '确认扣减')!.trigger('click')
+  await flushPromises()
+
+  expect(vi.mocked(mealPlansApi.confirm).mock.calls[1][2]).not.toBe(
+    vi.mocked(mealPlansApi.confirm).mock.calls[0][2],
+  )
+  expect(w.text()).toContain('缺 1个')
+})
+
+it('非法数量阻止确认，401 静默不重复报错，导入失败展示 requestId，取消确认不发请求', async () => {
+  vi.mocked(mealPlansApi.getDetail).mockResolvedValue(makePlan())
+  const { w } = await mountPlan()
+
+  // 非法数量 0 与 4 位小数均阻止打开确认框
+  const input = w.find('input[inputmode="decimal"]')
+  await input.setValue('0')
+  await flushPromises()
+  expect(w.findAll('button').find((b) => b.text().includes('确认用量并扣减库存'))!.attributes('disabled')).toBeDefined()
+
+  await input.setValue('1.2345')
+  await flushPromises()
+  expect(w.findAll('button').find((b) => b.text().includes('确认用量并扣减库存'))!.attributes('disabled')).toBeDefined()
+
+  // 恢复合法值，点取消不发请求
+  await input.setValue('2')
+  await flushPromises()
+  await w.findAll('button').find((b) => b.text().includes('确认用量并扣减库存'))!.trigger('click')
+  await flushPromises()
+  await w.findAll('button').find((b) => b.text() === '取消')!.trigger('click')
+  await flushPromises()
+  expect(mealPlansApi.confirm).not.toHaveBeenCalled()
+
+  // 401 静默退出不渲染登录已过期内联告警
+  vi.mocked(mealPlansApi.confirm).mockRejectedValueOnce({ code: 'UNAUTHENTICATED', message: 'expired', requestId: 'r401', status: 401 })
+  await w.findAll('button').find((b) => b.text().includes('确认用量并扣减库存'))!.trigger('click')
+  await flushPromises()
+  await w.findAll('button').find((b) => b.text() === '确认扣减')!.trigger('click')
+  await flushPromises()
+  expect(w.text()).not.toContain('登录已过期')
+
+  // 导入失败展示 requestId
+  vi.mocked(mealPlansApi.getDetail).mockResolvedValueOnce(makePlan({ status: 'confirmed', confirmed_at: '2026-11-30T01:05:00Z' }))
+  vi.mocked(shoppingApi.importFromMealPlan).mockRejectedValueOnce({ code: 'INTERNAL_SERVER_ERROR', message: 'boom', requestId: 'req-imp', status: 500 })
+  const { w: w2 } = await mountPlan()
+  await w2.findAll('button').find((b) => b.text().includes('将缺失食材加入采购清单'))!.trigger('click')
+  await flushPromises()
+  expect(w2.text()).toContain('req-imp')
+})

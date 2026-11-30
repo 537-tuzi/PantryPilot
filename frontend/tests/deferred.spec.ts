@@ -6,20 +6,18 @@ vi.mock('@/api/inventory', () => ({ expiring: vi.fn(), list: vi.fn(), get: vi.fn
 import * as api from '@/api/inventory'
 import AiEntryView from '@/views/AiEntryView.vue'
 import PlannerView from '@/views/PlannerView.vue'
-import PlanResultView from '@/views/PlanResultView.vue'
 
 function makeRouter() {
   return createRouter({
     history: createMemoryHistory(),
     routes: [
       { path: '/', name: 'home', component: { render: () => null } },
-      { path: '/plans/:id', name: 'plan-result', component: PlanResultView },
     ],
   })
 }
 
-it('AI 三桩渲染 Sprint 2 未开放且不调任何 API', async () => {
-  for (const C of [AiEntryView, PlannerView, PlanResultView]) {
+it('剩余两处 AI 桩页渲染 Sprint 2 未开放且不调任何 API', async () => {
+  for (const C of [AiEntryView, PlannerView]) {
     const router = makeRouter()
     router.push('/')
     await router.isReady()
