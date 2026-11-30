@@ -48,7 +48,24 @@ const noChange = computed(
 )
 
 function deplete(): void {
+  if (submitting.value) {
+    return
+  }
   target.value = '0'
+}
+
+function onUpdateVisible(value: boolean): void {
+  if (!value && submitting.value) {
+    return
+  }
+  emit('update:modelValue', value)
+}
+
+function onCancel(): void {
+  if (submitting.value) {
+    return
+  }
+  emit('update:modelValue', false)
 }
 
 async function onConfirm(): Promise<void> {
@@ -76,19 +93,24 @@ async function onConfirm(): Promise<void> {
       quantity: target.value,
       reason: 'consume',
     })
+    currentItem.value = updated
     ElMessage.success('已更新库存')
     emit('confirmed', updated)
     emit('update:modelValue', false)
   } catch (e) {
     const err = e as NormalizedError
-    if (err.code === 'STATE_CONFLICT') {
+    if (err.code === 'UNAUTHENTICATED') {
+      emit('update:modelValue', false)
+    } else if (err.code === 'STATE_CONFLICT') {
       try {
         const fresh = await inventoryApi.get(it.id)
         currentItem.value = fresh
         conflict.value = '该食材已被其他操作修改，请核对最新数量后重试'
       } catch (e2) {
         const err2 = e2 as NormalizedError
-        if (err2.code === 'RESOURCE_NOT_FOUND') {
+        if (err2.code === 'UNAUTHENTICATED') {
+          emit('update:modelValue', false)
+        } else if (err2.code === 'RESOURCE_NOT_FOUND') {
           emit('removed', it.id)
           emit('update:modelValue', false)
         } else {
@@ -111,8 +133,11 @@ async function onConfirm(): Promise<void> {
   <el-dialog
     :model-value="modelValue"
     title="耗尽食材"
-    width="420px"
-    @update:model-value="emit('update:modelValue', $event)"
+    width="min(420px, 92vw)"
+    :close-on-click-modal="!submitting"
+    :close-on-press-escape="!submitting"
+    :show-close="!submitting"
+    @update:model-value="onUpdateVisible"
   >
     <div v-if="currentItem" class="consume-body">
       <p class="consume-name">
@@ -120,19 +145,19 @@ async function onConfirm(): Promise<void> {
       </p>
       <p>当前数量：<QuantityText :quantity="currentItem.quantity" :unit="currentItem.unit" /></p>
       <p class="consume-target">
-        目标数量：
-        <DecimalInput v-model="target" />
-        <el-button size="small" @click="deplete">
+        <span class="consume-label">目标数量：</span>
+        <DecimalInput v-model="target" :disabled="submitting" />
+        <el-button size="small" :disabled="submitting" @click="deplete">
           一键耗尽
         </el-button>
       </p>
       <el-alert v-if="conflict" type="warning" :title="conflict" :closable="false" />
     </div>
     <template #footer>
-      <el-button @click="emit('update:modelValue', false)">
+      <el-button :disabled="submitting" @click="onCancel">
         取消
       </el-button>
-      <el-button type="primary" :loading="submitting" @click="onConfirm">
+      <el-button type="primary" :loading="submitting" :disabled="submitting" @click="onConfirm">
         确认耗尽
       </el-button>
     </template>
@@ -147,5 +172,9 @@ async function onConfirm(): Promise<void> {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+.consume-label {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 </style>

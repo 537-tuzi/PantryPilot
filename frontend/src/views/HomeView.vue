@@ -8,11 +8,13 @@ import PageHeader from '@/components/PageHeader.vue'
 import QuantityText from '@/components/QuantityText.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import { useAsyncState } from '@/composables/useAsyncState'
+import { useAiSettingsStore } from '@/stores/aiSettings'
 import type { DashboardSummary, InventoryItem } from '@/types/api'
 import { expiryDayLabel } from '@/utils/appToday'
 import { mapErrorMessage } from '@/utils/errorMap'
 
 const router = useRouter()
+const aiSettings = useAiSettingsStore()
 const summaryState = useAsyncState<DashboardSummary>(() => dashboardApi.summary())
 const expiringState = useAsyncState<InventoryItem[]>(() => inventoryApi.expiring())
 
@@ -74,7 +76,10 @@ function daysLabel(item: InventoryItem): string {
       <el-button @click="router.push({ name: 'expiry' })">
         查看临期
       </el-button>
-      <el-tooltip content="AI 膳食规划将在 Sprint 2 开放" placement="top">
+      <el-button v-if="aiSettings.aiEnabled" @click="router.push({ name: 'planner' })">
+        开始规划
+      </el-button>
+      <el-tooltip v-else content="已在个人偏好中关闭 AI 功能" placement="top">
         <span>
           <el-button disabled>
             开始规划
@@ -94,8 +99,14 @@ function daysLabel(item: InventoryItem): string {
           重试
         </el-button>
       </div>
-      <div v-else-if="expiringCards.length === 0" class="muted">
-        暂无临期食材
+      <div v-else-if="expiringCards.length === 0" class="muted expiring-empty">
+        <span>暂无临期食材</span>
+        <template v-if="(summary?.expired_count ?? 0) > 0">
+          <span>（另有 {{ summary!.expired_count }} 项已过期）</span>
+          <el-button link type="primary" size="small" @click="router.push({ name: 'expiry' })">
+            前往临期管理处理
+          </el-button>
+        </template>
       </div>
       <div v-else>
         <div class="expiring-cards">
@@ -117,9 +128,14 @@ function daysLabel(item: InventoryItem): string {
 <style scoped>
 .stat-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
   margin-bottom: 8px;
+}
+@media (max-width: 600px) {
+  .stat-cards {
+    grid-template-columns: 1fr;
+  }
 }
 .stat-card {
   background: #fff;
@@ -178,5 +194,11 @@ function daysLabel(item: InventoryItem): string {
 }
 .muted {
   color: #64748b;
+}
+.expiring-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 </style>

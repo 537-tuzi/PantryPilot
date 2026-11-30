@@ -5,8 +5,9 @@ import { onBeforeRouteLeave } from 'vue-router'
 import { useConfirm } from './useConfirm'
 
 export function useUnsavedGuard(dirty: Ref<boolean>): void {
-  onBeforeRouteLeave(async () => {
-    if (!dirty.value) {
+  onBeforeRouteLeave(async (to) => {
+    // 401 鉴权失效或主动退出跳转登录页时放行，避免弹窗阻断登录跳转。
+    if (!dirty.value || to.name === 'login') {
       return true
     }
     return await useConfirm({

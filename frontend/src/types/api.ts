@@ -120,9 +120,9 @@ export interface ShoppingImportResult {
   skipped_count: number
 }
 
-/* ===== Sprint 2/3 冻结契约（定义类型，本轮不实现 UI） ===== */
+/* ===== AI 草稿与膳食计划契约 ===== */
 
-/** AI 录入草稿（ai/contracts.py:23-33，文档06 §4）。无 id；字段名 name。 */
+/** AI 录入草稿（ai/contracts.py:23-33 + AI调研 §11.1）。无 id；字段名 name。 */
 export interface AiIngredientDraft {
   name: string
   quantity: string | null
@@ -130,8 +130,44 @@ export interface AiIngredientDraft {
   category: string | null
   purchase_date: string | null
   expiry_date: string | null
-  storage_location: StorageLocation | null
+  storage_location: string | null
   uncertainties: string[]
+  in_catalog?: boolean
+}
+
+export interface AiIngredientDraftRequest {
+  text: string
+}
+
+export interface AiIngredientDraftListResponse {
+  drafts: AiIngredientDraft[]
+  requires_confirmation?: boolean
+  provider?: string
+  prompt_version?: string
+  warnings?: string[]
+}
+
+/** AI 膳食规划草稿请求（AI调研 §11.1，严格不包含未定义字段）。 */
+export interface MealPlanDraftRequest {
+  plan_date: string
+  meals: number
+  servings: number
+  max_cooking_minutes?: number | null
+  use_expiring_first: boolean
+  note?: string | null
+}
+
+/** AI 膳食规划草稿响应（AI调研 §11.1，创建 draft 计划后返回 id 供跳转 UI-08）。 */
+export interface MealPlanDraftResponse {
+  id: string
+  plan_date: string
+  title: string
+  status: MealPlanStatus
+  ai_provider: string
+  warnings?: string[]
+  constraint_notes?: string[]
+  requires_confirmation?: boolean
+  expires_at?: string
 }
 
 /** AI 缺失食材（ai/contracts.py:55-60）。 */

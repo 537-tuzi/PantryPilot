@@ -58,6 +58,7 @@ vi.mock('element-plus', async (importOriginal) => {
 config.global.plugins.push(ElementPlus)
 
 beforeEach(() => {
+  localStorage.clear()
   setActivePinia(createPinia())
   vi.stubEnv('TZ', 'Asia/Shanghai')
 })

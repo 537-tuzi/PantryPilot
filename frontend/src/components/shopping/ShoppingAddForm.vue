@@ -77,6 +77,9 @@ defineExpose({ form, onSubmit, error })
   align-items: flex-end;
   margin-bottom: 16px;
 }
+.shopping-add :deep(.el-form-item) {
+  margin-bottom: 0;
+}
 .shopping-add-error {
   width: 100%;
 }

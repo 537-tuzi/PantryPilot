@@ -10,8 +10,11 @@ import ConstraintNotice from '@/components/preferences/ConstraintNotice.vue'
 import TagListField from '@/components/preferences/TagListField.vue'
 import { useConfirm } from '@/composables/useConfirm'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
+import { useAiSettingsStore } from '@/stores/aiSettings'
 import type { UserPreferences } from '@/types/api'
 import { mapErrorMessage } from '@/utils/errorMap'
+
+const aiSettings = useAiSettingsStore()
 
 const loading = ref(false)
 const loadError = ref<NormalizedError | null>(null)
@@ -166,6 +169,22 @@ defineExpose({ form, onSave, onReset, load, firstRun, baseline, dirty, saveError
 <template>
   <div>
     <PageHeader title="个人偏好" description="过敏原、忌口、饮食偏好与默认人数/预算/时间。" page-id="UI-10" />
+    <el-card shadow="never" class="ai-switch-card">
+      <div class="ai-switch-row">
+        <div class="ai-switch-copy">
+          <strong>AI 辅助功能开关（R-08 隐私控制）</strong>
+          <p class="ai-switch-desc">
+            保存在当前浏览器。关闭后，前端不再发起任何云端 AI 请求；手动库存、临期管理与采购清单不受影响。
+          </p>
+        </div>
+        <el-switch
+          :model-value="aiSettings.aiEnabled"
+          active-text="已开启"
+          inactive-text="已关闭"
+          @update:model-value="aiSettings.setAiEnabled(Boolean($event))"
+        />
+      </div>
+    </el-card>
     <FourState :loading="loading" :error="loadError" @retry="load">
       <el-alert
         v-if="firstRun"
@@ -209,6 +228,26 @@ defineExpose({ form, onSave, onReset, load, firstRun, baseline, dirty, saveError
 </template>
 
 <style scoped>
+.ai-switch-card {
+  max-width: 640px;
+  margin-bottom: 16px;
+}
+.ai-switch-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.ai-switch-copy {
+  flex: 1 1 260px;
+}
+.ai-switch-desc {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: #64748b;
+  line-height: 1.6;
+}
 .pref-form {
   max-width: 640px;
 }

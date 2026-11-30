@@ -22,3 +22,47 @@ export function isValidDecimal(value: string, scale: number, maxInt: number): bo
   const re = new RegExp(`^\\d{1,${maxInt}}(\\.\\d{1,${scale}})?$`)
   return re.test(value)
 }
+
+const SIGNED_DECIMAL3_RE = /^(-)?(\d+)(?:\.(\d{1,3}))?$/
+
+function parseMilliunitsBigInt(value: string): bigint {
+  const trimmed = value.trim()
+  const match = SIGNED_DECIMAL3_RE.exec(trimmed)
+  if (!match) {
+    throw new Error(`Invalid decimal(scale<=3) string: ${value}`)
+  }
+  const [, sign, intPart, decPart = ''] = match
+  const padded = (decPart + '000').slice(0, 3)
+  const magnitude = BigInt(intPart) * 1000n + BigInt(padded)
+  return sign && magnitude !== 0n ? -magnitude : magnitude
+}
+
+function formatMilliunitsBigInt(milli: bigint): string {
+  if (milli === 0n) {
+    return '0.000'
+  }
+  const negative = milli < 0n
+  const abs = negative ? -milli : milli
+  const intPart = abs / 1000n
+  const decPart = (abs % 1000n).toString().padStart(3, '0')
+  return `${negative ? '-' : ''}${intPart.toString()}.${decPart}`
+}
+
+/** 规范化为固定 3 位小数串（对齐后端 Decimal quantize 0.001）。非法输入抛错。 */
+export function canonicalDecimal3(value: string): string {
+  return formatMilliunitsBigInt(parseMilliunitsBigInt(value))
+}
+
+/** 精确累加一组最多 3 位小数的 Decimal 字符串（BigInt 千分位，无溢出与精度漂移）。 */
+export function sumDecimals(values: readonly string[]): string {
+  let total = 0n
+  for (const v of values) {
+    total += parseMilliunitsBigInt(v)
+  }
+  return formatMilliunitsBigInt(total)
+}
+
+/** 精确相减 a - b，返回固定 3 位小数串（保留负号，如 -0.500）。 */
+export function subtractDecimal(a: string, b: string): string {
+  return formatMilliunitsBigInt(parseMilliunitsBigInt(a) - parseMilliunitsBigInt(b))
+}

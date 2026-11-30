@@ -1,10 +1,11 @@
 import { expect, it } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 
 import StatusTag from '@/components/StatusTag.vue'
 import QuantityText from '@/components/QuantityText.vue'
 import DecimalInput from '@/components/DecimalInput.vue'
 import FourState from '@/components/FourState.vue'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
 
 it('StatusTag 渲染文字非纯色', () => {
   const w = mount(StatusTag, { props: { status: 'expired' } })
@@ -45,4 +46,40 @@ it('FourState error 渲染重试', async () => {
 it('FourState empty 渲染空态', () => {
   const w = mount(FourState, { props: { loading: false, empty: true } })
   expect(w.findComponent({ name: 'ElEmpty' }).exists()).toBe(true)
+})
+
+it('ConfirmDialog loading 时禁用双按钮并阻止关闭/重复提交', async () => {
+  const w = mount(ConfirmDialog, {
+    props: { modelValue: true, title: '确认扣减', loading: true },
+    slots: { default: '<p>牛奶 1盒</p>' },
+  })
+  await flushPromises()
+  const btns = w.findAll('button')
+  const cancel = btns.find((b) => b.text().includes('取消'))
+  const confirm = btns.find((b) => b.text().includes('确认'))
+  expect(cancel!.attributes('disabled')).toBeDefined()
+  expect(confirm!.attributes('disabled')).toBeDefined()
+  await cancel!.trigger('click')
+  await confirm!.trigger('click')
+  w.findComponent({ name: 'ElDialog' }).vm.$emit('update:modelValue', false)
+  await flushPromises()
+  expect(w.emitted('cancel')).toBeFalsy()
+  expect(w.emitted('confirm')).toBeFalsy()
+  expect(w.emitted('update:modelValue')).toBeFalsy()
+})
+
+it('ConfirmDialog 非 loading 时确认与取消正常派发', async () => {
+  const w = mount(ConfirmDialog, {
+    props: { modelValue: true, title: '确认扣减', loading: false },
+    slots: { default: '<p>牛奶 1盒</p>' },
+  })
+  await flushPromises()
+  const btns = w.findAll('button')
+  const confirm = btns.find((b) => b.text().includes('确认'))
+  const cancel = btns.find((b) => b.text().includes('取消'))
+  await confirm!.trigger('click')
+  expect(w.emitted('confirm')).toHaveLength(1)
+  await cancel!.trigger('click')
+  expect(w.emitted('cancel')).toHaveLength(1)
+  expect(w.emitted('update:modelValue')?.[0]).toEqual([false])
 })
