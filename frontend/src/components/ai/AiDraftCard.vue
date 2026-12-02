@@ -241,11 +241,20 @@ const locked = computed(
 }
 .draft-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
-@media (max-width: 760px) {
+.draft-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+@media (max-width: 960px) {
   .draft-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 640px) {
+  .draft-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

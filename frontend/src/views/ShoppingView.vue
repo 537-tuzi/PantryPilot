@@ -156,7 +156,8 @@ function onRetry(): void {
         :page-size="pageSize"
         :total="total"
         :page-sizes="[10, 20, 50, 100]"
-        layout="total, sizes, prev, pager, next"
+        :pager-count="5"
+        layout="total, sizes, ->, prev, pager, next"
         class="shop-pagination"
         @update:current-page="setPage"
         @update:page-size="setPageSize"
@@ -177,5 +178,7 @@ function onRetry(): void {
 .shop-pagination {
   margin-top: 16px;
   justify-content: flex-end;
+  flex-wrap: wrap;
+  row-gap: 8px;
 }
 </style>

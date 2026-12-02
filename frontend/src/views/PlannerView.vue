@@ -509,6 +509,11 @@ function goExpiry(): void {
   gap: 8px;
   margin-top: 8px;
 }
+.planner-actions :deep(.el-button + .el-button),
+.fallback-actions :deep(.el-button + .el-button),
+.empty-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
 .section-alert {
   margin-top: 12px;
   margin-bottom: 12px;
@@ -517,9 +522,14 @@ function goExpiry(): void {
   color: #64748b;
   font-size: 12px;
 }
-@media (max-width: 760px) {
+@media (max-width: 960px) {
   .planner-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 640px) {
+  .planner-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

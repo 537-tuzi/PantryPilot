@@ -23,11 +23,13 @@ defineProps<{ title: string; description?: string; pageId?: string }>()
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 12px 16px;
   margin-bottom: 16px;
 }
 .pp-page-actions {
   display: flex;
+  flex-shrink: 0;
   gap: 8px;
 }
 </style>
