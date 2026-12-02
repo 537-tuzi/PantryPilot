@@ -33,9 +33,7 @@ const parsing = ref(false)
 const parseError = ref<{ message: string; requestId?: string } | null>(null)
 const hasParsed = ref(false)
 const wasEmptyParse = ref(false)
-const parseMeta = ref<{ provider?: string; promptVersion?: string; warnings: string[] }>({
-  warnings: [],
-})
+const parseWarnings = ref<string[]>([])
 
 const cards = ref<EditableDraftCard[]>([])
 const savingBatch = ref(false)
@@ -112,7 +110,7 @@ function validateCard(card: EditableDraftCard): string {
   }
   const q = card.quantity.trim()
   if (!isValidDecimal(q, 3, 9) || compareDecimal(q, '0') <= 0) {
-    return '数量必填且需大于 0（最多 3 位小数、9 位整数）'
+    return '请填写大于 0 的数量（最多 3 位小数）'
   }
   const unit = card.unit.trim()
   if (unit.length < 1 || unit.length > 32) {
@@ -155,8 +153,8 @@ async function onParse(event?: Event): Promise<void> {
     let ok = false
     try {
       ok = await useConfirm({
-        title: '替换当前草稿？',
-        message: `当前还有 ${pendingCards.value.length} 条未入库草稿，重新解析将替换列表。确认继续？`,
+        title: '替换当前识别结果？',
+        message: `当前还有 ${pendingCards.value.length} 项待入库食材，重新识别将替换当前列表。确认继续？`,
         type: 'warning',
       })
     } finally {
@@ -178,11 +176,7 @@ async function onParse(event?: Event): Promise<void> {
     const list = Array.isArray(res.drafts) ? res.drafts : []
     cards.value = list.map(toEditableCard)
     wasEmptyParse.value = list.length === 0
-    parseMeta.value = {
-      provider: res.provider,
-      promptVersion: res.prompt_version,
-      warnings: Array.isArray(res.warnings) ? res.warnings : [],
-    }
+    parseWarnings.value = Array.isArray(res.warnings) ? res.warnings : []
     hasParsed.value = true
   } catch (e) {
     if (unmounted || mySeq !== parseSeq) {
@@ -343,7 +337,7 @@ async function onSavePending(onlyFailed: boolean): Promise<void> {
   if (hasInvalid) {
     batchSummary.value = {
       type: 'error',
-      message: '存在未通过校验的草稿，请修正标红项后再入库（尚未提交任何请求）。',
+      message: '请先完善标红项信息后再确认入库。',
     }
     return
   }
@@ -359,7 +353,7 @@ async function onSavePending(onlyFailed: boolean): Promise<void> {
     try {
       ok = await useConfirm({
         title: '日期确认',
-        message: `有 ${inverted.length} 项草稿的到期日早于购买日，确认全部入库？`,
+        message: `有 ${inverted.length} 项食材的到期日早于购买日，确认全部入库？`,
         type: 'warning',
       })
     } finally {
@@ -418,7 +412,7 @@ async function onSavePending(onlyFailed: boolean): Promise<void> {
     } else {
       batchSummary.value = {
         type: 'warning',
-        message: `本次成功入库 ${okCount} 项，失败 ${failCount} 项（已入库项已锁定，重试仅提交失败项，不会重复入库）。`,
+        message: `本次成功入库 ${okCount} 项，失败 ${failCount} 项，请检查后点击「仅重试失败项」。`,
       }
     }
   } finally {
@@ -443,8 +437,8 @@ function goPreferences(): void {
   <div>
     <AiPrivacyNotice />
     <PageHeader
-      title="AI 自然语言录入"
-      description="输入买菜记录解析为结构化草稿，核对并确认后才会逐条写入库存。"
+      title="AI 智能录入"
+      description="一句话描述采购内容，智能识别并快速入库"
       page-id="UI-05"
     >
       <template #actions>
@@ -456,7 +450,7 @@ function goPreferences(): void {
 
     <el-empty
       v-if="!aiSettings.aiEnabled"
-      description="AI 功能已在本设备关闭。手动录入与临期管理不受影响，如需使用请前往个人偏好开启。"
+      description="AI 智能助手已关闭，常规手动录入与临期管理不受影响。如需使用，可前往个人偏好开启。"
     >
       <div class="empty-actions">
         <el-button type="primary" @click="goPreferences">
@@ -499,7 +493,7 @@ function goPreferences(): void {
           <el-alert v-if="inputError" type="error" :title="inputError" :closable="false" class="section-alert" />
           <div class="input-actions">
             <el-button type="primary" :loading="parsing" :disabled="anyBusy" @click="onParse">
-              解析草稿
+              智能识别
             </el-button>
             <el-button :disabled="anyBusy" @click="goManualCreate">
               手动录入
@@ -514,12 +508,9 @@ function goPreferences(): void {
           :closable="false"
           class="section-alert"
         >
-          <p v-if="parseError.requestId" class="error-rid">
-            请求 ID：{{ parseError.requestId }}
-          </p>
           <div class="fallback-actions">
             <el-button size="small" :disabled="anyBusy" @click="onParse()">
-              重试解析
+              重试识别
             </el-button>
             <el-button size="small" type="primary" @click="goManualCreate">
               改用手动录入
@@ -531,22 +522,19 @@ function goPreferences(): void {
       <section v-if="hasParsed" class="drafts-section">
         <div class="drafts-bar">
           <h2 class="drafts-title">
-            解析草稿（共 {{ cards.length }} 项，已入库 {{ savedCount }} 项）
+            识别结果（共 {{ cards.length }} 项，已入库 {{ savedCount }} 项）
           </h2>
-          <span v-if="parseMeta.provider" class="muted">
-            模型来源：{{ parseMeta.provider }}<template v-if="parseMeta.promptVersion">（{{ parseMeta.promptVersion }}）</template>
-          </span>
         </div>
 
         <el-alert
-          v-if="parseMeta.warnings.length > 0"
+          v-if="parseWarnings.length > 0"
           type="warning"
           :closable="false"
-          title="模型解析提醒"
+          title="识别提醒"
           class="section-alert"
         >
           <ul class="warn-list">
-            <li v-for="(w, i) in parseMeta.warnings" :key="i">
+            <li v-for="(w, i) in parseWarnings" :key="i">
               {{ w }}
             </li>
           </ul>
@@ -557,7 +545,7 @@ function goPreferences(): void {
           :description="
             wasEmptyParse
               ? '未识别出可录入的食材，请补充描述重试或改用手动录入。'
-              : '草稿已全部移除，可重新解析或改用手动录入。'
+              : '已移除全部识别项，可重新识别或改用手动录入。'
           "
         >
           <el-button type="primary" @click="goManualCreate">
@@ -658,11 +646,6 @@ function goPreferences(): void {
   margin: 4px 0 0;
   padding-left: 18px;
   font-size: 12px;
-}
-.error-rid {
-  margin: 4px 0 0;
-  font-size: 12px;
-  color: #64748b;
 }
 .muted {
   color: #64748b;

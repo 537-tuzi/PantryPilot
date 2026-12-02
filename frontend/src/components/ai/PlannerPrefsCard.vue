@@ -24,9 +24,9 @@ function hasBudget(budget: string): boolean {
   <el-card shadow="never" class="prefs-card">
     <template #header>
       <div class="prefs-header">
-        <strong>当前生效的个人偏好与硬约束（只读）</strong>
+        <strong>当前饮食偏好</strong>
         <el-button link type="primary" size="small" @click="emit('go-preferences')">
-          前往个人偏好修改
+          修改偏好
         </el-button>
       </div>
     </template>
@@ -36,13 +36,11 @@ function hasBudget(budget: string): boolean {
     <el-alert
       v-else-if="error"
       type="error"
-      title="个人偏好加载失败，无法确认过敏原与忌口硬约束，请重试后再生成规划。"
+      title="暂时无法加载您的过敏原与忌口设置，为保障饮食安全，请重试后再生成规划。"
       :closable="false"
     >
       <p class="prefs-err-detail">
-        {{ error.message }}<template v-if="error.requestId">
-          （请求 ID：{{ error.requestId }}）
-        </template>
+        {{ error.message }}
       </p>
       <el-button size="small" type="primary" @click="emit('retry')">
         重试加载偏好
@@ -62,14 +60,14 @@ function hasBudget(budget: string): boolean {
 
     <div v-else-if="preferences" class="prefs-body">
       <div class="prefs-row">
-        <span class="prefs-label">过敏原（硬约束）：</span>
+        <span class="prefs-label">过敏原：</span>
         <span v-if="preferences.allergens.length > 0" class="chip-group">
           <span v-for="a in preferences.allergens" :key="a" class="chip chip--danger">{{ a }}</span>
         </span>
         <span v-else class="muted">未设置</span>
       </div>
       <div class="prefs-row">
-        <span class="prefs-label">忌口（硬约束）：</span>
+        <span class="prefs-label">忌口食材：</span>
         <span v-if="preferences.disliked_ingredients.length > 0" class="chip-group">
           <span v-for="d in preferences.disliked_ingredients" :key="d" class="chip chip--warn">{{ d }}</span>
         </span>
@@ -83,10 +81,9 @@ function hasBudget(budget: string): boolean {
         <span v-else class="muted">未设置</span>
       </div>
       <div class="prefs-row">
-        <span class="prefs-label">默认预算参考：</span>
+        <span class="prefs-label">默认预算：</span>
         <span v-if="hasBudget(preferences.default_budget)">{{ preferences.default_budget }} 元</span>
         <span v-else class="muted">未设置</span>
-        <span class="muted">（当前规划接口按人数/餐数/时间/临期与偏好约束生成，预算仅作参考）</span>
       </div>
 
       <el-alert
@@ -98,7 +95,7 @@ function hasBudget(budget: string): boolean {
       />
     </div>
 
-    <span v-else class="muted">个人偏好未就绪</span>
+    <span v-else class="muted">暂未加载个人偏好</span>
   </el-card>
 </template>
 

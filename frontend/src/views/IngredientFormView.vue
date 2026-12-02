@@ -118,7 +118,7 @@ async function onSubmit(event?: Event): Promise<void> {
     return
   }
   if (!isValidDecimal(form.quantity, 3, 9)) {
-    validationError.value = '数量格式不正确（最多 3 位小数、9 位整数）'
+    validationError.value = '请输入有效的数量（最多 3 位小数）'
     return
   }
   if (!isEdit.value && compareDecimal(form.quantity, '0') <= 0) {

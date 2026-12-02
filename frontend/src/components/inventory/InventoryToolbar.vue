@@ -72,14 +72,13 @@ function onArchived(value: boolean): void {
     <el-select :model-value="local.category" placeholder="分类" clearable class="toolbar-select" @change="onCategory">
       <el-option v-for="c in categoryOptions" :key="c" :label="c" :value="c" />
     </el-select>
-    <span class="category-hint">分类仅匹配已关联食材库的条目</span>
     <el-select :model-value="local.status" placeholder="状态" clearable class="toolbar-select" @change="onStatus">
       <el-option label="正常" value="normal" />
       <el-option label="临期" value="expiring" />
       <el-option label="过期" value="expired" />
     </el-select>
     <el-checkbox :model-value="local.include_archived" @change="onArchived">
-      显示已归档
+      显示已删除
     </el-checkbox>
     <div class="toolbar-actions">
       <el-button type="primary" @click="emit('create')">
@@ -110,10 +109,5 @@ function onArchived(value: boolean): void {
 }
 .toolbar-select {
   width: 130px;
-}
-.category-hint {
-  color: #64748b;
-  font-size: 12px;
-  white-space: nowrap;
 }
 </style>

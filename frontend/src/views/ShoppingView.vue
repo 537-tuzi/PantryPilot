@@ -106,7 +106,7 @@ function onCreated(): void {
   <div>
     <PageHeader
       title="采购清单"
-      description="手动维护待购条目；勾选仅更新状态，不会自动入库或下单。"
+      description="记录并管理家庭日常待购食材"
       page-id="UI-09"
     />
     <ShoppingAddForm @created="onCreated" />

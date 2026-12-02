@@ -115,9 +115,13 @@ export function parseRequestConstraints(raw: unknown): ConstraintEntry[] {
   }
   const result: ConstraintEntry[] = []
   for (const [key, val] of Object.entries(raw)) {
+    const label = CONSTRAINT_LABELS[key]
+    if (!label) {
+      continue
+    }
     const formatted = formatConstraintValue(key, val)
     if (formatted !== null) {
-      result.push({ key, label: CONSTRAINT_LABELS[key] ?? key, value: formatted })
+      result.push({ key, label, value: formatted })
     }
   }
   return result

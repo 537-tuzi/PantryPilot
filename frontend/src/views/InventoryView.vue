@@ -56,7 +56,7 @@ function onConsume(item: InventoryItem): void {
 async function onArchive(item: InventoryItem): Promise<void> {
   const ok = await useConfirm({
     title: '删除食材',
-    message: `删除后「${item.display_name}（${formatQuantityDisplay(item.quantity, item.unit)}）」将归档，不再出现在默认列表，流水保留。确认删除？`,
+    message: `确认删除「${item.display_name}（${formatQuantityDisplay(item.quantity, item.unit)}）」？删除后将从当前库存列表移除。`,
     type: 'warning',
   })
   if (!ok) {
@@ -64,7 +64,7 @@ async function onArchive(item: InventoryItem): Promise<void> {
   }
   try {
     await inventoryApi.archive(item.id)
-    ElMessage.success('已归档')
+    ElMessage.success('已删除')
     await refresh()
     if (items.value.length === 0 && page.value > 1) {
       setPage(page.value - 1)
@@ -89,7 +89,7 @@ function onRemoved(id: string): void {
 
 <template>
   <div>
-    <PageHeader title="食材库存" description="搜索、分类/状态筛选、分页。耗尽与删除需二次确认并保留流水。" page-id="UI-03" />
+    <PageHeader title="食材库存" description="管理家中食材余量与保质期" page-id="UI-03" />
     <InventoryToolbar
       :model-value="filters"
       @change="onFilterChange"

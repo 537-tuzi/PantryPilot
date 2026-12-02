@@ -48,11 +48,10 @@ const locked = computed(
   >
     <template #header>
       <div class="draft-header">
-        <span class="draft-title">草稿 #{{ index + 1 }}</span>
+        <span class="draft-title">食材 #{{ index + 1 }}</span>
         <div class="draft-badges">
-          <span v-if="card.status === 'saved'" class="badge badge--saved">已入库（只读）</span>
-          <span v-else class="badge badge--draft">AI 解析草稿 · 尚未入库</span>
-          <span v-if="card.in_catalog === false" class="badge badge--muted">未在食材库收录</span>
+          <span v-if="card.status === 'saved'" class="badge badge--saved">已入库</span>
+          <span v-else class="badge badge--draft">待确认</span>
         </div>
       </div>
     </template>
@@ -61,7 +60,7 @@ const locked = computed(
       v-if="card.uncertainties.length > 0 && card.status !== 'saved'"
       type="warning"
       :closable="false"
-      title="以下字段存在不确定信息，请核对后补填："
+      title="以下信息建议核对补充："
       class="draft-alert"
     >
       <ul class="uncertainty-list">
@@ -79,7 +78,7 @@ const locked = computed(
           :disabled="locked"
           maxlength="80"
           show-word-limit
-          placeholder="1~80 字"
+          placeholder="请输入食材名称"
           @update:model-value="emit('update', card.localId, { display_name: $event })"
         />
       </div>
@@ -88,7 +87,7 @@ const locked = computed(
         <DecimalInput
           :model-value="card.quantity"
           :disabled="locked"
-          placeholder="大于 0，最多 3 位小数"
+          placeholder="请输入数量"
           @update:model-value="emit('update', card.localId, { quantity: $event })"
         />
       </div>
@@ -130,7 +129,7 @@ const locked = computed(
           @update:model-value="emit('update', card.localId, { expiry_date: $event })"
         />
         <span v-if="!card.expiry_date && card.status !== 'saved'" class="field-hint">
-          未提供到期日（AI 不会代为猜测）
+          未识别到到期日，可手动补充
         </span>
       </div>
     </div>
@@ -146,7 +145,6 @@ const locked = computed(
       v-if="card.saveError"
       type="error"
       :title="card.saveError.message"
-      :description="card.saveError.requestId ? `请求 ID：${card.saveError.requestId}` : undefined"
       :closable="false"
       class="draft-alert"
     />
@@ -212,10 +210,6 @@ const locked = computed(
 .badge--saved {
   background: #e8f5e9;
   color: #2b8a3e;
-}
-.badge--muted {
-  background: #f1f5f9;
-  color: #64748b;
 }
 .draft-alert {
   margin-bottom: 12px;

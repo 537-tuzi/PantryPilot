@@ -54,10 +54,10 @@ it('mapErrorMessage NETWORK_ERROR 中文', () => {
 
 it('mapErrorMessage 覆盖 AI 错误码与空消息回退', () => {
   expect(mapErrorMessage({ code: 'METHOD_NOT_ALLOWED', message: '' })).toContain('不受支持')
-  expect(mapErrorMessage({ code: 'AI_OUTPUT_INVALID', message: 'bad' })).toContain('校验')
+  expect(mapErrorMessage({ code: 'AI_OUTPUT_INVALID', message: 'bad' })).toContain('不完整')
   expect(mapErrorMessage({ code: 'RATE_LIMITED', message: 'slow' })).toContain('频繁')
-  expect(mapErrorMessage({ code: 'AI_PROVIDER_ERROR', message: 'down' })).toContain('暂不可用')
-  expect(mapErrorMessage({ code: 'AI_TIMEOUT', message: 'timeout' })).toContain('超时')
+  expect(mapErrorMessage({ code: 'AI_PROVIDER_ERROR', message: 'down' })).toContain('不可用')
+  expect(mapErrorMessage({ code: 'AI_TIMEOUT', message: 'timeout' })).toContain('较慢')
   expect(mapErrorMessage({ code: 'UNKNOWN_X', message: '   ' })).toBe('操作失败，请稍后重试')
 })
 

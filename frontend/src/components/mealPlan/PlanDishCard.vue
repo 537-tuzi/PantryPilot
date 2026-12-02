@@ -149,13 +149,13 @@ function onQuantityChange(ing: MealPlanIngredientDetail, value: string): void {
 
         <template v-if="status === 'draft'">
           <div v-if="!ing.inventory_item_id" class="ing-status-note">
-            <span class="tag tag--muted">未绑定库存（确认后记为缺失）</span>
+            <span class="tag tag--muted">库存暂无（确认后可加入采购清单）</span>
           </div>
           <div v-else class="ing-draft-controls">
             <div class="ing-stock-line">
               <span v-if="stockOf(ing)?.status === 'loading'" class="muted">查询库存中…</span>
               <span v-else-if="stockOf(ing)?.status === 'not_found'" class="tag tag--danger">
-                批次不存在或已归档，无法扣减
+                库存记录已不存在，无法扣减
               </span>
               <span v-else-if="isUnitMismatch(ing)" class="tag tag--danger">
                 单位不一致（库存 {{ stockUnit(ing) }} ≠ 计划 {{ ing.unit }}，不支持换算）

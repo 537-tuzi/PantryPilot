@@ -340,13 +340,13 @@ const blockReason = computed<string>(() => {
     return ''
   }
   if (!plan.value.ai_provider || !plan.value.ai_provider.trim()) {
-    return '该计划缺少有效的来源标识（ai_provider），无法执行确认扣减，请重新生成计划。'
+    return '该计划信息不完整，暂无法确认扣减，请重新生成计划。'
   }
   if (hasStockLoading.value) {
-    return '正在校验关联库存批次状态，请稍候…'
+    return '正在核对关联库存余量，请稍候…'
   }
   if (selectedEntries.value.length === 0) {
-    return '至少需要勾选 1 项已绑定库存的食材用量，才能执行扣减。'
+    return '至少需要勾选 1 项关联库存的食材用量，才能执行扣减。'
   }
   if (selectedEntries.value.length > MAX_CONFIRM_ITEMS) {
     return `单次确认最多支持 ${MAX_CONFIRM_ITEMS} 项用料，当前已勾选 ${selectedEntries.value.length} 项。`
@@ -354,10 +354,10 @@ const blockReason = computed<string>(() => {
   for (const entry of selectedEntries.value) {
     const s = stockMap.value[entry.inventoryItemId]
     if (s?.status === 'not_found') {
-      return `「${entry.ingredient.display_name}」关联库存批次不存在或已归档，请取消勾选后再确认。`
+      return `「${entry.ingredient.display_name}」关联库存已不存在，请取消勾选后再确认。`
     }
     if (s?.status === 'ok' && s.item.unit !== entry.ingredient.unit) {
-      return `「${entry.ingredient.display_name}」与库存单位不一致（${s.item.unit} ≠ ${entry.ingredient.unit}），MVP 不支持换算，请取消勾选。`
+      return `「${entry.ingredient.display_name}」与库存单位不一致（${s.item.unit} ≠ ${entry.ingredient.unit}），暂不支持自动换算，请取消勾选。`
     }
     if (!isValidDecimal(entry.actualQuantity, 3, 9) || compareDecimal(entry.actualQuantity, '0') <= 0) {
       return `「${entry.ingredient.display_name}」的实际用量需大于 0 且最多 3 位小数。`
@@ -515,7 +515,7 @@ async function onExecuteConfirm(): Promise<void> {
         cachedIdempotency = null
         void fetchBoundStocks(fresh)
         confirmError.value = {
-          message: '确认冲突（可能关联库存已归档或请求冲突），已刷新状态，请核对后重试',
+          message: '库存状态已更新，请核对最新用量后重试',
           requestId: err.requestId,
         }
       } catch {
@@ -530,7 +530,7 @@ async function onExecuteConfirm(): Promise<void> {
     if (err.code === 'RESOURCE_NOT_FOUND') {
       cachedIdempotency = null
       confirmError.value = {
-        message: '计划或关联库存批次不存在，请刷新后核对',
+        message: '计划或关联库存已不存在，请刷新后核对',
         requestId: err.requestId,
       }
       if (plan.value) {
@@ -589,12 +589,12 @@ function goShopping(): void {
   <div>
     <AiPrivacyNotice compact />
     <PageHeader
-      :title="plan ? plan.title : '计划结果与确认'"
-      description="核对候选菜谱与实际用量，确认后由服务端按事务扣减库存并记录流水。"
+      :title="plan ? plan.title : '膳食计划详情'"
+      description="核对菜谱与食材用量，确认后将同步扣减库存"
       page-id="UI-08"
     />
 
-    <el-empty v-if="!hasValidPlanId" description="计划标识无效或未提供，请从膳食规划或首页进入。">
+    <el-empty v-if="!hasValidPlanId" description="未找到该膳食计划，请从膳食规划或首页进入。">
       <el-button type="primary" @click="goHome">
         返回首页
       </el-button>
@@ -613,7 +613,7 @@ function goShopping(): void {
           v-if="plan.status === 'draft'"
           type="info"
           :closable="false"
-          title="当前为建议草稿：确认前不会扣减任何真实库存。"
+          title="当前计划待确认，确认前不会扣减库存。"
           class="plan-banner"
         />
         <el-alert
@@ -627,9 +627,8 @@ function goShopping(): void {
         <div class="plan-meta">
           <span>计划日期：{{ plan.plan_date }}</span>
           <span class="plan-status" :class="`plan-status--${plan.status}`">
-            {{ plan.status === 'confirmed' ? '已确认' : '草稿' }}
+            {{ plan.status === 'confirmed' ? '已确认' : '待确认' }}
           </span>
-          <span v-if="plan.ai_provider.trim()" class="muted">来源：{{ plan.ai_provider.trim() }}</span>
         </div>
 
         <div v-if="constraints.length > 0" class="constraint-chips">
@@ -677,7 +676,7 @@ function goShopping(): void {
       @confirm="onExecuteConfirm"
     >
       <p class="confirm-intro">
-        即将按以下用量扣减真实库存并写入流水，确认后计划将锁定为只读：
+        即将按以下实际用量扣减库存，确认后计划将锁定不可修改：
       </p>
       <ul class="confirm-items">
         <li v-for="entry in selectedEntries" :key="entry.ingredient.id">
@@ -685,7 +684,7 @@ function goShopping(): void {
         </li>
       </ul>
       <div v-if="aggregatedBatches.some((b) => b.rowCount > 1)" class="confirm-merged">
-        <strong>按库存批次合并扣减：</strong>
+        <strong>同库存合并扣减：</strong>
         <ul class="confirm-items">
           <li v-for="b in aggregatedBatches" :key="b.inventoryItemId">
             {{ b.names.join(' / ') }}：<QuantityText :quantity="b.totalQuantity" :unit="b.unit" />
@@ -696,7 +695,7 @@ function goShopping(): void {
         v-if="aggregatedBatches.some((b) => b.exceedsStock)"
         type="warning"
         :closable="false"
-        title="部分批次预计扣减量超过上次查询到的当前库存，提交可能因库存不足被服务端拒绝。"
+        title="部分食材预计扣减量超过当前库存，请核对调整后再确认。"
         class="confirm-warn"
       />
     </ConfirmDialog>
@@ -760,8 +759,5 @@ function goShopping(): void {
 }
 .confirm-warn {
   margin-top: 8px;
-}
-.muted {
-  color: #64748b;
 }
 </style>

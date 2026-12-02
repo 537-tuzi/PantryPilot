@@ -24,7 +24,6 @@ defineEmits<{ retry: [] }>()
     <el-button type="primary" @click="$emit('retry')">
       重试
     </el-button>
-    <span class="muted">request_id: {{ error.requestId }}</span>
   </div>
   <el-empty v-else-if="empty" :description="emptyText" />
   <slot v-else />
@@ -36,9 +35,5 @@ defineEmits<{ retry: [] }>()
   flex-direction: column;
   gap: 12px;
   align-items: flex-start;
-}
-.muted {
-  color: #64748b;
-  font-size: 12px;
 }
 </style>

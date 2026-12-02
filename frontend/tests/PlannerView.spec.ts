@@ -57,12 +57,12 @@ beforeEach(() => {
 it('关闭 AI 开关时展示关闭空态且不拉偏好也不调 AI', async () => {
   useAiSettingsStore().setAiEnabled(false)
   const { w } = await mountPlanner()
-  expect(w.text()).toContain('AI 功能已在本设备关闭')
+  expect(w.text()).toContain('AI 智能助手已关闭')
   expect(prefApi.getPreferences).not.toHaveBeenCalled()
   expect(aiApi.createMealPlanDraft).not.toHaveBeenCalled()
 })
 
-it('加载偏好 200 展示只读约束并安全 clamp 越界默认人数与时长', async () => {
+it('加载偏好 200 展示饮食偏好并安全 clamp 越界默认人数与时长', async () => {
   vi.mocked(prefApi.getPreferences).mockResolvedValueOnce(
     makePrefs({ default_servings: 20, default_cooking_minutes: 900 }),
   )
@@ -81,7 +81,7 @@ it('加载偏好 200 展示只读约束并安全 clamp 越界默认人数与时�
   expect(w.text()).toContain('调整为 12 人')
   expect(w.text()).toContain('调整为 600 分钟')
 
-  await w.findAll('button').find((b) => b.text() === '生成膳食计划草稿')!.trigger('click')
+  await w.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
   await flushPromises()
 
   expect(aiApi.createMealPlanDraft).toHaveBeenCalledTimes(1)
@@ -100,9 +100,9 @@ it('偏好 404 为正常首设态允许按默认生成；偏好 500 阻断生成
     .mockRejectedValueOnce({ code: 'RESOURCE_NOT_FOUND', message: 'not set', requestId: 'req-p404', status: 404 })
 
   const { w } = await mountPlanner()
-  expect(w.text()).toContain('个人偏好加载失败')
-  expect(w.text()).toContain('req-p500')
-  const genBtn = w.findAll('button').find((b) => b.text() === '生成膳食计划草稿')
+  expect(w.text()).toContain('暂时无法加载您的过敏原与忌口设置')
+  expect(w.text()).not.toContain('req-p500')
+  const genBtn = w.findAll('button').find((b) => b.text() === '生成膳食计划')
   expect(genBtn!.attributes('disabled')).toBeDefined()
 
   // 重试加载偏好 → 404 首设态 → 解锁生成
@@ -131,16 +131,16 @@ it('返回非法计划 id 拒绝跳转；404/504 诚实降级保留输入并复�
   await w.find('textarea').setValue('少油少盐')
 
   // 1) 非法 UUID 不跳转
-  await w.findAll('button').find((b) => b.text() === '生成膳食计划草稿')!.trigger('click')
+  await w.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
   await flushPromises()
   expect(router.currentRoute.value.name).toBe('planner')
-  expect(w.text()).toContain('膳食计划标识无效')
+  expect(w.text()).toContain('膳食计划生成异常')
 
-  // 2) 404 诚实降级 + requestId + 保留 note 输入
+  // 2) 404 降级 + 保留 note 输入且不暴露 requestId
   await w.findAll('button').find((b) => b.text() === '重试生成')!.trigger('click')
   await flushPromises()
-  expect(w.text()).toContain('后端 AI 接口尚未开放（404）')
-  expect(w.text()).toContain('req-404')
+  expect(w.text()).toContain('AI 服务暂未开放')
+  expect(w.text()).not.toContain('req-404')
   expect((w.find('textarea').element as HTMLTextAreaElement).value).toBe('少油少盐')
 
   // 3) 504 重试两次：同内容复用同 Idempotency-Key
@@ -154,7 +154,7 @@ it('返回非法计划 id 拒绝跳转；404/504 诚实降级保留输入并复�
 
   // 4) 修改 note 后 401：轮换新 Key 且静默不重复提示登录已过期
   await w.find('textarea').setValue('想喝热汤')
-  await w.findAll('button').find((b) => b.text() === '生成膳食计划草稿')!.trigger('click')
+  await w.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
   await flushPromises()
   const keyAfterEdit = vi.mocked(aiApi.createMealPlanDraft).mock.calls[4][1]
   expect(keyAfterEdit).not.toBe(keyTimeout1)
@@ -181,7 +181,7 @@ it('取消烹饪时长限制发送 null、关闭临期优先发送 false；且 4
   const { w } = await mountPlanner()
 
   // 1) 首设态直接提交：验证精确默认值
-  await w.findAll('button').find((b) => b.text() === '生成膳食计划草稿')!.trigger('click')
+  await w.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
   await flushPromises()
   const [defaultPayload] = vi.mocked(aiApi.createMealPlanDraft).mock.calls[0]
   expect(defaultPayload).toMatchObject({
@@ -203,7 +203,7 @@ it('取消烹饪时长限制发送 null、关闭临期优先发送 false；且 4
   await flushPromises()
   expect(w.findAllComponents({ name: 'ElInputNumber' }).length).toBe(2)
 
-  await w.findAll('button').find((b) => b.text() === '生成膳食计划草稿')!.trigger('click')
+  await w.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
   await flushPromises()
   const [secondPayload] = vi.mocked(aiApi.createMealPlanDraft).mock.calls[1]
   expect(secondPayload.max_cooking_minutes).toBeNull()
@@ -213,7 +213,7 @@ it('取消烹饪时长限制发送 null、关闭临期优先发送 false；且 4
 it('前端表单校验拦截非法日历日期、空值/越界数字与超长备注', async () => {
   vi.mocked(prefApi.getPreferences).mockResolvedValueOnce(makePrefs())
   const { w } = await mountPlanner()
-  const genBtn = () => w.findAll('button').find((b) => b.text() === '生成膳食计划草稿')!
+  const genBtn = () => w.findAll('button').find((b) => b.text() === '生成膳食计划')!
 
   // 1) 不存在的日历日期 2026-02-31
   await w.find('input[type="date"]').setValue('2026-02-31')
@@ -265,9 +265,9 @@ it('偏好请求 401 时保持生成按钮禁用且不显示偏好报错', async
     status: 401,
   })
   const { w } = await mountPlanner()
-  const genBtn = w.findAll('button').find((b) => b.text() === '生成膳食计划草稿')!
+  const genBtn = w.findAll('button').find((b) => b.text() === '生成膳食计划')!
   expect(genBtn.attributes('disabled')).toBeDefined()
-  expect(w.text()).not.toContain('个人偏好加载失败')
+  expect(w.text()).not.toContain('暂时无法加载')
 })
 
 it('请求在途时关闭 AI 开关或卸载组件会丢弃迟到响应不跳转', async () => {
@@ -279,7 +279,7 @@ it('请求在途时关闭 AI 开关或卸载组件会丢弃迟到响应不跳转
     () => new Promise<MealPlanDraftResponse>((r) => { resolve1 = r }),
   )
   const { w, router } = await mountPlanner()
-  await w.findAll('button').find((b) => b.text() === '生成膳食计划草稿')!.trigger('click')
+  await w.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
   useAiSettingsStore().setAiEnabled(false)
   await flushPromises()
   resolve1({
@@ -291,7 +291,7 @@ it('请求在途时关闭 AI 开关或卸载组件会丢弃迟到响应不跳转
   })
   await flushPromises()
   expect(router.currentRoute.value.name).toBe('planner')
-  expect(w.text()).toContain('AI 功能已在本设备关闭')
+  expect(w.text()).toContain('AI 智能助手已关闭')
 
   // 2) 在途卸载组件
   useAiSettingsStore().setAiEnabled(true)
@@ -301,7 +301,7 @@ it('请求在途时关闭 AI 开关或卸载组件会丢弃迟到响应不跳转
   )
   const { w: w2, router: router2 } = await mountPlanner()
   const pushSpy = vi.spyOn(router2, 'push')
-  await w2.findAll('button').find((b) => b.text() === '生成膳食计划草稿')!.trigger('click')
+  await w2.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
   w2.unmount()
   resolve2({
     id: VALID_PLAN_ID,
@@ -324,7 +324,7 @@ it('409 冲突轮换幂等键；仅首尾空格变化复用幂等键；编辑人
     .mockRejectedValueOnce({ code: 'AI_TIMEOUT', message: 'timeout', requestId: 'r3', status: 504 })
 
   const { w } = await mountPlanner()
-  expect(w.text()).toContain('默认预算参考：未设置')
+  expect(w.text()).toContain('默认预算：未设置')
   expect(w.text()).not.toContain('0.00 元')
   expect(w.text()).toContain('调整为 12 人')
   expect(w.text()).toContain('调整为 600 分钟')
@@ -339,10 +339,10 @@ it('409 冲突轮换幂等键；仅首尾空格变化复用幂等键；编辑人
 
   // 首尾空格变化：trim 后载荷相同，复用同 Idempotency-Key
   await w.find('textarea').setValue('少油')
-  await w.findAll('button').find((b) => b.text() === '生成膳食计划草稿')!.trigger('click')
+  await w.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
   await flushPromises()
   await w.find('textarea').setValue('  少油  ')
-  await w.findAll('button').find((b) => b.text() === '生成膳食计划草稿')!.trigger('click')
+  await w.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
   await flushPromises()
 
   const key1 = vi.mocked(aiApi.createMealPlanDraft).mock.calls[0][1]

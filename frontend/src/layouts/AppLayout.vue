@@ -49,7 +49,7 @@ function onCommand(command: string): void {
 <template>
   <div class="layout">
     <header class="header">
-      <span class="brand">食刻管家 PantryPilot · AI 家庭食材管理</span>
+      <span class="brand">食刻管家 PantryPilot</span>
       <el-dropdown @command="onCommand">
         <span class="user-trigger">
           {{ auth.user?.username ?? '我的账号' }}
