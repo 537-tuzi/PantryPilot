@@ -25,6 +25,9 @@ onMounted(() => {
 
 function onFilter(value: ShoppingStatus | undefined): void {
   statusFilter.value = value
+  if (error.value) {
+    items.value = []
+  }
   setPage(1)
 }
 
@@ -100,13 +103,18 @@ function onCreated(): void {
   statusFilter.value = undefined
   setPage(1)
 }
+
+function onRetry(): void {
+  items.value = []
+  void load()
+}
 </script>
 
 <template>
   <div>
     <PageHeader
       title="采购清单"
-      description="手动维护待购条目；勾选仅更新状态，不会自动入库或下单。"
+      description="记录并管理家庭日常待购食材"
       page-id="UI-09"
     />
     <ShoppingAddForm @created="onCreated" />
@@ -129,7 +137,7 @@ function onCreated(): void {
       :error="error"
       :empty="!loading && !error && items.length === 0"
       :empty-text="statusFilter ? '该状态下暂无条目' : '采购清单还是空的'"
-      @retry="load"
+      @retry="onRetry"
     >
       <div class="shop-list">
         <ShoppingItemRow
@@ -148,7 +156,8 @@ function onCreated(): void {
         :page-size="pageSize"
         :total="total"
         :page-sizes="[10, 20, 50, 100]"
-        layout="total, sizes, prev, pager, next"
+        :pager-count="5"
+        layout="total, sizes, ->, prev, pager, next"
         class="shop-pagination"
         @update:current-page="setPage"
         @update:page-size="setPageSize"
@@ -169,5 +178,7 @@ function onCreated(): void {
 .shop-pagination {
   margin-top: 16px;
   justify-content: flex-end;
+  flex-wrap: wrap;
+  row-gap: 8px;
 }
 </style>

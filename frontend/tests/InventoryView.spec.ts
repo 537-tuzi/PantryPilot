@@ -9,6 +9,7 @@ vi.mock('@/api/inventory', () => ({
   update: vi.fn(),
   archive: vi.fn(),
   expiring: vi.fn(),
+  categories: vi.fn(),
 }))
 import * as api from '@/api/inventory'
 import ConsumeDialog from '@/components/inventory/ConsumeDialog.vue'
@@ -78,13 +79,16 @@ it('InventoryTable 数量单位同屏且状态取服务端', () => {
   expect(w.text()).toContain('已过期')
 })
 
-it('InventoryTable 已归档行禁用编辑/耗尽', () => {
+it('InventoryTable 已归档行禁用编辑/耗尽/删除并标记已删除', () => {
   const w = mount(InventoryTable, { props: { items: [item({ archived_at: '2026-11-24T00:00:00Z' })] } })
   const btns = w.findAll('button')
   const edit = btns.find((b) => b.text().includes('编辑'))
   const consume = btns.find((b) => b.text().includes('耗尽'))
+  const del = btns.find((b) => b.text().includes('删除'))
   expect(edit!.attributes('disabled')).toBeDefined()
   expect(consume!.attributes('disabled')).toBeDefined()
+  expect(del!.attributes('disabled')).toBeDefined()
+  expect(w.text()).toContain('已删除')
 })
 
 it('InventoryTable 数量为 0 行禁用耗尽', () => {

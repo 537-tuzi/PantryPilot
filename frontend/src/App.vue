@@ -15,9 +15,7 @@ import { appError, clearAppError } from '@/utils/appError'
       :closable="true"
       class="app-error-banner"
       @close="clearAppError"
-    >
-      <span v-if="appError.requestId">request_id: {{ appError.requestId }}</span>
-    </el-alert>
+    />
     <RouterView />
   </el-config-provider>
 </template>

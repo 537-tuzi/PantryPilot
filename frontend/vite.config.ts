@@ -24,6 +24,16 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          'vendor-vue': ['vue', 'vue-router', 'pinia'],
+          'vendor-axios': ['axios'],
+          'vendor-icons': ['@element-plus/icons-vue'],
+          'vendor-element-plus': ['element-plus'],
+        },
+      },
+    },
   },
   test: {
     environment: 'jsdom',

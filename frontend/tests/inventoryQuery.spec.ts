@@ -1,0 +1,263 @@
+import { beforeEach, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
+import { createPinia, setActivePinia } from 'pinia'
+
+vi.mock('@/api/inventory', () => ({
+  list: vi.fn(),
+  create: vi.fn(),
+  get: vi.fn(),
+  update: vi.fn(),
+  archive: vi.fn(),
+  expiring: vi.fn(),
+  categories: vi.fn(),
+}))
+
+import * as inventoryApi from '@/api/inventory'
+import InventoryToolbar from '@/components/inventory/InventoryToolbar.vue'
+import InventoryView from '@/views/InventoryView.vue'
+import {
+  areInventoryFiltersEqual,
+  hasActiveInventoryFilters,
+  isRouteQuerySynced,
+  parseInventoryQuery,
+  serializeInventoryQuery,
+} from '@/utils/inventoryQuery'
+
+function makeRouter() {
+  return createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/inventory', name: 'inventory', component: InventoryView },
+      { path: '/inventory/new', name: 'ingredient-form', component: { render: () => null } },
+      { path: '/inventory/:id/edit', name: 'ingredient-edit', component: { render: () => null } },
+      { path: '/ai-entry', name: 'ai-entry', component: { render: () => null } },
+      { path: '/expiry', name: 'expiry', component: { render: () => null } },
+    ],
+  })
+}
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.clearAllMocks()
+  vi.mocked(inventoryApi.categories).mockResolvedValue(['乳制品', '蔬菜'])
+  vi.mocked(inventoryApi.list).mockResolvedValue({ items: [], total: 0, page: 1, page_size: 20 })
+})
+
+it('parseInventoryQuery 安全解析 4 参并拦截非法状态、超长串、null 与状态数组', () => {
+  expect(
+    parseInventoryQuery({
+      name: '  牛奶  ',
+      category: ' 乳制品 ',
+      status: 'expiring',
+      include_archived: 'true',
+    }),
+  ).toEqual({
+    name: '牛奶',
+    category: '乳制品',
+    status: 'expiring',
+    include_archived: true,
+  })
+
+  expect(parseInventoryQuery({ include_archived: '1' })).toEqual({ include_archived: true })
+  expect(parseInventoryQuery({ include_archived: 'false' })).toEqual({})
+
+  // null、非法 status、status 数组、超长 name(>200)/category(>100) 均安全丢弃
+  expect(
+    parseInventoryQuery({
+      name: null,
+      category: '菜'.repeat(101),
+      status: 'hack',
+      include_archived: ['true', 'false'],
+    }),
+  ).toEqual({})
+
+  expect(
+    parseInventoryQuery({
+      name: '牛'.repeat(201),
+      status: ['normal', 'expired'],
+    }),
+  ).toEqual({})
+
+  // name/category 数组取首项合法字符串
+  expect(parseInventoryQuery({ name: ['牛奶', '鸡蛋'], category: [null, '蔬菜'] })).toEqual({
+    name: '牛奶',
+    category: '蔬菜',
+  })
+})
+
+it('serializeInventoryQuery / areInventoryFiltersEqual / hasActiveInventoryFilters / isRouteQuerySynced 行为准确', () => {
+  expect(serializeInventoryQuery({ name: ' 牛奶 ', include_archived: false })).toEqual({ name: '牛奶' })
+  expect(serializeInventoryQuery({ include_archived: true, status: 'expired' })).toEqual({
+    status: 'expired',
+    include_archived: 'true',
+  })
+  expect(hasActiveInventoryFilters({})).toBe(false)
+  expect(hasActiveInventoryFilters({ include_archived: false })).toBe(false)
+  expect(hasActiveInventoryFilters({ include_archived: true })).toBe(true)
+  expect(areInventoryFiltersEqual({ include_archived: false }, {})).toBe(true)
+  expect(areInventoryFiltersEqual({ name: '牛奶' }, { name: ' 牛奶 ' })).toBe(true)
+  expect(isRouteQuerySynced({ name: '牛奶' }, { name: '牛奶' })).toBe(true)
+  expect(isRouteQuerySynced({ name: '牛奶', status: 'hack' }, { name: '牛奶' })).toBe(false)
+})
+
+it('InventoryView 深链 4 参初始化、筛选写回 URL、清空筛选恢复空 URL，且离页不发幽灵请求', async () => {
+  const router = makeRouter()
+  await router.push('/inventory?name=牛奶&category=乳制品&status=expiring&include_archived=true')
+  await router.isReady()
+
+  const w = mount({ components: { RouterView }, template: '<RouterView />' }, { global: { plugins: [router] } })
+  await flushPromises()
+
+  expect(inventoryApi.list).toHaveBeenCalledTimes(1)
+  expect(inventoryApi.list).toHaveBeenLastCalledWith({
+    page: 1,
+    page_size: 20,
+    name: '牛奶',
+    category: '乳制品',
+    status: 'expiring',
+    include_archived: true,
+  })
+  expect((w.find('input').element as HTMLInputElement).value).toBe('牛奶')
+
+  // 筛选无结果空态展示“清空筛选”，点击后重置筛选并清空 URL query（仅发 1 次新请求）
+  expect(w.text()).toContain('没有符合筛选条件的食材')
+  const clearBtn = w.findAll('button').find((b) => b.text() === '清空筛选')
+  expect(clearBtn).toBeDefined()
+  await clearBtn!.trigger('click')
+  await flushPromises()
+
+  expect(router.currentRoute.value.query).toEqual({})
+  expect(inventoryApi.list).toHaveBeenCalledTimes(2)
+  expect(inventoryApi.list).toHaveBeenLastCalledWith({ page: 1, page_size: 20 })
+  expect((w.find('input').element as HTMLInputElement).value).toBe('')
+  expect(w.text()).toContain('还没有添加任何食材')
+
+  // 点“新增食材”无筛选时不带 query；带筛选时透传 query
+  await router.push('/inventory?name=番茄&status=normal')
+  await flushPromises()
+  expect(inventoryApi.list).toHaveBeenCalledTimes(3)
+  expect((w.find('input').element as HTMLInputElement).value).toBe('番茄')
+
+  const createBtn = w.findAll('button').find((b) => b.text() === '新增食材')
+  await createBtn!.trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.name).toBe('ingredient-form')
+  expect(router.currentRoute.value.query).toEqual({ name: '番茄', status: 'normal' })
+
+  // 离页到 /expiry 绝不触发幽灵 inventoryApi.list 请求
+  const callsBeforeLeave = vi.mocked(inventoryApi.list).mock.calls.length
+  await router.push('/inventory?name=鸡蛋')
+  await flushPromises()
+  const callsOnInventory = vi.mocked(inventoryApi.list).mock.calls.length
+  expect(callsOnInventory).toBe(callsBeforeLeave + 1)
+  await router.push('/expiry')
+  await flushPromises()
+  expect(vi.mocked(inventoryApi.list).mock.calls.length).toBe(callsOnInventory)
+})
+
+it('InventoryToolbar 防抖期内切换其他筛选会先 flush 搜索字，且父级清空同步清除输入框', async () => {
+  const w = mount(InventoryToolbar, { props: { modelValue: {} } })
+  await flushPromises()
+
+  // 输入搜索词（300ms 防抖尚未到期）立即切换分类：应携带“牛奶”一起发出
+  await w.find('input').setValue('牛奶')
+  const selects = w.findAllComponents({ name: 'ElSelect' })
+  selects[0].vm.$emit('change', '乳制品')
+  await flushPromises()
+
+  const emitted = w.emitted('change')
+  expect(emitted).toBeTruthy()
+  expect(emitted![0][0]).toEqual({ name: '牛奶', category: '乳制品' })
+
+  // 取消勾选显示已删除发出不含 include_archived: false 的规范对象
+  const cb = w.findComponent({ name: 'ElCheckbox' })
+  cb.vm.$emit('change', true)
+  cb.vm.$emit('change', false)
+  await flushPromises()
+  const lastEmit = w.emitted('change')!.at(-1)![0] as Record<string, unknown>
+  expect('include_archived' in lastEmit).toBe(false)
+
+  // 父级重置为 {} 时，输入框被清空
+  await w.setProps({ modelValue: {} })
+  await flushPromises()
+  expect((w.find('input').element as HTMLInputElement).value).toBe('')
+})
+
+it('S2-1/S2-2 回归：快切 A→B→A 不回弹；外部清空取消悬挂防抖；末尾空格回显不被吃掉；onEdit 透传筛选', async () => {
+  vi.useFakeTimers()
+  try {
+    // 1) S2-2: 外部清空筛选在 local.name===undefined 时也能取消悬挂防抖，且末尾空格回显不被吃掉
+    const tb = mount(InventoryToolbar, { props: { modelValue: { status: 'expiring' } } })
+    await flushPromises()
+    await tb.find('input').setValue('番茄')
+    // 防抖未到期前外部清空筛选 → 取消防抖并清空输入框
+    await tb.setProps({ modelValue: {} })
+    vi.advanceTimersByTime(400)
+    await flushPromises()
+    expect((tb.find('input').element as HTMLInputElement).value).toBe('')
+    expect(tb.emitted('change')).toBeFalsy()
+
+    // 末尾空格：输入 "牛奶 " 触发 emit({ name: '牛奶' })，父级回显 { name: '牛奶' } 保留 "牛奶 "
+    await tb.find('input').setValue('牛奶 ')
+    vi.advanceTimersByTime(350)
+    await flushPromises()
+    expect(tb.emitted('change')!.at(-1)![0]).toEqual({ name: '牛奶' })
+    await tb.setProps({ modelValue: { name: '牛奶' } })
+    await flushPromises()
+    expect((tb.find('input').element as HTMLInputElement).value).toBe('牛奶 ')
+
+    // el-select clear 发 undefined 正常清空分类
+    const selects = tb.findAllComponents({ name: 'ElSelect' })
+    selects[0].vm.$emit('change', '乳制品')
+    selects[0].vm.$emit('change', undefined)
+    await flushPromises()
+    expect(tb.emitted('change')!.at(-1)![0]).toEqual({ name: '牛奶' })
+  } finally {
+    vi.useRealTimers()
+  }
+
+  // 2) S2-1: 快速同步切换 include_archived true -> false，不会因异步 replace 延迟回弹成 true
+  const router = makeRouter()
+  await router.push('/inventory')
+  await router.isReady()
+  vi.mocked(inventoryApi.list).mockResolvedValue({
+    items: [
+      {
+        id: 'item-1',
+        ingredient_id: null,
+        display_name: '牛奶',
+        quantity: '1.000',
+        unit: '盒',
+        purchase_date: null,
+        expiry_date: '2026-12-05',
+        storage_location: '冷藏',
+        status: 'normal',
+        version: 1,
+        archived_at: null,
+        created_at: '2026-11-30T00:00:00Z',
+        updated_at: '2026-11-30T00:00:00Z',
+      },
+    ],
+    total: 1,
+    page: 1,
+    page_size: 20,
+  })
+  const w = mount({ components: { RouterView }, template: '<RouterView />' }, { global: { plugins: [router] } })
+  await flushPromises()
+
+  const toolbar = w.findComponent(InventoryToolbar)
+  toolbar.vm.$emit('change', { include_archived: true })
+  toolbar.vm.$emit('change', {})
+  await flushPromises()
+  expect(router.currentRoute.value.query).toEqual({})
+
+  // 3) onEdit 透传当前筛选 query
+  await router.push('/inventory?category=乳制品')
+  await flushPromises()
+  const editBtn = w.findAll('button').find((b) => b.text() === '编辑')
+  await editBtn!.trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.name).toBe('ingredient-edit')
+  expect(router.currentRoute.value.query).toEqual({ category: '乳制品' })
+})

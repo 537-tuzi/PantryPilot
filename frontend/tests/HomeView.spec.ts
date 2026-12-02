@@ -85,11 +85,11 @@ it('今天用 statistics_date 而非客户端时钟', async () => {
   expect(w.text()).toContain('今天到期')
 })
 
-it('库存卡注明口径差异', async () => {
+it('库存卡注明不含已用完食材', async () => {
   vi.mocked(dash.summary).mockResolvedValue(summary)
   vi.mocked(inv.expiring).mockResolvedValue([])
   const { w } = await mountHome()
-  expect(w.text()).toContain('已耗尽')
+  expect(w.text()).toContain('不含已用完')
 })
 
 it('开始规划随 AI 开关联动：开启跳 planner，关闭禁用', async () => {

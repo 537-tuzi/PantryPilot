@@ -41,7 +41,7 @@ function goSourcePlan(): void {
         来自膳食计划
       </el-button>
     </span>
-    <QuantityText :quantity="item.quantity" :unit="item.unit" />
+    <span class="shop-qty"><QuantityText :quantity="item.quantity" :unit="item.unit" /></span>
     <span class="shop-status" :class="`shop-status--${item.status}`">{{ STATUS_TEXT[item.status] }}</span>
     <span class="shop-actions">
       <el-button v-if="item.status !== 'cancelled'" size="small" @click="emit('cancel', item)">取消</el-button>
@@ -54,7 +54,7 @@ function goSourcePlan(): void {
 <style scoped>
 .shop-row {
   display: grid;
-  grid-template-columns: auto 2fr 1fr 1fr auto;
+  grid-template-columns: auto minmax(0, 2fr) minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 12px;
   background: #fff;
@@ -67,6 +67,8 @@ function goSourcePlan(): void {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .shop-name.done {
   text-decoration: line-through;
@@ -100,11 +102,23 @@ function goSourcePlan(): void {
 }
 .shop-actions {
   display: flex;
-  gap: 4px;
+  gap: 6px;
 }
-@media (max-width: 760px) {
+.shop-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+@media (max-width: 960px) {
   .shop-row {
-    grid-template-columns: auto 1fr;
+    grid-template-columns: auto auto minmax(0, 1fr);
+  }
+  .shop-name-cell {
+    grid-column: 2 / -1;
+  }
+  .shop-qty {
+    grid-column: 2;
+  }
+  .shop-status {
+    grid-column: 3;
   }
   .shop-actions {
     grid-column: 1 / -1;

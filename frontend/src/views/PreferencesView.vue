@@ -121,7 +121,7 @@ async function onSave(event?: Event): Promise<void> {
   if (baseline.value && baseline.value.allergens.length > 0 && form.allergens.length === 0) {
     const ok = await useConfirm({
       title: '清空过敏原',
-      message: '清空过敏原将移除对应硬约束，确认保存？',
+      message: '清空后，膳食规划将不再自动为您避开相关过敏原，确认保存？',
       type: 'warning',
     })
     if (!ok) {
@@ -168,13 +168,13 @@ defineExpose({ form, onSave, onReset, load, firstRun, baseline, dirty, saveError
 
 <template>
   <div>
-    <PageHeader title="个人偏好" description="过敏原、忌口、饮食偏好与默认人数/预算/时间。" page-id="UI-10" />
+    <PageHeader title="个人偏好" description="设置饮食忌口与膳食规划默认参数" page-id="UI-10" />
     <el-card shadow="never" class="ai-switch-card">
       <div class="ai-switch-row">
         <div class="ai-switch-copy">
-          <strong>AI 辅助功能开关（R-08 隐私控制）</strong>
+          <strong>AI 智能助手</strong>
           <p class="ai-switch-desc">
-            保存在当前浏览器。关闭后，前端不再发起任何云端 AI 请求；手动库存、临期管理与采购清单不受影响。
+            关闭后将停用 AI 录入与 AI 膳食规划（仅保存在当前设备），不影响常规库存、临期与采购管理。
           </p>
         </div>
         <el-switch
@@ -194,10 +194,10 @@ defineExpose({ form, onSave, onReset, load, firstRun, baseline, dirty, saveError
         class="pref-firstrun"
       />
       <el-form label-position="top" novalidate class="pref-form" @submit.prevent="onSave">
-        <el-form-item label="过敏原（硬约束）">
+        <el-form-item label="过敏原">
           <TagListField v-model="form.allergens" placeholder="如 花生、海鲜，回车添加" />
         </el-form-item>
-        <el-form-item label="忌口（硬约束）">
+        <el-form-item label="忌口食材">
           <TagListField v-model="form.disliked_ingredients" placeholder="如 香菜、内脏，回车添加" />
         </el-form-item>
         <ConstraintNotice />

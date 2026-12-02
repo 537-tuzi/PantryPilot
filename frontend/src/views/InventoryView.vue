@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 
@@ -14,13 +14,22 @@ import InventoryTable from '@/components/inventory/InventoryTable.vue'
 import InventoryToolbar from '@/components/inventory/InventoryToolbar.vue'
 import { useConfirm } from '@/composables/useConfirm'
 import { usePagination } from '@/composables/usePagination'
-import type { InventoryItem, InventoryStatus } from '@/types/api'
-import { formatQuantityDisplay } from '@/utils/formatDisplay'
+import type { InventoryItem } from '@/types/api'
 import { showErrorToast } from '@/utils/errorMap'
+import { formatQuantityDisplay } from '@/utils/formatDisplay'
+import {
+  areInventoryFiltersEqual,
+  hasActiveInventoryFilters,
+  isRouteQuerySynced,
+  normalizeInventoryFilters,
+  parseInventoryQuery,
+  serializeInventoryQuery,
+} from '@/utils/inventoryQuery'
 
 const route = useRoute()
 const router = useRouter()
-const filters = ref<InventoryFilters>({})
+const filters = ref<InventoryFilters>(parseInventoryQuery(route.query))
+const hasActiveFilters = computed(() => hasActiveInventoryFilters(filters.value))
 
 const { items, total, page, pageSize, loading, error, load, setPage, setPageSize, refresh } = usePagination<InventoryItem>(
   (params) => inventoryApi.list({ ...params, ...filters.value }),
@@ -30,22 +39,74 @@ const consumeVisible = ref(false)
 const consumeItem = ref<InventoryItem | null>(null)
 
 onMounted(() => {
-  if (route.query.name) {
-    filters.value.name = String(route.query.name)
-  }
-  if (route.query.status) {
-    filters.value.status = String(route.query.status) as InventoryStatus
-  }
   void load()
 })
 
+// 仅在仍位于库存页时响应外部路由 query 变更（如点击侧栏“食材库存”重置或浏览器前进/后退），
+// 防止离页时 route.query 变空触发幽灵请求。
+watch(
+  () => route.query,
+  (q) => {
+    if (route.name !== 'inventory') {
+      return
+    }
+    const parsed = parseInventoryQuery(q)
+    if (areInventoryFiltersEqual(parsed, filters.value)) {
+      return
+    }
+    filters.value = parsed
+    setPage(1)
+  },
+)
+
+let replaceSeq = 0
+let pendingReplace = false
+
 function onFilterChange(f: InventoryFilters): void {
-  filters.value = f
-  setPage(1)
+  const next = normalizeInventoryFilters(f)
+  const changed = !areInventoryFiltersEqual(next, filters.value)
+  filters.value = next
+  const nextQuery = serializeInventoryQuery(next)
+  if (pendingReplace || !isRouteQuerySynced(route.query, nextQuery)) {
+    const seq = ++replaceSeq
+    pendingReplace = true
+    void router
+      .replace({ name: 'inventory', query: nextQuery })
+      .catch(() => {})
+      .finally(() => {
+        if (seq === replaceSeq) {
+          pendingReplace = false
+        }
+      })
+  }
+  if (changed) {
+    if (error.value) {
+      items.value = []
+    }
+    setPage(1)
+  }
+}
+
+function onClearFilters(): void {
+  onFilterChange({})
+}
+
+function onCreate(): void {
+  const q = serializeInventoryQuery(filters.value)
+  if (Object.keys(q).length > 0) {
+    router.push({ name: 'ingredient-form', query: q })
+  } else {
+    router.push({ name: 'ingredient-form' })
+  }
 }
 
 function onEdit(item: InventoryItem): void {
-  router.push({ name: 'ingredient-edit', params: { id: item.id } })
+  const q = serializeInventoryQuery(filters.value)
+  if (Object.keys(q).length > 0) {
+    router.push({ name: 'ingredient-edit', params: { id: item.id }, query: q })
+  } else {
+    router.push({ name: 'ingredient-edit', params: { id: item.id } })
+  }
 }
 
 function onConsume(item: InventoryItem): void {
@@ -56,7 +117,7 @@ function onConsume(item: InventoryItem): void {
 async function onArchive(item: InventoryItem): Promise<void> {
   const ok = await useConfirm({
     title: '删除食材',
-    message: `删除后「${item.display_name}（${formatQuantityDisplay(item.quantity, item.unit)}）」将归档，不再出现在默认列表，流水保留。确认删除？`,
+    message: `确认删除「${item.display_name}（${formatQuantityDisplay(item.quantity, item.unit)}）」？删除后将从当前库存列表移除。`,
     type: 'warning',
   })
   if (!ok) {
@@ -64,7 +125,7 @@ async function onArchive(item: InventoryItem): Promise<void> {
   }
   try {
     await inventoryApi.archive(item.id)
-    ElMessage.success('已归档')
+    ElMessage.success('已删除')
     await refresh()
     if (items.value.length === 0 && page.value > 1) {
       setPage(page.value - 1)
@@ -81,28 +142,53 @@ function onConfirmed(updated: InventoryItem): void {
   }
 }
 
-function onRemoved(id: string): void {
+async function onRemoved(id: string): Promise<void> {
   items.value = items.value.filter((i) => i.id !== id)
-  void refresh()
+  if (items.value.length === 0 && page.value > 1) {
+    setPage(page.value - 1)
+    return
+  }
+  await refresh()
+  if (!error.value && items.value.length === 0 && page.value > 1) {
+    setPage(page.value - 1)
+  }
+}
+
+function onRetry(): void {
+  items.value = []
+  void load()
 }
 </script>
 
 <template>
   <div>
-    <PageHeader title="食材库存" description="搜索、分类/状态筛选、分页。耗尽与删除需二次确认并保留流水。" page-id="UI-03" />
+    <PageHeader title="食材库存" description="管理家中食材余量与保质期" page-id="UI-03" />
     <InventoryToolbar
       :model-value="filters"
       @change="onFilterChange"
-      @create="router.push({ name: 'ingredient-form' })"
+      @create="onCreate"
       @ai-entry="router.push({ name: 'ai-entry' })"
     />
     <FourState
       :loading="loading && items.length === 0"
       :error="error"
       :empty="!loading && !error && items.length === 0"
-      empty-text="暂无食材"
-      @retry="load"
+      :empty-text="hasActiveFilters ? '没有符合筛选条件的食材' : '还没有添加任何食材'"
+      @retry="onRetry"
     >
+      <template #empty>
+        <el-button v-if="hasActiveFilters" @click="onClearFilters">
+          清空筛选
+        </el-button>
+        <div v-else class="empty-actions">
+          <el-button type="primary" @click="onCreate">
+            新增食材
+          </el-button>
+          <el-button @click="router.push({ name: 'ai-entry' })">
+            AI 智能录入
+          </el-button>
+        </div>
+      </template>
       <InventoryTable :items="items" @edit="onEdit" @consume="onConsume" @archive="onArchive" />
       <InventoryPagination
         :page="page"
@@ -115,3 +201,12 @@ function onRemoved(id: string): void {
     <ConsumeDialog v-model="consumeVisible" :item="consumeItem" @confirmed="onConfirmed" @removed="onRemoved" />
   </div>
 </template>
+
+<style scoped>
+.empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+</style>

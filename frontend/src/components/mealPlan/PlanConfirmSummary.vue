@@ -45,7 +45,7 @@ const emit = defineEmits<{
   <el-card class="summary-card" shadow="never">
     <template v-if="plan.status === 'draft'">
       <h2 class="summary-title">
-        扣减汇总（确认前不会改动真实库存）
+        扣减汇总（确认前不会扣减库存）
       </h2>
       <div v-if="aggregatedBatches.length > 0" class="batch-list">
         <div
@@ -82,7 +82,6 @@ const emit = defineEmits<{
         v-if="confirmError"
         type="error"
         :title="confirmError.message"
-        :description="confirmError.requestId ? `请求 ID：${confirmError.requestId}` : undefined"
         :closable="false"
         class="summary-alert"
       />
@@ -104,10 +103,10 @@ const emit = defineEmits<{
         计划已确认
       </h2>
       <p v-if="plan.confirmed_at" class="confirmed-time">
-        确认时间（Asia/Shanghai）：{{ formatAppDateTime(plan.confirmed_at) }}
+        确认时间：{{ formatAppDateTime(plan.confirmed_at) }}
       </p>
       <div v-if="confirmResult && confirmResult.deducted.length > 0" class="deducted-note">
-        本次已扣减 {{ confirmResult.deducted.length }} 个库存批次并记录流水。
+        已完成 {{ confirmResult.deducted.length }} 项食材的库存扣减。
       </div>
 
       <div class="import-section">
@@ -138,7 +137,6 @@ const emit = defineEmits<{
           v-if="importError"
           type="error"
           :title="importError.message"
-          :description="importError.requestId ? `请求 ID：${importError.requestId}` : undefined"
           :closable="false"
           class="summary-alert"
         />

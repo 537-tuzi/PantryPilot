@@ -91,7 +91,7 @@ it('#3 首页 summary 失败显示错误态与重试', async () => {
   await router.isReady()
   const w = mount(HomeView, { global: { plugins: [router] } })
   await flushPromises()
-  expect(w.text()).toContain('网络异常')
+  expect(w.text()).toContain('网络连接异常')
   expect(w.findAll('button').some((b) => b.text().includes('重试'))).toBe(true)
 })
 

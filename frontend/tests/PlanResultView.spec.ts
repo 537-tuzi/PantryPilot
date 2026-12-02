@@ -102,6 +102,7 @@ function makeRouter() {
     history: createMemoryHistory(),
     routes: [
       { path: '/', name: 'home', component: { render: () => null } },
+      { path: '/planner', name: 'planner', component: { render: () => null } },
       { path: '/shopping', name: 'shopping', component: { render: () => null } },
       { path: '/plans/:id', name: 'plan-result', component: PlanResultView },
     ],
@@ -149,10 +150,26 @@ it('工具函数：安全解析快照与约束、1:1 幂等指纹、4 种导入�
   expect(formatShoppingImportMessage({ meal_plan_id: PLAN_A, created_count: 0, skipped_count: 0 })).toContain('没有需要补充')
 })
 
-it('非法 UUID 直接展示友好提示且不发请求', async () => {
-  const { w } = await mountPlan('not-a-uuid')
+it('非法 UUID 与 404 加载错误均提供返回膳食规划与返回首页引导', async () => {
+  const { w, router } = await mountPlan('not-a-uuid')
   expect(mealPlansApi.getDetail).not.toHaveBeenCalled()
-  expect(w.text()).toContain('计划标识无效')
+  expect(w.text()).toContain('未找到该膳食计划')
+  await w.findAll('button').find((b) => b.text() === '返回膳食规划')!.trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.name).toBe('planner')
+
+  vi.mocked(mealPlansApi.getDetail).mockRejectedValueOnce({
+    code: 'RESOURCE_NOT_FOUND',
+    message: 'Not found',
+    requestId: 'r404',
+    status: 404,
+  })
+  const { w: wErr, router: routerErr } = await mountPlan(PLAN_A)
+  expect(wErr.text()).toContain('资源不存在或已被删除')
+  expect(wErr.findAll('button').some((b) => b.text() === '返回膳食规划')).toBe(true)
+  await wErr.findAll('button').find((b) => b.text() === '返回首页')!.trigger('click')
+  await flushPromises()
+  expect(routerErr.currentRoute.value.name).toBe('home')
 })
 
 it('草稿态渲染菜谱/步骤/实时库存，确认扣减经二次确认带 meal_plan_ingredient_id 与 Idempotency-Key', async () => {
@@ -169,11 +186,11 @@ it('草稿态渲染菜谱/步骤/实时库存，确认扣减经二次确认带 m
   vi.mocked(mealPlansApi.confirm).mockResolvedValue(confirmResp)
 
   const { w } = await mountPlan()
-  expect(w.text()).toContain('当前为建议草稿')
+  expect(w.text()).toContain('当前计划待确认')
   expect(w.text()).toContain('番茄炒蛋')
   expect(w.text()).toContain('打散鸡蛋')
   expect(w.text()).toContain('当前库存：6个')
-  expect(w.text()).toContain('未绑定库存')
+  expect(w.text()).toContain('库存暂无')
 
   const openBtn = w.findAll('button').find((b) => b.text().includes('确认用量并扣减库存'))
   await openBtn!.trigger('click')
@@ -240,7 +257,8 @@ it('同内容网络失败重试复用同一 Idempotency-Key；修改用量后轮
   await flushPromises()
   await w.findAll('button').find((b) => b.text() === '确认扣减')!.trigger('click')
   await flushPromises()
-  expect(w.text()).toContain('req-net')
+  expect(w.text()).toContain('网络连接异常')
+  expect(w.text()).not.toContain('req-net')
 
   // 原样重试 → 同一个 Idempotency-Key
   await w.findAll('button').find((b) => b.text().includes('确认用量并扣减库存'))!.trigger('click')
@@ -268,7 +286,8 @@ it('拦截空 ai_provider、404 已归档批次与单位不一致批次', async 
   // 1) 空 ai_provider
   vi.mocked(mealPlansApi.getDetail).mockResolvedValueOnce(makePlan({ ai_provider: '   ' }))
   const { w: w1 } = await mountPlan()
-  expect(w1.text()).toContain('ai_provider')
+  expect(w1.text()).toContain('计划信息不完整')
+  expect(w1.text()).not.toContain('ai_provider')
   expect(w1.findAll('button').find((b) => b.text().includes('确认用量并扣减库存'))!.attributes('disabled')).toBeDefined()
 
   // 2) 单位不一致（库存 盒 vs 计划 个）
@@ -282,7 +301,7 @@ it('拦截空 ai_provider、404 已归档批次与单位不一致批次', async 
   vi.mocked(mealPlansApi.getDetail).mockResolvedValueOnce(makePlan())
   vi.mocked(inventoryApi.get).mockRejectedValueOnce({ code: 'RESOURCE_NOT_FOUND', message: 'gone', requestId: '', status: 404 })
   const { w: w3 } = await mountPlan()
-  expect(w3.text()).toContain('批次不存在或已归档')
+  expect(w3.text()).toContain('库存记录已不存在')
   expect(w3.findAll('button').find((b) => b.text().includes('确认用量并扣减库存'))!.attributes('disabled')).toBeDefined()
 })
 
@@ -334,13 +353,13 @@ it('跨菜品同名共用批次展示合并扣减提示与弹窗合并区，409 
 
   await w.findAll('button').find((b) => b.text().includes('确认用量并扣减库存'))!.trigger('click')
   await flushPromises()
-  expect(w.text()).toContain('按库存批次合并扣减')
+  expect(w.text()).toContain('同库存合并扣减')
 
   await w.findAll('button').find((b) => b.text() === '确认扣减')!.trigger('click')
   await flushPromises()
 
   expect(w.text()).toContain('库存不足')
-  expect(w.text()).toContain('req-409')
+  expect(w.text()).not.toContain('req-409')
   expect((w.findAll('input[inputmode="decimal"]')[0].element as HTMLInputElement).value).toBe('2.5')
   expect(inventoryApi.get).toHaveBeenCalledTimes(2)
   expect(mealPlansApi.confirm).toHaveBeenCalledTimes(1)
@@ -462,7 +481,7 @@ it('S1 竞态守卫：PLAN_A 确认与后台刷新在途切到 PLAN_B 时绝不�
   })
   await flushPromises()
   expect(w.text()).toContain('计划乙')
-  expect(w.text()).toContain('当前为建议草稿')
+  expect(w.text()).toContain('当前计划待确认')
   expect(w.text()).not.toContain('计划已确认')
 })
 
@@ -501,7 +520,8 @@ it('409 STATE_CONFLICT 仍为草稿时轮换 Idempotency-Key 并展示 requestId
   await flushPromises()
   await w.findAll('button').find((b) => b.text() === '确认扣减')!.trigger('click')
   await flushPromises()
-  expect(w.text()).toContain('req-sc')
+  expect(w.text()).toContain('库存状态已更新')
+  expect(w.text()).not.toContain('req-sc')
 
   // 再次提交 → 必须轮换新 Idempotency-Key，且确认后展示缺口 1个
   await w.findAll('button').find((b) => b.text().includes('确认用量并扣减库存'))!.trigger('click')
@@ -546,11 +566,12 @@ it('非法数量阻止确认，401 静默不重复报错，导入失败展示 re
   await flushPromises()
   expect(w.text()).not.toContain('登录已过期')
 
-  // 导入失败展示 requestId
+  // 导入失败展示友好报错且不暴露内部 requestId
   vi.mocked(mealPlansApi.getDetail).mockResolvedValueOnce(makePlan({ status: 'confirmed', confirmed_at: '2026-11-30T01:05:00Z' }))
   vi.mocked(shoppingApi.importFromMealPlan).mockRejectedValueOnce({ code: 'INTERNAL_SERVER_ERROR', message: 'boom', requestId: 'req-imp', status: 500 })
   const { w: w2 } = await mountPlan()
   await w2.findAll('button').find((b) => b.text().includes('将缺失食材加入采购清单'))!.trigger('click')
   await flushPromises()
-  expect(w2.text()).toContain('req-imp')
+  expect(w2.text()).toContain('系统繁忙')
+  expect(w2.text()).not.toContain('req-imp')
 })

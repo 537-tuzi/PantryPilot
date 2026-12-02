@@ -37,7 +37,7 @@ function daysLabel(item: InventoryItem): string {
 
 <template>
   <div>
-    <PageHeader title="首页概览" description="库存统计、临期卡片、快捷入口。" page-id="UI-02" />
+    <PageHeader title="首页概览" description="掌握家庭食材库存与临期提醒" page-id="UI-02" />
 
     <el-alert
       v-if="summaryState.error.value"
@@ -52,9 +52,9 @@ function daysLabel(item: InventoryItem): string {
     </el-alert>
     <div class="stat-cards">
       <div class="stat-card" @click="router.push({ name: 'inventory' })">
-        <span class="stat-label">库存总数</span>
+        <span class="stat-label">当前在库</span>
         <strong class="stat-value">{{ summary?.inventory_count ?? '—' }}</strong>
-        <span class="stat-hint">列表含已耗尽条目，与统计口径不同</span>
+        <span class="stat-hint">不含已用完的食材</span>
       </div>
       <div class="stat-card" @click="router.push({ name: 'expiry' })">
         <span class="stat-label">临期</span>

@@ -43,9 +43,23 @@ it('FourState error 渲染重试', async () => {
   expect(w.emitted('retry')).toHaveLength(1)
 })
 
-it('FourState empty 渲染空态', () => {
-  const w = mount(FourState, { props: { loading: false, empty: true } })
-  expect(w.findComponent({ name: 'ElEmpty' }).exists()).toBe(true)
+it('FourState empty 渲染空态；未传 #empty 不渲染 el-empty__bottom，传了则渲染插槽与 #error-actions', () => {
+  const wDefault = mount(FourState, { props: { loading: false, empty: true } })
+  expect(wDefault.findComponent({ name: 'ElEmpty' }).exists()).toBe(true)
+  expect(wDefault.find('.el-empty__bottom').exists()).toBe(false)
+
+  const wSlot = mount(FourState, {
+    props: { loading: false, empty: true },
+    slots: { empty: '<button class="custom-empty-btn">清空</button>' },
+  })
+  expect(wSlot.find('.el-empty__bottom').exists()).toBe(true)
+  expect(wSlot.find('.custom-empty-btn').exists()).toBe(true)
+
+  const wErr = mount(FourState, {
+    props: { loading: false, error: { code: 'RESOURCE_NOT_FOUND', message: 'not found', requestId: '', status: 404 } },
+    slots: { 'error-actions': '<button class="back-btn">返回</button>' },
+  })
+  expect(wErr.find('.back-btn').exists()).toBe(true)
 })
 
 it('ConfirmDialog loading 时禁用双按钮并阻止关闭/重复提交', async () => {

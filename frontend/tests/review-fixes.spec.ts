@@ -91,9 +91,9 @@ it('#5 FourState 错误经中文映射不渲染英文', () => {
   expect(w.text()).not.toContain('Inventory item')
 })
 
-it('#6 分类筛选诚实提示', () => {
+it('#6 分类筛选保持简洁商用界面不含开发提示', () => {
   const w = mount(InventoryToolbar, { props: { modelValue: {} } })
-  expect(w.text()).toContain('仅匹配已关联食材库')
+  expect(w.text()).not.toContain('仅匹配已关联食材库')
 })
 
 it('#6b 分类选项来自后端真实端点（无硬编码）', async () => {

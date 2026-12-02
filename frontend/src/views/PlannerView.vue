@@ -252,7 +252,7 @@ async function onGenerate(event?: Event): Promise<void> {
     return
   }
   if (!prefsLoaded.value || prefsError.value) {
-    validationError.value = '请先加载个人偏好，确认过敏原与忌口约束后再生成规划'
+    validationError.value = '请先加载个人偏好设置后再生成规划'
     return
   }
   const vErr = validateForm()
@@ -273,12 +273,12 @@ async function onGenerate(event?: Event): Promise<void> {
     if (typeof res?.id !== 'string' || !isValidUuid(res.id)) {
       cachedIdempotency = null
       generateError.value = {
-        message: '后端返回的膳食计划标识无效，无法打开计划详情，请稍后重试',
+        message: '膳食计划生成异常，请稍后重试',
       }
       return
     }
     cachedIdempotency = null
-    ElMessage.success('已生成膳食计划草稿，请核对用量后再确认扣减')
+    ElMessage.success('膳食计划已生成，请核对用量后确认')
     router?.push({ name: 'plan-result', params: { id: res.id } })
   } catch (e) {
     if (unmounted || mySeq !== genSeq || !aiSettings.aiEnabled) {
@@ -324,13 +324,13 @@ function goExpiry(): void {
     <AiPrivacyNotice />
     <PageHeader
       title="AI 膳食规划"
-      description="结合当前库存、临期食材与个人忌口约束生成候选膳食草稿；生成后不会自动扣减库存。"
+      description="结合当前库存、临期食材与饮食偏好，智能定制每日餐单"
       page-id="UI-07"
     />
 
     <el-empty
       v-if="!aiSettings.aiEnabled"
-      description="AI 功能已在本设备关闭。手动库存与临期管理不受影响，如需使用请前往个人偏好开启。"
+      description="AI 智能助手已关闭，常规库存与临期管理不受影响。如需使用，可前往个人偏好开启。"
     >
       <div class="empty-actions">
         <el-button type="primary" @click="goPreferences">
@@ -451,7 +451,7 @@ function goExpiry(): void {
               :disabled="!canSubmit"
               @click="onGenerate"
             >
-              生成膳食计划草稿
+              生成膳食计划
             </el-button>
             <el-button :disabled="generating" @click="goExpiry">
               查看临期食材
@@ -466,9 +466,6 @@ function goExpiry(): void {
           :closable="false"
           class="section-alert"
         >
-          <p v-if="generateError.requestId" class="error-rid">
-            请求 ID：{{ generateError.requestId }}
-          </p>
           <div class="fallback-actions">
             <el-button size="small" :disabled="!canSubmit" @click="onGenerate()">
               重试生成
@@ -512,22 +509,27 @@ function goExpiry(): void {
   gap: 8px;
   margin-top: 8px;
 }
+.planner-actions :deep(.el-button + .el-button),
+.fallback-actions :deep(.el-button + .el-button),
+.empty-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
 .section-alert {
   margin-top: 12px;
   margin-bottom: 12px;
-}
-.error-rid {
-  margin: 4px 0 0;
-  font-size: 12px;
-  color: #64748b;
 }
 .muted {
   color: #64748b;
   font-size: 12px;
 }
-@media (max-width: 760px) {
+@media (max-width: 960px) {
   .planner-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 640px) {
+  .planner-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

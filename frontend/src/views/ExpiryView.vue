@@ -77,7 +77,7 @@ function goPlanner(): void {
 
 <template>
   <div>
-    <PageHeader title="临期管理" description="临期/过期列表、到期日、剩余天数。状态由服务端按 3 天阈值计算。" page-id="UI-06">
+    <PageHeader title="临期管理" description="及时处理即将到期与已过期的食材，减少浪费" page-id="UI-06">
       <template #actions>
         <el-button @click="goPlanner">
           去规划

@@ -6,6 +6,6 @@
   <el-alert
     type="warning"
     :closable="false"
-    title="过敏原与忌口是服务端校验的硬约束，将在 AI 膳食规划生成时参与后端校验，请如实填写。"
+    title="系统将在生成膳食规划时严格避开您填写的过敏原与忌口食材，请如实填写。"
   />
 </template>
