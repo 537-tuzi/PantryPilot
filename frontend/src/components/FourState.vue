@@ -21,11 +21,18 @@ defineEmits<{ retry: [] }>()
   <el-skeleton v-if="loading" :rows="loadingRows" animated />
   <div v-else-if="error" class="pp-four-state-error">
     <el-alert type="error" :title="mapErrorMessage(error)" :closable="false" />
-    <el-button type="primary" @click="$emit('retry')">
-      重试
-    </el-button>
+    <div class="pp-four-state-actions">
+      <el-button type="primary" @click="$emit('retry')">
+        重试
+      </el-button>
+      <slot name="error-actions" />
+    </div>
   </div>
-  <el-empty v-else-if="empty" :description="emptyText" />
+  <el-empty v-else-if="empty" :description="emptyText">
+    <template v-if="$slots.empty" #default>
+      <slot name="empty" />
+    </template>
+  </el-empty>
   <slot v-else />
 </template>
 
@@ -35,5 +42,10 @@ defineEmits<{ retry: [] }>()
   flex-direction: column;
   gap: 12px;
   align-items: flex-start;
+}
+.pp-four-state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 </style>

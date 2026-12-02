@@ -25,6 +25,9 @@ onMounted(() => {
 
 function onFilter(value: ShoppingStatus | undefined): void {
   statusFilter.value = value
+  if (error.value) {
+    items.value = []
+  }
   setPage(1)
 }
 
@@ -100,6 +103,11 @@ function onCreated(): void {
   statusFilter.value = undefined
   setPage(1)
 }
+
+function onRetry(): void {
+  items.value = []
+  void load()
+}
 </script>
 
 <template>
@@ -129,7 +137,7 @@ function onCreated(): void {
       :error="error"
       :empty="!loading && !error && items.length === 0"
       :empty-text="statusFilter ? '该状态下暂无条目' : '采购清单还是空的'"
-      @retry="load"
+      @retry="onRetry"
     >
       <div class="shop-list">
         <ShoppingItemRow

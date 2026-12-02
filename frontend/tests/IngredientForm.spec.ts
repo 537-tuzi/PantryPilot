@@ -1,7 +1,8 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { createMemoryHistory, createRouter } from 'vue-router'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { createPinia, setActivePinia } from 'pinia'
+import { ElMessageBox } from 'element-plus'
 
 vi.mock('@/api/inventory', () => ({
   list: vi.fn(),
@@ -58,9 +59,13 @@ function makeRouter() {
   })
 }
 
-async function mountForm(name: string, params: Record<string, string> = {}) {
+async function mountForm(
+  name: string,
+  params: Record<string, string> = {},
+  query: Record<string, string> = {},
+) {
   const router = makeRouter()
-  router.push({ name, params })
+  router.push({ name, params, query })
   await router.isReady()
   const w = mount(IngredientFormView, { global: { plugins: [router] } })
   await flushPromises()
@@ -150,4 +155,56 @@ it('编辑仅改日期发送 null 清空与 reason adjust', async () => {
   vm.form.expiry_date = ''
   await vm.onSubmit()
   expect(api.update).toHaveBeenCalledWith('i1', { expected_version: 1, expiry_date: null, reason: 'adjust' })
+})
+
+it('新增与编辑返回库存页保留合法筛选 query（并过滤无关参数）', async () => {
+  vi.mocked(api.create).mockResolvedValue(item())
+  const { vm, router } = await mountForm('ingredient-form', {}, { name: '牛奶', status: 'expiring', junk: 'x' })
+  vm.form.display_name = '酸奶'
+  vm.form.quantity = '1'
+  vm.form.unit = '杯'
+  await vm.onSubmit()
+  await flushPromises()
+  expect(router.currentRoute.value.name).toBe('inventory')
+  expect(router.currentRoute.value.query).toEqual({ name: '牛奶', status: 'expiring' })
+})
+
+it('编辑 409 后 refetch 404 与直接 404 均清 dirty，不被 RouterView 脏守卫拦截并带原筛选返回库存页', async () => {
+  vi.mocked(api.get)
+    .mockResolvedValueOnce(item())
+    .mockRejectedValueOnce({ code: 'RESOURCE_NOT_FOUND', message: 'gone', requestId: '', status: 404 })
+    .mockResolvedValueOnce(item())
+  vi.mocked(api.update)
+    .mockRejectedValueOnce({ code: 'STATE_CONFLICT', message: 'conflict', requestId: '', status: 409 })
+    .mockRejectedValueOnce({ code: 'RESOURCE_NOT_FOUND', message: 'gone', requestId: '', status: 404 })
+
+  // 1) 409 -> 404 在真实 RouterView 内注册 useUnsavedGuard，不应弹离开确认框
+  const router1 = makeRouter()
+  await router1.push({ name: 'ingredient-edit', params: { id: 'i1' }, query: { category: '乳制品' } })
+  await router1.isReady()
+  const w1 = mount({ components: { RouterView }, template: '<RouterView />' }, { global: { plugins: [router1] } })
+  await flushPromises()
+  const vm1 = w1.findComponent(IngredientFormView).vm as unknown as Exposed & { dirty: boolean }
+  vm1.form.quantity = '2.000'
+  await vm1.onSubmit()
+  await flushPromises()
+  expect(vm1.dirty).toBe(false)
+  expect(ElMessageBox.confirm).not.toHaveBeenCalled()
+  expect(router1.currentRoute.value.name).toBe('inventory')
+  expect(router1.currentRoute.value.query).toEqual({ category: '乳制品' })
+
+  // 2) 直接 404 同样清 dirty 并放行返回库存页（保留原筛选）
+  const router2 = makeRouter()
+  await router2.push({ name: 'ingredient-edit', params: { id: 'i1' }, query: { status: 'expiring' } })
+  await router2.isReady()
+  const w2 = mount({ components: { RouterView }, template: '<RouterView />' }, { global: { plugins: [router2] } })
+  await flushPromises()
+  const vm2 = w2.findComponent(IngredientFormView).vm as unknown as Exposed & { dirty: boolean }
+  vm2.form.quantity = '2.000'
+  await vm2.onSubmit()
+  await flushPromises()
+  expect(vm2.dirty).toBe(false)
+  expect(ElMessageBox.confirm).not.toHaveBeenCalled()
+  expect(router2.currentRoute.value.name).toBe('inventory')
+  expect(router2.currentRoute.value.query).toEqual({ status: 'expiring' })
 })

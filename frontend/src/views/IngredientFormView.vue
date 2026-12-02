@@ -14,11 +14,22 @@ import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import type { InventoryItem, InventoryUpdateRequest } from '@/types/api'
 import { compareDecimal, isValidDecimal } from '@/utils/decimal'
 import { mapErrorMessage, showErrorToast } from '@/utils/errorMap'
+import { parseInventoryQuery, serializeInventoryQuery } from '@/utils/inventoryQuery'
 
 const route = useRoute()
 const router = useRouter()
 const id = computed(() => route.params.id as string | undefined)
 const isEdit = computed(() => Boolean(id.value))
+const inventoryQuery = computed(() => serializeInventoryQuery(parseInventoryQuery(route.query)))
+
+function goInventory(): void {
+  const q = inventoryQuery.value
+  if (Object.keys(q).length > 0) {
+    router.push({ name: 'inventory', query: q })
+  } else {
+    router.push({ name: 'inventory' })
+  }
+}
 
 const form = reactive({
   display_name: '',
@@ -138,13 +149,13 @@ async function onSubmit(event?: Event): Promise<void> {
       const body = buildDiff()
       if (Object.keys(body).length === 1) {
         dirty.value = false
-        router.push({ name: 'inventory' })
+        goInventory()
         return
       }
       await inventoryApi.update(id.value, body)
       ElMessage.success('已保存')
       dirty.value = false
-      router.push({ name: 'inventory' })
+      goInventory()
     } else {
       await inventoryApi.create({
         display_name: name,
@@ -156,7 +167,7 @@ async function onSubmit(event?: Event): Promise<void> {
       })
       ElMessage.success('已新增')
       dirty.value = false
-      router.push({ name: 'inventory' })
+      goInventory()
     }
   } catch (e) {
     const err = e as NormalizedError
@@ -168,11 +179,17 @@ async function onSubmit(event?: Event): Promise<void> {
       } catch (e2) {
         const err2 = e2 as NormalizedError
         if (err2.code === 'RESOURCE_NOT_FOUND') {
-          router.push({ name: 'inventory' })
+          dirty.value = false
+          ElMessage.info('该食材已被删除')
+          goInventory()
         } else {
           conflict.value = mapErrorMessage(err2)
         }
       }
+    } else if (err.code === 'RESOURCE_NOT_FOUND') {
+      dirty.value = false
+      ElMessage.info('该食材已被删除')
+      goInventory()
     } else {
       showErrorToast(err)
     }
@@ -182,7 +199,7 @@ async function onSubmit(event?: Event): Promise<void> {
 }
 
 function onCancel(): void {
-  router.push({ name: 'inventory' })
+  goInventory()
 }
 
 defineExpose({ form, onSubmit, dirty, validationError, loadItem })
