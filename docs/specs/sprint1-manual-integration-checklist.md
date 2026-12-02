@@ -21,8 +21,33 @@
 - [ ] 深链刷新（/inventory 直接刷新）nginx try_files → index.html 正常。
 
 ## 响应式（NFR-009，浏览器验证）
-- [ ] 375px（手机）：侧栏横向导航、库存/临期卡片态、表单单列、无横向滚动。
-- [ ] 768px（平板）/ 1280px（桌面）：侧栏导航、表格态布局正常。
+
+- [x] 375px（手机）：侧栏横向导航、库存/临期卡片态、表单单列、无横向滚动。
+- [x] 768px（平板）/ 1280px（桌面）：侧栏导航、表格态布局正常。
+
+**已于 2026-12-02 自动验证（headless Firefox + W3C WebDriver）**：375 / 768 / 1280 三档
+× 9 个页面（login / home / inventory / ingredient-form / expiry / shopping / preferences /
+ai-entry / planner）全部**无横向溢出、无元素越出视口右边界**，且逐档截图留证。
+复现命令：
+
+```bash
+bash scripts/dev.sh up && cd frontend && npm run dev     # 前后端
+geckodriver --port 4444 --host 127.0.0.1 &               # 浏览器驱动
+TOKEN=$(curl -s -X POST http://localhost:5200/api/v1/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"demo@example.com","password":"demo12345"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
+node tests/responsive/check-responsive.mjs http://localhost:5200 "$TOKEN" /tmp/responsive
+```
+
+探测脚本固化在 `frontend/tests/responsive/check-responsive.mjs`（原生 fetch 走 W3C WebDriver，
+不引入新依赖；不进 vitest —— 它需要浏览器与运行中的服务）。
+
+**自动化覆盖不到、仍需人工在真实浏览器补验的**：
+- Chrome / Safari 上的真实鼠标与键盘操作（本次只测了 Firefox）
+- 中文输入法（IME）composition 期间 `el-input` 的 `@input` + 300ms 防抖是否误触发中间态查询
+- 地址栏手动编辑后回车（本次走的是 SPA pushState/popstate 与整页导航两条路径）
+- `el-input` 的 clearable "×" 清除按钮
+- 移动端真机的触摸与滚动手感
 
 ## 门禁
 - [ ] `npm run lint && npm run typecheck && npx vitest run && npm run build` 全绿。
