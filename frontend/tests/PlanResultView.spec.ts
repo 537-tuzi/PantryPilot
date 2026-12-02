@@ -102,6 +102,7 @@ function makeRouter() {
     history: createMemoryHistory(),
     routes: [
       { path: '/', name: 'home', component: { render: () => null } },
+      { path: '/planner', name: 'planner', component: { render: () => null } },
       { path: '/shopping', name: 'shopping', component: { render: () => null } },
       { path: '/plans/:id', name: 'plan-result', component: PlanResultView },
     ],
@@ -149,10 +150,26 @@ it('工具函数：安全解析快照与约束、1:1 幂等指纹、4 种导入�
   expect(formatShoppingImportMessage({ meal_plan_id: PLAN_A, created_count: 0, skipped_count: 0 })).toContain('没有需要补充')
 })
 
-it('非法 UUID 直接展示友好提示且不发请求', async () => {
-  const { w } = await mountPlan('not-a-uuid')
+it('非法 UUID 与 404 加载错误均提供返回膳食规划与返回首页引导', async () => {
+  const { w, router } = await mountPlan('not-a-uuid')
   expect(mealPlansApi.getDetail).not.toHaveBeenCalled()
   expect(w.text()).toContain('未找到该膳食计划')
+  await w.findAll('button').find((b) => b.text() === '返回膳食规划')!.trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.name).toBe('planner')
+
+  vi.mocked(mealPlansApi.getDetail).mockRejectedValueOnce({
+    code: 'RESOURCE_NOT_FOUND',
+    message: 'Not found',
+    requestId: 'r404',
+    status: 404,
+  })
+  const { w: wErr, router: routerErr } = await mountPlan(PLAN_A)
+  expect(wErr.text()).toContain('资源不存在或已被删除')
+  expect(wErr.findAll('button').some((b) => b.text() === '返回膳食规划')).toBe(true)
+  await wErr.findAll('button').find((b) => b.text() === '返回首页')!.trigger('click')
+  await flushPromises()
+  expect(routerErr.currentRoute.value.name).toBe('home')
 })
 
 it('草稿态渲染菜谱/步骤/实时库存，确认扣减经二次确认带 meal_plan_ingredient_id 与 Idempotency-Key', async () => {

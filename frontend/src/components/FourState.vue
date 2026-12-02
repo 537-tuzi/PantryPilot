@@ -48,4 +48,7 @@ defineEmits<{ retry: [] }>()
   flex-wrap: wrap;
   gap: 8px;
 }
+.pp-four-state-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
 </style>

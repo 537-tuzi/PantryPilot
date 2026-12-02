@@ -54,13 +54,13 @@ defineExpose({ form, onSubmit, error })
 <template>
   <el-form label-position="top" novalidate class="shopping-add" @submit.prevent="onSubmit">
     <el-form-item label="名称">
-      <el-input v-model="form.display_name" maxlength="200" show-word-limit />
+      <el-input v-model="form.display_name" maxlength="200" show-word-limit placeholder="输入食材名称" />
     </el-form-item>
     <el-form-item label="数量">
-      <DecimalInput v-model="form.quantity" />
+      <DecimalInput v-model="form.quantity" placeholder="请输入数量" />
     </el-form-item>
     <el-form-item label="单位">
-      <el-input v-model="form.unit" maxlength="32" />
+      <el-input v-model="form.unit" maxlength="32" placeholder="如 g / 个 / 盒" />
     </el-form-item>
     <el-alert v-if="error" type="error" :title="error" :closable="false" class="shopping-add-error" />
     <el-button type="primary" native-type="submit" :loading="submitting" :disabled="submitting">

@@ -580,6 +580,9 @@ async function onImportShopping(): Promise<void> {
 function goHome(): void {
   router?.push({ name: 'home' })
 }
+function goPlanner(): void {
+  router?.push({ name: 'planner' })
+}
 function goShopping(): void {
   router?.push({ name: 'shopping' })
 }
@@ -595,9 +598,14 @@ function goShopping(): void {
     />
 
     <el-empty v-if="!hasValidPlanId" description="未找到该膳食计划，请从膳食规划或首页进入。">
-      <el-button type="primary" @click="goHome">
-        返回首页
-      </el-button>
+      <div class="empty-actions">
+        <el-button type="primary" @click="goPlanner">
+          返回膳食规划
+        </el-button>
+        <el-button @click="goHome">
+          返回首页
+        </el-button>
+      </div>
     </el-empty>
 
     <FourState
@@ -608,6 +616,14 @@ function goShopping(): void {
       empty-text="未找到该膳食计划"
       @retry="loadPlan"
     >
+      <template #error-actions>
+        <el-button @click="goPlanner">
+          返回膳食规划
+        </el-button>
+        <el-button @click="goHome">
+          返回首页
+        </el-button>
+      </template>
       <template v-if="plan">
         <el-alert
           v-if="plan.status === 'draft'"
@@ -759,5 +775,14 @@ function goShopping(): void {
 }
 .confirm-warn {
   margin-top: 8px;
+}
+.empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.empty-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 </style>
