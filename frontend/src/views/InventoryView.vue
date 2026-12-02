@@ -39,6 +39,14 @@ const consumeVisible = ref(false)
 const consumeItem = ref<InventoryItem | null>(null)
 
 onMounted(() => {
+  // 深链里带了非法/超长的筛选值时，parseInventoryQuery 会把它们丢弃
+  // （例如 ?status=not-a-status、?name=<201 字>）。此时列表是"未筛选"的，
+  // 但地址栏还显示着那个筛选值 —— 语义不一致，转把这个链接分享出去，
+  // 对方看到的也是未筛选，却以为有筛选。这里把地址栏改写成规范形式。
+  const canonical = serializeInventoryQuery(filters.value)
+  if (!isRouteQuerySynced(route.query, canonical)) {
+    void router.replace({ name: 'inventory', query: canonical })
+  }
   void load()
 })
 
