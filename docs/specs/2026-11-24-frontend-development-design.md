@@ -229,7 +229,7 @@ export interface ShoppingItem {
 | # | 偏差/风险 | 处理 | 依据 |
 |---|---|---|---|
 | D1 | ~~FR-005 分类 Must 不可实现~~：**已闭环** —— 新增 `GET /inventory/categories`（后端返回真实食材库分类）+ seed 关联 `ingredient_id`，分类筛选接真实后端 | 实测：categories 返回 乳制品/肉类/蔬菜/蛋类，演示数据 6 条全部关联 | PR #19 |
-| D2 | ~~FR-010 统计与列表口径不一致~~：**已闭环** —— dashboard 与列表统一按 `quantity > 0` 统计 | 实测：dashboard.inventory_count = 6 = 列表 total | PR #19 |
+| D2 | **FR-010 统计与列表口径不同**：dashboard 过滤 `quantity > 0`，列表不过滤 —— 这是**有意保留**的差异：耗尽（quantity=0）的条目要留在列表里，用户才能看到并清理它（清单「耗尽→条目保留」）| 已按原定处理方式闭环：首页统计卡显式标注「不含已用完的食材」，跳转目标也已修正（库存→/inventory、临期/过期→/expiry）。两侧数字不同是预期行为，不是缺陷 | 批评 G1/T3 |
 | D3 | 名称长度 03 §5 1~80 vs 后端 1~200 | 创建 80、编辑容忍 200；登记文档同步 | G21 |
 | D4 | **台账 Sprint计划 row3 vs Backlog Sprint 列矛盾**（确认扣减/采购 Sprint1 vs Sprint3） | 以 Backlog+01+README 三源为准；登记待 PO 确认 | F16 |
 | D5 | ~~Backlog "已完成"实指后端、前端全占位~~：**已过时** —— 10 个页面均已实现（UI-01~UI-10） | 本 spec 的起点描述已失效 | PR #12/#13/#19 |
