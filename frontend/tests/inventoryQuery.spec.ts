@@ -261,3 +261,44 @@ it('S2-1/S2-2 回归：快切 A→B→A 不回弹；外部清空取消悬挂防�
   expect(router.currentRoute.value.name).toBe('ingredient-edit')
   expect(router.currentRoute.value.query).toEqual({ category: '乳制品' })
 })
+
+it('超长 name/category 不进 API 请求（否则后端 400，整页列表报错）', async () => {
+  // 长度约束必须在筛选**进入 filters.value 的那一刻**成立：
+  // filters.value 会直接进 inventoryApi.list 的参数，只在 URL 解析那侧校验是不够的
+  // ——用户在搜索框输入超长内容那条路径根本不过 parseInventoryQuery。
+  const router = makeRouter()
+  await router.push('/inventory')
+  await router.isReady()
+  const w = mount({ components: { RouterView }, template: '<RouterView />' }, { global: { plugins: [router] } })
+  await flushPromises()
+  vi.mocked(inventoryApi.list).mockClear()
+
+  const toolbar = w.findComponent(InventoryToolbar)
+  toolbar.vm.$emit('change', { name: '牛'.repeat(201), category: '菜'.repeat(101) })
+  await flushPromises()
+
+  const last = vi.mocked(inventoryApi.list).mock.calls.at(-1)?.[0]
+  expect(last?.name).toBeUndefined()
+  expect(last?.category).toBeUndefined()
+  // 地址栏里也不能留下后端不认的超长值
+  expect(String(router.currentRoute.value.query.name ?? '').length).toBeLessThanOrEqual(200)
+  expect(String(router.currentRoute.value.query.category ?? '').length).toBeLessThanOrEqual(100)
+})
+
+it('长度在上限内的 name/category 正常发给后端', async () => {
+  const router = makeRouter()
+  await router.push('/inventory')
+  await router.isReady()
+  const w = mount({ components: { RouterView }, template: '<RouterView />' }, { global: { plugins: [router] } })
+  await flushPromises()
+  vi.mocked(inventoryApi.list).mockClear()
+
+  const okName = '牛'.repeat(200)
+  const okCategory = '菜'.repeat(100)
+  w.findComponent(InventoryToolbar).vm.$emit('change', { name: okName, category: okCategory })
+  await flushPromises()
+
+  const last = vi.mocked(inventoryApi.list).mock.calls.at(-1)?.[0]
+  expect(last?.name).toBe(okName)
+  expect(last?.category).toBe(okCategory)
+})
