@@ -110,7 +110,11 @@ it('已入库后操作区隐藏、字段锁定', () => {
 
 it('保存中或父级 busy 时字段锁定', () => {
   // saving 是卡片自身的状态，busy 是父级属性 —— 两条路径都要锁
-  for (const [over, props] of [[{ status: 'saving' as const }, {}], [{}, { busy: true }]]) {
+  const cases: [Partial<EditableDraftCard>, Record<string, unknown>][] = [
+    [{ status: 'saving' }, {}],
+    [{}, { busy: true }],
+  ]
+  for (const [over, props] of cases) {
     const w = mountCard(over, props)
     for (const input of w.findAll('.field input')) {
       expect((input.element as HTMLInputElement).disabled).toBe(true)
