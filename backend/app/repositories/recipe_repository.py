@@ -11,9 +11,6 @@ from app.models.recipe import Recipe
 
 
 class RecipeRepository:
-    def get(self, db: Session, recipe_id: UUID) -> Recipe | None:
-        return db.scalar(select(Recipe).where(Recipe.id == recipe_id))
-
     def get_visible(self, db: Session, user_id: UUID, recipe_id: UUID) -> Recipe | None:
         """Public recipes (user_id IS NULL) plus the caller's own recipes."""
         statement = select(Recipe).where(

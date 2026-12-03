@@ -88,6 +88,7 @@ class InventoryRepository:
             statement.order_by(
                 InventoryItem.expiry_date.asc().nulls_last(),
                 InventoryItem.created_at.desc(),
+                InventoryItem.id.asc(),
             )
             .offset((page - 1) * page_size)
             .limit(page_size)
@@ -113,7 +114,7 @@ class InventoryRepository:
                 InventoryItem.expiry_date.is_not(None),
                 InventoryItem.expiry_date <= today + timedelta(days=window_days),
             )
-            .order_by(InventoryItem.expiry_date.asc())
+            .order_by(InventoryItem.expiry_date.asc(), InventoryItem.id.asc())
         )
         return list(db.scalars(statement))
 
@@ -129,6 +130,7 @@ class InventoryRepository:
             )
             .order_by(InventoryItem.id)
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
         return list(db.scalars(statement))
 
