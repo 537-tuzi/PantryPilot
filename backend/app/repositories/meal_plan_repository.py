@@ -70,12 +70,20 @@ class MealPlanRepository:
         db.add(confirmation)
 
     def list_ingredients(
-        self, db: Session, plan_id: UUID, ingredient_ids: list[UUID] | None = None
+        self,
+        db: Session,
+        user_id: UUID,
+        plan_id: UUID,
+        ingredient_ids: list[UUID] | None = None,
     ) -> list[MealPlanIngredient]:
         statement = (
             select(MealPlanIngredient)
             .join(MealPlanItem, MealPlanIngredient.meal_plan_item_id == MealPlanItem.id)
-            .where(MealPlanItem.meal_plan_id == plan_id)
+            .join(MealPlan, MealPlanItem.meal_plan_id == MealPlan.id)
+            .where(
+                MealPlan.user_id == user_id,
+                MealPlanItem.meal_plan_id == plan_id,
+            )
         )
         if ingredient_ids is not None:
             statement = statement.where(MealPlanIngredient.id.in_(ingredient_ids))
