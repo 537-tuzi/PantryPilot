@@ -160,6 +160,32 @@ class InventoryRepository:
         result = db.execute(statement.execution_options(synchronize_session=False))
         return int(result.rowcount or 0)
 
+    def list_active_for_ai(self, db: Session, user_id: UUID) -> list[InventoryItem]:
+        """Return all non-archived, positive-quantity batches for AI context."""
+        statement = (
+            select(InventoryItem)
+            .where(
+                InventoryItem.user_id == user_id,
+                InventoryItem.archived_at.is_(None),
+                InventoryItem.quantity > Decimal("0"),
+            )
+            .order_by(
+                InventoryItem.expiry_date.asc().nulls_last(),
+                InventoryItem.id.asc(),
+            )
+        )
+        return list(db.scalars(statement))
+
+    def catalog_names_by_normalized(self, db: Session, names: set[str]) -> set[str]:
+        """Return normalized catalog names found for the supplied names."""
+        normalized = {name.strip().casefold() for name in names if name.strip()}
+        if not normalized:
+            return set()
+        statement = select(IngredientCatalog.canonical_name).where(
+            func.lower(func.btrim(IngredientCatalog.canonical_name)).in_(normalized)
+        )
+        return {name.casefold() for name in db.scalars(statement)}
+
     def list_transactions(
         self, db: Session, user_id: UUID, item_id: UUID
     ) -> list[InventoryTransaction]:
