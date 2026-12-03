@@ -7,6 +7,7 @@
 from fastapi import APIRouter
 
 from app.api.v1.endpoints import (
+    ai,
     auth,
     dashboard,
     health,
@@ -19,6 +20,7 @@ from app.api.v1.endpoints import (
 api_router = APIRouter()
 api_router.include_router(health.router, tags=["health"])
 api_router.include_router(auth.router)
+api_router.include_router(ai.router)
 api_router.include_router(users.router)
 api_router.include_router(inventory.router)
 api_router.include_router(meal_plans.router)

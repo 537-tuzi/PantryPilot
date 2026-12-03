@@ -57,6 +57,15 @@ class MealPlanRepository:
         )
         return db.scalar(statement)
 
+    def add_plan(self, db: Session, plan: MealPlan) -> None:
+        db.add(plan)
+
+    def add_item(self, db: Session, item: MealPlanItem) -> None:
+        db.add(item)
+
+    def add_ingredient(self, db: Session, ingredient: MealPlanIngredient) -> None:
+        db.add(ingredient)
+
     def add_confirmation(self, db: Session, confirmation: MealPlanConfirmation) -> None:
         db.add(confirmation)
 
