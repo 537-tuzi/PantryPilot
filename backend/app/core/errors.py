@@ -144,9 +144,7 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException) 
     }
     error_type = error_by_status.get(exc.status_code)
     if error_type is not None:
-        return await app_error_handler(
-            request, error_type(str(exc.detail)), headers=exc.headers
-        )
+        return await app_error_handler(request, error_type(str(exc.detail)), headers=exc.headers)
     error = HttpError(str(exc.detail))
     error.status_code = exc.status_code
     return await app_error_handler(request, error, headers=exc.headers)
