@@ -14,10 +14,9 @@
 from __future__ import annotations
 
 import sys
-from datetime import datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from uuid import uuid4
-from zoneinfo import ZoneInfo
 
 
 def _bootstrap_import_path() -> None:
@@ -43,6 +42,7 @@ from sqlalchemy import bindparam, inspect, text  # noqa: E402
 from app.core.config import settings  # noqa: E402
 from app.core.security import hash_password  # noqa: E402
 from app.db.session import engine  # noqa: E402
+from app.domain.expiry import current_date  # noqa: E402
 
 DEMO_USERNAME = "demo"
 DEMO_EMAIL = "demo@example.com"
@@ -66,11 +66,12 @@ def table_exists(inspector: object, name: str) -> bool:
 
 def seed() -> None:
     """写入合成数据。"""
+    if settings.app_env.strip().lower() not in {"development", "dev", "local", "test"}:
+        raise SystemExit("拒绝在非开发/测试环境写入演示账户")
+
     inspector = inspect(engine)
-    # 「今天」必须与应用一致：容器系统时区是 UTC，而临期判定按 APP_TIMEZONE 的
-    # 今天计算（docs/adr/0001-app-timezone.md）。用 date.today() 会在 UTC 16:00
-    # 之后（即上海时间次日 0 点起）差一天，导致演示数据的到期日偏移。
-    today = datetime.now(ZoneInfo(settings.app_timezone)).date()
+    # 「今天」必须与应用一致（APP_TIMEZONE，ADR-0001）；不要用 date.today()。
+    today = current_date()
 
     known = ("users", "ingredient_catalog", "inventory_items")
     if not any(table_exists(inspector, name) for name in known):
@@ -81,8 +82,9 @@ def seed() -> None:
         return
 
     with engine.begin() as conn:
+        user_id = None
         if table_exists(inspector, "users"):
-            conn.execute(
+            user_id = conn.execute(
                 text(
                     """
                     INSERT INTO users (id, username, email, password_hash, is_active, created_at, updated_at)
@@ -92,6 +94,7 @@ def seed() -> None:
                         password_hash = EXCLUDED.password_hash,
                         is_active = true,
                         updated_at = now()
+                    RETURNING id
                     """
                 ),
                 {
@@ -103,7 +106,7 @@ def seed() -> None:
                     # 使用与应用登录一致的 Argon2id 哈希，不写入明文密码。
                     "password_hash": hash_password(DEMO_PASSWORD),
                 },
-            )
+            ).scalar()
             print("已写入演示账户")
 
         if table_exists(inspector, "ingredient_catalog"):
@@ -120,14 +123,7 @@ def seed() -> None:
                 )
             print("已写入食材目录")
 
-        if table_exists(inspector, "inventory_items"):
-            user_id = conn.execute(
-                text("SELECT id FROM users WHERE username = :username"),
-                {"username": DEMO_USERNAME},
-            ).scalar()
-            if user_id is None:
-                print("未找到演示账户，跳过库存写入")
-                return
+        if user_id is not None and table_exists(inspector, "inventory_items"):
             # 重跑幂等：先清掉**本脚本上次写入的批次**（演示账户 + 同名同单位），
             # 再写入关联食材库的批次。
             #

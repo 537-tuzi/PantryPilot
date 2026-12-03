@@ -91,10 +91,14 @@ cd frontend && npm install && npm run dev    # http://localhost:5200，/api 自�
 
 ```bash
 cp .env.example .env
+# 必须先把 SECRET_KEY 换成强随机值，否则服务拒绝启动
 docker compose -f deploy/docker-compose.yml up -d --build
 docker compose -f deploy/docker-compose.yml exec backend alembic upgrade head
 curl http://localhost/health
 ```
+
+运行后端测试前需配置独立的 `TEST_DATABASE_URL`，说明见
+[`docs/test-database-setup.md`](docs/test-database-setup.md)。
 
 环境变量放在**仓库根目录**的 `.env`（后端从根目录读取）：`SECRET_KEY` 保留占位符会导致服务拒绝启动。
 
@@ -123,7 +127,9 @@ curl http://localhost/health
 
 ## 当前状态
 
-准备阶段已完成（立项基线、需求桌面研究、原型、架构与接口基线、仓库骨架与规范、首次部署验证）。
-**Sprint 1（认证、库存、临期规则、首页）尚未开工**，六条开发分支目前都停在初始基线。
+Sprint 1/2/3 的确定性业务已实现：邮箱注册/登录与 JWT、用户偏好、库存 CRUD/归档/临期/审计流水、
+首页汇总、计划详情与确认扣减（幂等 + 行锁 + 乐观锁）、采购清单（状态机/软删除）与计划导入；
+前端 UI-01~UI-10 已实现并接入后端。
 
+AI 自然语言录入与膳食规划的后端尚未实现（C 组）；前端页面已按契约完成，接口缺失时降级为手动操作。
 执行进度以 `10_工程管理台账.xlsx` 为准；部署环境的验证记录见 `文档/08` 附录 A。
