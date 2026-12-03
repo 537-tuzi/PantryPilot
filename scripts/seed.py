@@ -18,13 +18,31 @@ from datetime import timedelta
 from pathlib import Path
 from uuid import uuid4
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
-from app.core.config import settings
-from app.core.security import hash_password
-from app.db.session import engine
-from app.domain.expiry import current_date
-from sqlalchemy import inspect, text
+def _bootstrap_import_path() -> None:
+    """把后端包目录加入 sys.path。
+
+    兼容三种运行方式：
+      - 仓库布局： <repo>/scripts/seed.py + <repo>/backend/app
+      - 容器布局： /app/scripts/seed.py    + /app/app
+      - 直接在 backend 目录下运行
+    """
+    here = Path(__file__).resolve()
+    for candidate in (here.parents[1] / "backend", here.parents[1], Path.cwd()):
+        if (candidate / "app" / "__init__.py").exists():
+            sys.path.insert(0, str(candidate))
+            return
+    raise RuntimeError("未找到后端包目录（app/），请在仓库根目录或 backend 目录下运行")
+
+
+_bootstrap_import_path()
+
+from sqlalchemy import bindparam, inspect, text  # noqa: E402
+
+from app.core.config import settings  # noqa: E402
+from app.core.security import hash_password  # noqa: E402
+from app.db.session import engine  # noqa: E402
+from app.domain.expiry import current_date  # noqa: E402
 
 DEMO_USERNAME = "demo"
 DEMO_EMAIL = "demo@example.com"
@@ -52,7 +70,16 @@ def seed() -> None:
         raise SystemExit("拒绝在非开发/测试环境写入演示账户")
 
     inspector = inspect(engine)
+    # 「今天」必须与应用一致（APP_TIMEZONE，ADR-0001）；不要用 date.today()。
     today = current_date()
+
+    known = ("users", "ingredient_catalog", "inventory_items")
+    if not any(table_exists(inspector, name) for name in known):
+        print(
+            "未发现业务表（users / ingredient_catalog / inventory_items）。"
+            "业务模型尚未落地时属正常情况；模型就绪后请先执行 alembic upgrade head 再重跑本脚本。"
+        )
+        return
 
     with engine.begin() as conn:
         user_id = None
@@ -60,10 +87,8 @@ def seed() -> None:
             user_id = conn.execute(
                 text(
                     """
-                    INSERT INTO users
-                        (id, username, email, password_hash, is_active, created_at, updated_at)
-                    VALUES
-                        (:id, :username, :email, :password_hash, true, now(), now())
+                    INSERT INTO users (id, username, email, password_hash, is_active, created_at, updated_at)
+                    VALUES (:id, :username, :email, :password_hash, true, now(), now())
                     ON CONFLICT (username) DO UPDATE
                     SET email = EXCLUDED.email,
                         password_hash = EXCLUDED.password_hash,
@@ -73,6 +98,8 @@ def seed() -> None:
                     """
                 ),
                 {
+                    # 主键由 Python 侧生成（模型用 default=uuid4，数据库没有默认值），
+                    # 裸 SQL 插入必须自己提供 id
                     "id": uuid4(),
                     "username": DEMO_USERNAME,
                     "email": DEMO_EMAIL,
@@ -87,10 +114,8 @@ def seed() -> None:
                 conn.execute(
                     text(
                         """
-                        INSERT INTO ingredient_catalog
-                            (id, canonical_name, category, default_unit)
-                        VALUES
-                            (:id, :name, :category, :unit)
+                        INSERT INTO ingredient_catalog (id, canonical_name, category, default_unit)
+                        VALUES (:id, :name, :category, :unit)
                         ON CONFLICT DO NOTHING
                         """
                     ),
@@ -99,31 +124,65 @@ def seed() -> None:
             print("已写入食材目录")
 
         if user_id is not None and table_exists(inspector, "inventory_items"):
-            existing = conn.execute(
-                text("SELECT count(*) FROM inventory_items WHERE user_id = :user_id"),
-                {"user_id": user_id},
-            ).scalar()
-            if existing:
-                print("演示账户已有库存，跳过库存写入")
-                return
+            # 重跑幂等：先清掉**本脚本上次写入的批次**（演示账户 + 同名同单位），
+            # 再写入关联食材库的批次。
+            #
+            # 范围刻意收窄到「名称 + 单位」与 INGREDIENTS 匹配的批次：
+            # 演示账户上手工添加的条目不属于本脚本的产物，不该被 seed 顺手清掉。
+            # 清理顺序必须是先流水后库存 —— inventory_transactions.inventory_item_id
+            # 是 ON DELETE RESTRICT。
+            seeded_pairs = [(name, unit) for name, _category, unit, *_rest in INGREDIENTS]
+            seeded_items = conn.execute(
+                text(
+                    """
+                    SELECT id FROM inventory_items
+                    WHERE user_id = :user_id AND (display_name, unit) IN :pairs
+                    """
+                ).bindparams(bindparam("pairs", expanding=True)),
+                {"user_id": user_id, "pairs": seeded_pairs},
+            ).scalars().all()
 
-            ledger_enabled = table_exists(inspector, "inventory_transactions")
+            if seeded_items:
+                if table_exists(inspector, "inventory_transactions"):
+                    conn.execute(
+                        text(
+                            "DELETE FROM inventory_transactions "
+                            "WHERE inventory_item_id = ANY(:ids)"
+                        ),
+                        {"ids": list(seeded_items)},
+                    )
+                conn.execute(
+                    text("DELETE FROM inventory_items WHERE id = ANY(:ids)"),
+                    {"ids": list(seeded_items)},
+                )
+                print(f"已清理上次写入的演示批次 {len(seeded_items)} 条")
+
             for name, _category, unit, qty, location, offset in INGREDIENTS:
+                # 关联食材库，使分类筛选（inner join ingredient_id）真实可用；
+                # 食材库表缺失时降级为不关联（保持脚本跳过缺失表的约定）
+                ingredient_id = None
+                if table_exists(inspector, "ingredient_catalog"):
+                    ingredient_id = conn.execute(
+                        text("SELECT id FROM ingredient_catalog WHERE canonical_name = :name"),
+                        {"name": name},
+                    ).scalar()
                 item_id = uuid4()
                 conn.execute(
                     text(
                         """
                         INSERT INTO inventory_items
-                            (id, user_id, display_name, quantity, unit, purchase_date,
-                             expiry_date, storage_location, version, created_at, updated_at)
+                            (id, user_id, ingredient_id, display_name, quantity, unit,
+                             purchase_date, expiry_date, storage_location, version,
+                             created_at, updated_at)
                         VALUES
-                            (:id, :user_id, :name, :qty, :unit, :purchase_date,
-                             :expiry_date, :location, 1, now(), now())
+                            (:id, :user_id, :ingredient_id, :name, :qty, :unit,
+                             :purchase_date, :expiry_date, :location, 1, now(), now())
                         """
                     ),
                     {
                         "id": item_id,
                         "user_id": user_id,
+                        "ingredient_id": ingredient_id,
                         "name": name,
                         "qty": qty,
                         "unit": unit,
@@ -132,27 +191,29 @@ def seed() -> None:
                         "location": location,
                     },
                 )
-                if ledger_enabled:
+                # 每次入库都要写流水：本仓的不变量是 sum(delta_quantity) == quantity。
+                # 缺流水会让演示数据的审计链断裂（详见 docs/adr/0002 与库存流水约束）。
+                if table_exists(inspector, "inventory_transactions"):
                     conn.execute(
                         text(
                             """
                             INSERT INTO inventory_transactions
                                 (id, user_id, inventory_item_id, delta_quantity, unit,
-                                 reason, source_type)
+                                 reason, source_type, created_at, updated_at)
                             VALUES
-                                (:id, :user_id, :item_id, :qty, :unit,
-                                 'add', 'manual')
+                                (:id, :user_id, :inventory_item_id, :delta, :unit,
+                                 'add', 'manual', now(), now())
                             """
                         ),
                         {
                             "id": uuid4(),
                             "user_id": user_id,
-                            "item_id": item_id,
-                            "qty": qty,
+                            "inventory_item_id": item_id,
+                            "delta": qty,
                             "unit": unit,
                         },
                     )
-            print("已写入库存批次与初始流水（含临期与过期样例）")
+            print("已写入库存批次（含临期与过期样例，关联食材库）及其入库流水")
 
 
 if __name__ == "__main__":

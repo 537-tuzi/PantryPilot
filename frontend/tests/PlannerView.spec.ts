@@ -1,0 +1,357 @@
+import { beforeEach, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { createPinia, setActivePinia } from 'pinia'
+
+vi.mock('@/api/ai', () => ({ createMealPlanDraft: vi.fn() }))
+vi.mock('@/api/preferences', () => ({ getPreferences: vi.fn() }))
+
+import * as aiApi from '@/api/ai'
+import * as prefApi from '@/api/preferences'
+import { useAiSettingsStore } from '@/stores/aiSettings'
+import type { MealPlanDraftResponse, UserPreferences } from '@/types/api'
+import PlannerView from '@/views/PlannerView.vue'
+
+const VALID_PLAN_ID = '11111111-1111-4111-8111-111111111111'
+
+function makePrefs(over: Partial<UserPreferences> = {}): UserPreferences {
+  return {
+    dietary_preferences: ['清淡'],
+    allergens: ['花生'],
+    disliked_ingredients: ['香菜'],
+    default_servings: 3,
+    default_budget: '80.00',
+    default_cooking_minutes: 40,
+    ...over,
+  }
+}
+
+function makeRouter() {
+  return createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/planner', name: 'planner', component: PlannerView },
+      { path: '/plans/:id', name: 'plan-result', component: { render: () => null } },
+      { path: '/preferences', name: 'preferences', component: { render: () => null } },
+      { path: '/inventory', name: 'inventory', component: { render: () => null } },
+      { path: '/expiry', name: 'expiry', component: { render: () => null } },
+    ],
+  })
+}
+
+async function mountPlanner() {
+  const router = makeRouter()
+  router.push({ name: 'planner' })
+  await router.isReady()
+  const w = mount(PlannerView, { global: { plugins: [router] } })
+  await flushPromises()
+  return { w, router }
+}
+
+beforeEach(() => {
+  localStorage.clear()
+  setActivePinia(createPinia())
+  vi.clearAllMocks()
+})
+
+it('关闭 AI 开关时展示关闭空态且不拉偏好也不调 AI', async () => {
+  useAiSettingsStore().setAiEnabled(false)
+  const { w } = await mountPlanner()
+  expect(w.text()).toContain('AI 智能助手已关闭')
+  expect(prefApi.getPreferences).not.toHaveBeenCalled()
+  expect(aiApi.createMealPlanDraft).not.toHaveBeenCalled()
+})
+
+it('加载偏好 200 展示饮食偏好并安全 clamp 越界默认人数与时长', async () => {
+  vi.mocked(prefApi.getPreferences).mockResolvedValueOnce(
+    makePrefs({ default_servings: 20, default_cooking_minutes: 900 }),
+  )
+  vi.mocked(aiApi.createMealPlanDraft).mockResolvedValueOnce({
+    id: VALID_PLAN_ID,
+    plan_date: '2026-11-30',
+    title: '今日膳食草稿',
+    status: 'draft',
+    ai_provider: 'gpt-4o-mini',
+  })
+
+  const { w, router } = await mountPlanner()
+  expect(w.text()).toContain('花生')
+  expect(w.text()).toContain('香菜')
+  expect(w.text()).toContain('80.00 元')
+  expect(w.text()).toContain('调整为 12 人')
+  expect(w.text()).toContain('调整为 600 分钟')
+
+  await w.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
+  await flushPromises()
+
+  expect(aiApi.createMealPlanDraft).toHaveBeenCalledTimes(1)
+  const [payload, key] = vi.mocked(aiApi.createMealPlanDraft).mock.calls[0]
+  expect(payload.servings).toBe(12)
+  expect(payload.max_cooking_minutes).toBe(600)
+  expect('budget' in payload).toBe(false)
+  expect(key).toMatch(/^[0-9a-f-]{36}$/)
+  expect(router.currentRoute.value.fullPath).toBe(`/plans/${VALID_PLAN_ID}`)
+})
+
+it('偏好 404 为正常首设态允许按默认生成；偏好 500 阻断生成防止静默丢过敏原', async () => {
+  // 1) 500 阻断生成，重试成功后解锁
+  vi.mocked(prefApi.getPreferences)
+    .mockRejectedValueOnce({ code: 'INTERNAL_SERVER_ERROR', message: 'db down', requestId: 'req-p500', status: 500 })
+    .mockRejectedValueOnce({ code: 'RESOURCE_NOT_FOUND', message: 'not set', requestId: 'req-p404', status: 404 })
+
+  const { w } = await mountPlanner()
+  expect(w.text()).toContain('暂时无法加载您的过敏原与忌口设置')
+  expect(w.text()).not.toContain('req-p500')
+  const genBtn = w.findAll('button').find((b) => b.text() === '生成膳食计划')
+  expect(genBtn!.attributes('disabled')).toBeDefined()
+
+  // 重试加载偏好 → 404 首设态 → 解锁生成
+  await w.findAll('button').find((b) => b.text() === '重试加载偏好')!.trigger('click')
+  await flushPromises()
+  expect(w.text()).toContain('尚未设置过敏原与忌口')
+  expect(genBtn!.attributes('disabled')).toBeUndefined()
+})
+
+it('返回非法计划 id 拒绝跳转；404/504 诚实降级保留输入并复用同内容幂等键；改内容轮换键；401 静默', async () => {
+  vi.mocked(prefApi.getPreferences).mockResolvedValueOnce(makePrefs())
+  vi.mocked(aiApi.createMealPlanDraft)
+    .mockResolvedValueOnce({
+      id: 'not-a-uuid',
+      plan_date: '2026-11-30',
+      title: 'bad',
+      status: 'draft',
+      ai_provider: 'gpt',
+    } as MealPlanDraftResponse)
+    .mockRejectedValueOnce({ code: 'RESOURCE_NOT_FOUND', message: 'Not Found', requestId: 'req-404', status: 404 })
+    .mockRejectedValueOnce({ code: 'AI_TIMEOUT', message: 'timeout', requestId: 'req-504', status: 504 })
+    .mockRejectedValueOnce({ code: 'AI_TIMEOUT', message: 'timeout', requestId: 'req-504b', status: 504 })
+    .mockRejectedValueOnce({ code: 'UNAUTHENTICATED', message: 'expired', requestId: 'r401', status: 401 })
+
+  const { w, router } = await mountPlanner()
+  await w.find('textarea').setValue('少油少盐')
+
+  // 1) 非法 UUID 不跳转
+  await w.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.name).toBe('planner')
+  expect(w.text()).toContain('膳食计划生成异常')
+
+  // 2) 404 降级 + 保留 note 输入且不暴露 requestId
+  await w.findAll('button').find((b) => b.text() === '重试生成')!.trigger('click')
+  await flushPromises()
+  expect(w.text()).toContain('AI 服务暂未开放')
+  expect(w.text()).not.toContain('req-404')
+  expect((w.find('textarea').element as HTMLTextAreaElement).value).toBe('少油少盐')
+
+  // 3) 504 重试两次：同内容复用同 Idempotency-Key
+  await w.findAll('button').find((b) => b.text() === '重试生成')!.trigger('click')
+  await flushPromises()
+  await w.findAll('button').find((b) => b.text() === '重试生成')!.trigger('click')
+  await flushPromises()
+  const keyTimeout1 = vi.mocked(aiApi.createMealPlanDraft).mock.calls[2][1]
+  const keyTimeout2 = vi.mocked(aiApi.createMealPlanDraft).mock.calls[3][1]
+  expect(keyTimeout2).toBe(keyTimeout1)
+
+  // 4) 修改 note 后 401：轮换新 Key 且静默不重复提示登录已过期
+  await w.find('textarea').setValue('想喝热汤')
+  await w.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
+  await flushPromises()
+  const keyAfterEdit = vi.mocked(aiApi.createMealPlanDraft).mock.calls[4][1]
+  expect(keyAfterEdit).not.toBe(keyTimeout1)
+  expect(w.text()).not.toContain('登录已过期')
+})
+
+it('取消烹饪时长限制发送 null、关闭临期优先发送 false；且 404 首设态发送精确默认载荷', async () => {
+  vi.mocked(prefApi.getPreferences).mockRejectedValueOnce({
+    code: 'RESOURCE_NOT_FOUND',
+    message: 'not set',
+    requestId: 'req-404',
+    status: 404,
+  })
+  vi.mocked(aiApi.createMealPlanDraft)
+    .mockRejectedValueOnce({ code: 'AI_TIMEOUT', message: 'timeout', requestId: 'r1', status: 504 })
+    .mockResolvedValueOnce({
+      id: VALID_PLAN_ID,
+      plan_date: '2026-11-30',
+      title: 'ok',
+      status: 'draft',
+      ai_provider: 'gpt',
+    })
+
+  const { w } = await mountPlanner()
+
+  // 1) 首设态直接提交：验证精确默认值
+  await w.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
+  await flushPromises()
+  const [defaultPayload] = vi.mocked(aiApi.createMealPlanDraft).mock.calls[0]
+  expect(defaultPayload).toMatchObject({
+    meals: 3,
+    servings: 2,
+    max_cooking_minutes: 30,
+    use_expiring_first: true,
+    note: null,
+  })
+
+  // 2) 取消限制时长（即使之前填了非法值也跳过时长校验）且关闭临期优先
+  const numsBefore = w.findAllComponents({ name: 'ElInputNumber' })
+  expect(numsBefore.length).toBe(3)
+  numsBefore[2].vm.$emit('update:modelValue', null)
+  await flushPromises()
+
+  w.findComponent({ name: 'ElCheckbox' }).vm.$emit('update:modelValue', false)
+  w.findComponent({ name: 'ElSwitch' }).vm.$emit('update:modelValue', false)
+  await flushPromises()
+  expect(w.findAllComponents({ name: 'ElInputNumber' }).length).toBe(2)
+
+  await w.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
+  await flushPromises()
+  const [secondPayload] = vi.mocked(aiApi.createMealPlanDraft).mock.calls[1]
+  expect(secondPayload.max_cooking_minutes).toBeNull()
+  expect(secondPayload.use_expiring_first).toBe(false)
+})
+
+it('前端表单校验拦截非法日历日期、空值/越界数字与超长备注', async () => {
+  vi.mocked(prefApi.getPreferences).mockResolvedValueOnce(makePrefs())
+  const { w } = await mountPlanner()
+  const genBtn = () => w.findAll('button').find((b) => b.text() === '生成膳食计划')!
+
+  // 1) 不存在的日历日期 2026-02-31
+  await w.find('input[type="date"]').setValue('2026-02-31')
+  await genBtn().trigger('click')
+  await flushPromises()
+  expect(w.text()).toContain('有效的计划日期')
+  expect(aiApi.createMealPlanDraft).not.toHaveBeenCalled()
+
+  // 恢复合法日期，测试 meals/servings/max_cooking_minutes 清空（null/undefined）与非整数
+  await w.find('input[type="date"]').setValue('2026-11-30')
+  const [mealsInput, servingsInput, minutesInput] = w.findAllComponents({ name: 'ElInputNumber' })
+  mealsInput.vm.$emit('update:modelValue', null)
+  await flushPromises()
+  await genBtn().trigger('click')
+  await flushPromises()
+  expect(w.text()).toContain('规划餐数需为 1~7')
+  mealsInput.vm.$emit('update:modelValue', 3)
+  await flushPromises()
+
+  servingsInput.vm.$emit('update:modelValue', null)
+  await flushPromises()
+  await genBtn().trigger('click')
+  await flushPromises()
+  expect(w.text()).toContain('用餐人数需为 1~12')
+  servingsInput.vm.$emit('update:modelValue', 2)
+  await flushPromises()
+
+  minutesInput.vm.$emit('update:modelValue', null)
+  await flushPromises()
+  await genBtn().trigger('click')
+  await flushPromises()
+  expect(w.text()).toContain('最长烹饪时间需为 1~600')
+  minutesInput.vm.$emit('update:modelValue', 30)
+  await flushPromises()
+
+  // note 超长 (>500)
+  await w.find('textarea').setValue('菜'.repeat(501))
+  await genBtn().trigger('click')
+  await flushPromises()
+  expect(w.text()).toContain('不得超过 500 字')
+  expect(aiApi.createMealPlanDraft).not.toHaveBeenCalled()
+})
+
+it('偏好请求 401 时保持生成按钮禁用且不显示偏好报错', async () => {
+  vi.mocked(prefApi.getPreferences).mockRejectedValueOnce({
+    code: 'UNAUTHENTICATED',
+    message: 'expired',
+    requestId: 'req-401',
+    status: 401,
+  })
+  const { w } = await mountPlanner()
+  const genBtn = w.findAll('button').find((b) => b.text() === '生成膳食计划')!
+  expect(genBtn.attributes('disabled')).toBeDefined()
+  expect(w.text()).not.toContain('暂时无法加载')
+})
+
+it('请求在途时关闭 AI 开关或卸载组件会丢弃迟到响应不跳转', async () => {
+  vi.mocked(prefApi.getPreferences).mockResolvedValue(makePrefs())
+
+  // 1) 在途关闭 AI 开关
+  let resolve1!: (v: MealPlanDraftResponse) => void
+  vi.mocked(aiApi.createMealPlanDraft).mockImplementationOnce(
+    () => new Promise<MealPlanDraftResponse>((r) => { resolve1 = r }),
+  )
+  const { w, router } = await mountPlanner()
+  await w.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
+  useAiSettingsStore().setAiEnabled(false)
+  await flushPromises()
+  resolve1({
+    id: VALID_PLAN_ID,
+    plan_date: '2026-11-30',
+    title: 'late',
+    status: 'draft',
+    ai_provider: 'gpt',
+  })
+  await flushPromises()
+  expect(router.currentRoute.value.name).toBe('planner')
+  expect(w.text()).toContain('AI 智能助手已关闭')
+
+  // 2) 在途卸载组件
+  useAiSettingsStore().setAiEnabled(true)
+  let resolve2!: (v: MealPlanDraftResponse) => void
+  vi.mocked(aiApi.createMealPlanDraft).mockImplementationOnce(
+    () => new Promise<MealPlanDraftResponse>((r) => { resolve2 = r }),
+  )
+  const { w: w2, router: router2 } = await mountPlanner()
+  const pushSpy = vi.spyOn(router2, 'push')
+  await w2.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
+  w2.unmount()
+  resolve2({
+    id: VALID_PLAN_ID,
+    plan_date: '2026-11-30',
+    title: 'after-unmount',
+    status: 'draft',
+    ai_provider: 'gpt',
+  })
+  await flushPromises()
+  expect(pushSpy).not.toHaveBeenCalled()
+})
+
+it('409 冲突轮换幂等键；仅首尾空格变化复用幂等键；编辑人数清 clamp 提示且 0 预算显示未设置', async () => {
+  vi.mocked(prefApi.getPreferences).mockResolvedValueOnce(
+    makePrefs({ default_servings: 20, default_cooking_minutes: 900, default_budget: '0.00' }),
+  )
+  vi.mocked(aiApi.createMealPlanDraft)
+    .mockRejectedValueOnce({ code: 'AI_TIMEOUT', message: 'timeout', requestId: 'r1', status: 504 })
+    .mockRejectedValueOnce({ code: 'STATE_CONFLICT', message: 'conflict', requestId: 'r409', status: 409 })
+    .mockRejectedValueOnce({ code: 'AI_TIMEOUT', message: 'timeout', requestId: 'r3', status: 504 })
+
+  const { w } = await mountPlanner()
+  expect(w.text()).toContain('默认预算：未设置')
+  expect(w.text()).not.toContain('0.00 元')
+  expect(w.text()).toContain('调整为 12 人')
+  expect(w.text()).toContain('调整为 600 分钟')
+
+  // 编辑人数仅清人数 clamp 提示，保留时长 clamp 提示
+  const [, servingsInput] = w.findAllComponents({ name: 'ElInputNumber' })
+  servingsInput.vm.$emit('update:modelValue', 4)
+  servingsInput.vm.$emit('change', 4)
+  await flushPromises()
+  expect(w.text()).not.toContain('调整为 12 人')
+  expect(w.text()).toContain('调整为 600 分钟')
+
+  // 首尾空格变化：trim 后载荷相同，复用同 Idempotency-Key
+  await w.find('textarea').setValue('少油')
+  await w.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
+  await flushPromises()
+  await w.find('textarea').setValue('  少油  ')
+  await w.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
+  await flushPromises()
+
+  const key1 = vi.mocked(aiApi.createMealPlanDraft).mock.calls[0][1]
+  const key2 = vi.mocked(aiApi.createMealPlanDraft).mock.calls[1][1]
+  expect(key2).toBe(key1)
+
+  // 上一次返回 409 STATE_CONFLICT，再次提交应轮换新 Idempotency-Key
+  await w.findAll('button').find((b) => b.text() === '重试生成')!.trigger('click')
+  await flushPromises()
+  const key3 = vi.mocked(aiApi.createMealPlanDraft).mock.calls[2][1]
+  expect(key3).not.toBe(key2)
+})

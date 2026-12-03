@@ -37,7 +37,7 @@ PantryPilot/
 ├── 文档/             01~09 工程文档（需求、设计、测试、部署、验收）
 ├── 产品原型/         可点击低保真 HTML 原型
 ├── 架构图/           draw.io 多页架构与流程图
-├── 10_工程管理台账.xlsx  Backlog / Sprint / RTM / 风险 / 缺陷 / ADR / 测试用例
+├── 10_工程管理台账.xlsx  人员与RACI / Backlog / Sprint / RTM / 风险 / 缺陷 / ADR / 测试用例
 └── 开发规范.md       分支、目录归属、代码与提交流程规范
 ```
 
@@ -58,20 +58,36 @@ dev/{其他四人}   B 组（后端/数据）2 人、C 组（AI/质量工程）2
 
 ## 快速开始
 
-```bash
-# 后端
-cd backend
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload --port 8000
+**统一原则：后端在容器里跑。** 后端基线是 Python 3.11+，而 Ubuntu 22.04 自带 3.10，
+所以 Docker 是唯一受支持的后端运行环境，宿主机 Python 版本不影响开发。
 
-# 前端
-cd frontend
-npm install
-npm run dev
+```bash
+# 一次性安装 Docker
+sudo bash scripts/install_docker.sh && newgrp docker
+
+# 一键初始化（写 .env、构建镜像、启动服务、迁移开发库与测试库）
+bash scripts/bootstrap.sh
+bash scripts/check_env.sh        # 自检，期望 FAIL 0
 ```
 
-一键启动（含 PostgreSQL）：
+统一入口（所有后端操作）：
+
+```bash
+bash scripts/dev.sh up        # 构建并启动 db/backend/frontend
+bash scripts/dev.sh test      # 准备测试库并在容器内跑 pytest
+bash scripts/dev.sh migrate   # 开发库迁移
+bash scripts/dev.sh seed      # 演示数据
+bash scripts/dev.sh logs      # 日志
+bash scripts/dev.sh backup    # 备份
+```
+
+前端热更新（可选，需 Node 20+）：
+
+```bash
+cd frontend && npm install && npm run dev    # http://localhost:5200，/api 自动代理
+```
+
+底层等价命令（了解细节时用）：
 
 ```bash
 cp .env.example .env
@@ -83,6 +99,8 @@ curl http://localhost/health
 
 运行后端测试前需配置独立的 `TEST_DATABASE_URL`，说明见
 [`docs/test-database-setup.md`](docs/test-database-setup.md)。
+
+环境变量放在**仓库根目录**的 `.env`（后端从根目录读取）：`SECRET_KEY` 保留占位符会导致服务拒绝启动。
 
 ## 文档索引
 
@@ -97,7 +115,7 @@ curl http://localhost/health
 | `文档/07_软件测试计划与测试用例.docx` | 测试层级、用例、缺陷分级与退出准则 |
 | `文档/08_部署运维与开源交付手册.docx` | 部署、备份恢复、故障处理、开源规范 |
 | `文档/09_项目验收方案与项目总结模板.docx` | 验收场景、交付物验收、总结模板 |
-| `10_工程管理台账.xlsx` | 执行期唯一台账：Backlog、Sprint、RTM、风险、缺陷、ADR、用例 |
+| `10_工程管理台账.xlsx` | 执行期唯一台账：人员与RACI、Backlog、Sprint、RTM、风险、缺陷、ADR、用例 |
 | `开发规范.md` | 分支、目录归属、代码规范、提交流程、DoD |
 
 ## 使用约束
@@ -109,7 +127,9 @@ curl http://localhost/health
 
 ## 当前状态
 
-Sprint 3 进行中。已实现：邮箱注册/登录与 JWT、用户偏好、库存 CRUD/归档/临期/审计流水、
-首页汇总、计划详情与确认扣减（幂等 + 行锁 + 乐观锁）、采购清单（状态机/软删除）与计划导入。
-AI 自然语言录入与膳食规划尚未实现（C 组）；前端仍为原型骨架，部分页面待接入真实 API。
-执行记录以 `10_工程管理台账.xlsx` 为准。
+Sprint 1/2/3 的确定性业务已实现：邮箱注册/登录与 JWT、用户偏好、库存 CRUD/归档/临期/审计流水、
+首页汇总、计划详情与确认扣减（幂等 + 行锁 + 乐观锁）、采购清单（状态机/软删除）与计划导入；
+前端 UI-01~UI-10 已实现并接入后端。
+
+AI 自然语言录入与膳食规划的后端尚未实现（C 组）；前端页面已按契约完成，接口缺失时降级为手动操作。
+执行进度以 `10_工程管理台账.xlsx` 为准；部署环境的验证记录见 `文档/08` 附录 A。

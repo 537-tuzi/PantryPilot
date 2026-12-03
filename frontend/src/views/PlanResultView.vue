@@ -1,13 +1,788 @@
 <script setup lang="ts">
-import PlaceholderView from '@/components/PlaceholderView.vue'
+import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
+import { onBeforeRouteUpdate, routeLocationKey, routerKey } from 'vue-router'
+import { ElMessage } from 'element-plus'
+
+import type { NormalizedError } from '@/api/client'
+import * as inventoryApi from '@/api/inventory'
+import * as mealPlansApi from '@/api/mealPlans'
+import * as shoppingApi from '@/api/shopping'
+import AiPrivacyNotice from '@/components/AiPrivacyNotice.vue'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import FourState from '@/components/FourState.vue'
+import PageHeader from '@/components/PageHeader.vue'
+import QuantityText from '@/components/QuantityText.vue'
+import PlanConfirmSummary from '@/components/mealPlan/PlanConfirmSummary.vue'
+import type { AggregatedBatch, InlineErrorInfo } from '@/components/mealPlan/PlanConfirmSummary.vue'
+import PlanDishCard from '@/components/mealPlan/PlanDishCard.vue'
+import type { DraftIngredientRow } from '@/components/mealPlan/PlanDishCard.vue'
+import { useAsyncState } from '@/composables/useAsyncState'
+import { useConfirm } from '@/composables/useConfirm'
+import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
+import type {
+  MealPlanConfirmItem,
+  MealPlanConfirmResult,
+  MealPlanDetail,
+  MealPlanIngredientDetail,
+} from '@/types/api'
+import { compareDecimal, isValidDecimal, subtractDecimal, sumDecimals } from '@/utils/decimal'
+import { mapErrorMessage } from '@/utils/errorMap'
+import {
+  buildConfirmFingerprint,
+  formatShoppingImportMessage,
+  parseRequestConstraints,
+} from '@/utils/mealPlanSnapshot'
+import type { StockLookupState } from '@/utils/mealPlanSnapshot'
+import { generateUuidV4, isValidUuid } from '@/utils/uuid'
+
+const MAX_CONFIRM_ITEMS = 200
+
+// 使用带默认值的 inject 避免无 router 挂载（如 aiPrivacy.spec.ts）产生 Vue 告警。
+const route = inject(routeLocationKey, undefined)
+const router = inject(routerKey, undefined)
+
+const planId = computed(() => {
+  const raw = route?.params?.id
+  return typeof raw === 'string' ? raw : ''
+})
+const hasValidPlanId = computed(() => isValidUuid(planId.value))
+
+const detailState = useAsyncState<MealPlanDetail>(() => mealPlansApi.getDetail(planId.value))
+const plan = computed(() => detailState.data.value)
+
+const draftRows = ref<Record<string, DraftIngredientRow>>({})
+const baselineRows = ref<Record<string, DraftIngredientRow>>({})
+const userTouchedIds = ref<Set<string>>(new Set())
+const stockMap = ref<Record<string, StockLookupState>>({})
+let stockSeq = 0
+// 视图代次守卫：切换计划或组件卸载后自增，彻底隔离在途 confirm / refresh / import 响应。
+let viewSeq = 0
+
+onBeforeUnmount(() => {
+  viewSeq += 1
+  stockSeq += 1
+})
+
+const confirmDialogVisible = ref(false)
+const confirming = ref(false)
+const confirmError = ref<InlineErrorInfo | null>(null)
+const confirmResult = ref<MealPlanConfirmResult | null>(null)
+const refreshWarning = ref('')
+
+const importing = ref(false)
+const importMessage = ref('')
+const importError = ref<InlineErrorInfo | null>(null)
+
+// 幂等键缓存：同内容重试复用同 Key；内容变化或非已确认 409 时轮换新 Key。
+let cachedIdempotency: { fingerprint: string; key: string } | null = null
+
+const allIngredients = computed<MealPlanIngredientDetail[]>(() => {
+  if (!plan.value) {
+    return []
+  }
+  return plan.value.items.flatMap((it) => it.ingredients)
+})
+
+const constraints = computed(() =>
+  plan.value ? parseRequestConstraints(plan.value.request_constraints) : [],
+)
+
+// 纯计算 dirty，规避异步 watcher 误触发历史坑。
+const dirty = computed(() => {
+  if (!plan.value || plan.value.status !== 'draft') {
+    return false
+  }
+  const base = baselineRows.value
+  const cur = draftRows.value
+  for (const id of Object.keys(base)) {
+    const b = base[id]
+    const c = cur[id]
+    if (!c || b.included !== c.included || b.actualQuantity !== c.actualQuantity) {
+      return true
+    }
+  }
+  return false
+})
+
+// 兼容无 router 挂载（如 aiPrivacy.spec.ts）：仅在存在路由上下文时注册守卫。
+if (route) {
+  useUnsavedGuard(dirty)
+  onBeforeRouteUpdate(async (to, from) => {
+    if (to.params.id === from.params.id || !dirty.value) {
+      return true
+    }
+    return await useConfirm({
+      title: '放弃修改？',
+      message: '有未确认的用量修改，确定切换计划？',
+      type: 'warning',
+    })
+  })
+}
+
+function hydrateDraftRows(detail: MealPlanDetail): void {
+  const next: Record<string, DraftIngredientRow> = {}
+  const base: Record<string, DraftIngredientRow> = {}
+  for (const item of detail.items) {
+    for (const ing of item.ingredients) {
+      const canBind = ing.inventory_item_id !== null
+      const defaultQty =
+        ing.actual_quantity && compareDecimal(ing.actual_quantity, '0') > 0
+          ? ing.actual_quantity
+          : ing.required_quantity
+      next[ing.id] = { included: canBind, actualQuantity: defaultQty }
+      base[ing.id] = { included: canBind, actualQuantity: defaultQty }
+    }
+  }
+  draftRows.value = next
+  baselineRows.value = base
+  userTouchedIds.value = new Set()
+}
+
+async function fetchBoundStocks(detail: MealPlanDetail): Promise<void> {
+  const uniqueIds = Array.from(
+    new Set(
+      detail.items
+        .flatMap((it) => it.ingredients)
+        .map((ing) => ing.inventory_item_id)
+        .filter((id): id is string => id !== null),
+    ),
+  )
+  const mySeq = ++stockSeq
+  if (uniqueIds.length === 0) {
+    stockMap.value = {}
+    return
+  }
+  const loadingMap: Record<string, StockLookupState> = {}
+  for (const id of uniqueIds) {
+    loadingMap[id] = { status: 'loading' }
+  }
+  stockMap.value = loadingMap
+
+  const settled = await Promise.allSettled(uniqueIds.map((id) => inventoryApi.get(id)))
+  if (mySeq !== stockSeq) {
+    return
+  }
+  const nextMap: Record<string, StockLookupState> = {}
+  uniqueIds.forEach((id, idx) => {
+    const res = settled[idx]
+    if (res.status === 'fulfilled') {
+      nextMap[id] = { status: 'ok', item: res.value }
+    } else {
+      const err = res.reason as NormalizedError | undefined
+      nextMap[id] = err?.code === 'RESOURCE_NOT_FOUND' ? { status: 'not_found' } : { status: 'error' }
+    }
+  })
+  stockMap.value = nextMap
+
+  // 初次水合阶段（用户未触碰的行）：把 404/单位不匹配/0 库存行自动取消勾选，同时更新基线不触发 dirty。
+  if (detail.status === 'draft') {
+    for (const ing of detail.items.flatMap((it) => it.ingredients)) {
+      if (!ing.inventory_item_id || userTouchedIds.value.has(ing.id)) {
+        continue
+      }
+      const s = nextMap[ing.inventory_item_id]
+      const unavailable =
+        s?.status === 'not_found' ||
+        (s?.status === 'ok' && (s.item.unit !== ing.unit || compareDecimal(s.item.quantity, '0') <= 0))
+      if (unavailable && draftRows.value[ing.id]) {
+        draftRows.value[ing.id].included = false
+        if (baselineRows.value[ing.id]) {
+          baselineRows.value[ing.id].included = false
+        }
+      }
+    }
+  }
+}
+
+function resetAllState(): void {
+  viewSeq += 1
+  detailState.reset()
+  draftRows.value = {}
+  baselineRows.value = {}
+  userTouchedIds.value = new Set()
+  stockMap.value = {}
+  stockSeq += 1
+  confirmDialogVisible.value = false
+  confirming.value = false
+  confirmError.value = null
+  confirmResult.value = null
+  refreshWarning.value = ''
+  importing.value = false
+  importMessage.value = ''
+  importError.value = null
+  cachedIdempotency = null
+}
+
+async function loadPlan(): Promise<void> {
+  if (!hasValidPlanId.value) {
+    return
+  }
+  const opSeq = viewSeq
+  const detail = await detailState.execute()
+  if (opSeq !== viewSeq || !detail) {
+    return
+  }
+  if (detail.status === 'draft') {
+    hydrateDraftRows(detail)
+    void fetchBoundStocks(detail)
+  } else {
+    draftRows.value = {}
+    baselineRows.value = {}
+    stockMap.value = {}
+  }
+}
+
+watch(
+  planId,
+  () => {
+    resetAllState()
+    if (hasValidPlanId.value) {
+      void loadPlan()
+    }
+  },
+  { immediate: true },
+)
+
+function onUpdateRow(ingredientId: string, patch: Partial<DraftIngredientRow>): void {
+  const current = draftRows.value[ingredientId]
+  if (!current) {
+    return
+  }
+  userTouchedIds.value.add(ingredientId)
+  draftRows.value[ingredientId] = { ...current, ...patch }
+  confirmError.value = null
+}
+
+interface SelectedEntry {
+  ingredient: MealPlanIngredientDetail
+  inventoryItemId: string
+  actualQuantity: string
+}
+
+const selectedEntries = computed<SelectedEntry[]>(() => {
+  if (!plan.value || plan.value.status !== 'draft') {
+    return []
+  }
+  const list: SelectedEntry[] = []
+  for (const ing of allIngredients.value) {
+    if (!ing.inventory_item_id) {
+      continue
+    }
+    const row = draftRows.value[ing.id]
+    if (row?.included) {
+      list.push({
+        ingredient: ing,
+        inventoryItemId: ing.inventory_item_id,
+        actualQuantity: row.actualQuantity.trim(),
+      })
+    }
+  }
+  return list
+})
+
+const aggregatedBatches = computed<AggregatedBatch[]>(() => {
+  const grouped = new Map<string, { names: string[]; quantities: string[]; unit: string }>()
+  for (const entry of selectedEntries.value) {
+    if (!isValidDecimal(entry.actualQuantity, 3, 9) || compareDecimal(entry.actualQuantity, '0') <= 0) {
+      continue
+    }
+    const existing = grouped.get(entry.inventoryItemId)
+    if (!existing) {
+      grouped.set(entry.inventoryItemId, {
+        names: [entry.ingredient.display_name],
+        quantities: [entry.actualQuantity],
+        unit: entry.ingredient.unit,
+      })
+    } else {
+      if (!existing.names.includes(entry.ingredient.display_name)) {
+        existing.names.push(entry.ingredient.display_name)
+      }
+      existing.quantities.push(entry.actualQuantity)
+    }
+  }
+  const result: AggregatedBatch[] = []
+  for (const [inventoryItemId, g] of grouped.entries()) {
+    const totalQuantity = sumDecimals(g.quantities)
+    const stock = stockMap.value[inventoryItemId]
+    const exceedsStock =
+      stock?.status === 'ok' &&
+      stock.item.unit === g.unit &&
+      compareDecimal(totalQuantity, stock.item.quantity) > 0
+    result.push({
+      inventoryItemId,
+      names: g.names,
+      rowCount: g.quantities.length,
+      totalQuantity,
+      unit: g.unit,
+      stock,
+      exceedsStock,
+    })
+  }
+  return result
+})
+
+const shortBatchIds = computed<Set<string>>(() => {
+  const set = new Set<string>()
+  for (const b of aggregatedBatches.value) {
+    if (b.exceedsStock) {
+      set.add(b.inventoryItemId)
+    }
+  }
+  return set
+})
+
+const hasStockLoading = computed(() =>
+  selectedEntries.value.some((e) => stockMap.value[e.inventoryItemId]?.status === 'loading'),
+)
+
+const blockReason = computed<string>(() => {
+  if (!plan.value || plan.value.status !== 'draft') {
+    return ''
+  }
+  if (!plan.value.ai_provider || !plan.value.ai_provider.trim()) {
+    return '该计划信息不完整，暂无法确认扣减，请重新生成计划。'
+  }
+  if (hasStockLoading.value) {
+    return '正在核对关联库存余量，请稍候…'
+  }
+  if (selectedEntries.value.length === 0) {
+    return '至少需要勾选 1 项关联库存的食材用量，才能执行扣减。'
+  }
+  if (selectedEntries.value.length > MAX_CONFIRM_ITEMS) {
+    return `单次确认最多支持 ${MAX_CONFIRM_ITEMS} 项用料，当前已勾选 ${selectedEntries.value.length} 项。`
+  }
+  for (const entry of selectedEntries.value) {
+    const s = stockMap.value[entry.inventoryItemId]
+    if (s?.status === 'not_found') {
+      return `「${entry.ingredient.display_name}」关联库存已不存在，请取消勾选后再确认。`
+    }
+    if (s?.status === 'ok' && s.item.unit !== entry.ingredient.unit) {
+      return `「${entry.ingredient.display_name}」与库存单位不一致（${s.item.unit} ≠ ${entry.ingredient.unit}），暂不支持自动换算，请取消勾选。`
+    }
+    if (!isValidDecimal(entry.actualQuantity, 3, 9) || compareDecimal(entry.actualQuantity, '0') <= 0) {
+      return `「${entry.ingredient.display_name}」的实际用量需大于 0 且最多 3 位小数。`
+    }
+  }
+  return ''
+})
+
+// 若校验阻断条件在确认框打开期间出现（且非提交在途），自动关框避免弹窗静默无响应。
+watch(blockReason, (reason) => {
+  if (reason && confirmDialogVisible.value && !confirming.value) {
+    confirmDialogVisible.value = false
+  }
+})
+
+const missingGapCount = computed<number>(() => {
+  if (!plan.value || plan.value.status !== 'confirmed') {
+    return 0
+  }
+  let count = 0
+  for (const ing of allIngredients.value) {
+    if (!ing.is_missing) {
+      continue
+    }
+    const gap = subtractDecimal(ing.required_quantity, ing.actual_quantity ?? '0')
+    if (compareDecimal(gap, '0') > 0) {
+      count += 1
+    }
+  }
+  return count
+})
+
+function buildConfirmPayload(): MealPlanConfirmItem[] {
+  return selectedEntries.value.map((e) => ({
+    meal_plan_ingredient_id: e.ingredient.id,
+    inventory_item_id: e.inventoryItemId,
+    actual_quantity: e.actualQuantity,
+    unit: e.ingredient.unit.trim(),
+  }))
+}
+
+function resolveIdempotencyKey(items: MealPlanConfirmItem[]): string {
+  const fp = buildConfirmFingerprint(planId.value, items)
+  if (cachedIdempotency && cachedIdempotency.fingerprint === fp) {
+    return cachedIdempotency.key
+  }
+  const key = generateUuidV4()
+  cachedIdempotency = { fingerprint: fp, key }
+  return key
+}
+
+function applyConfirmedSnapshot(result: MealPlanConfirmResult, submitted: MealPlanConfirmItem[]): void {
+  const cur = detailState.data.value
+  if (!cur) {
+    return
+  }
+  const submittedById = new Map(submitted.map((s) => [s.meal_plan_ingredient_id, s]))
+  const missingIds = new Set(result.missing.map((m) => m.meal_plan_ingredient_id))
+  const updatedItems = cur.items.map((item) => ({
+    ...item,
+    ingredients: item.ingredients.map((ing) => {
+      const sub = submittedById.get(ing.id)
+      return {
+        ...ing,
+        actual_quantity: sub ? sub.actual_quantity : null,
+        is_missing: missingIds.has(ing.id),
+      }
+    }),
+  }))
+  detailState.data.value = {
+    ...cur,
+    status: result.status,
+    confirmed_at: result.confirmed_at,
+    items: updatedItems,
+  }
+}
+
+function openConfirmDialog(): void {
+  if (blockReason.value || confirming.value) {
+    return
+  }
+  confirmError.value = null
+  confirmDialogVisible.value = true
+}
+
+async function onExecuteConfirm(): Promise<void> {
+  if (!plan.value || confirming.value) {
+    return
+  }
+  if (blockReason.value) {
+    confirmDialogVisible.value = false
+    return
+  }
+  const opSeq = viewSeq
+  const targetPlanId = plan.value.id
+  const items = buildConfirmPayload()
+  const key = resolveIdempotencyKey(items)
+  confirming.value = true
+  confirmError.value = null
+  try {
+    const result = await mealPlansApi.confirm(targetPlanId, { items }, key)
+    if (opSeq !== viewSeq) {
+      return
+    }
+    confirmResult.value = result
+    applyConfirmedSnapshot(result, items)
+    confirmDialogVisible.value = false
+    cachedIdempotency = null
+    ElMessage.success('已确认用量并完成库存扣减')
+    // 非破坏性后台同步：若刷新失败不覆盖已成功的扣减结果；切页后丢弃过期响应。
+    try {
+      const fresh = await mealPlansApi.getDetail(targetPlanId)
+      if (opSeq !== viewSeq) {
+        return
+      }
+      if (fresh.status === 'confirmed') {
+        detailState.data.value = fresh
+      }
+      refreshWarning.value = ''
+    } catch {
+      if (opSeq !== viewSeq) {
+        return
+      }
+      refreshWarning.value = '库存扣减已成功，但刷新最新详情失败，可稍后手动刷新页面。'
+    }
+  } catch (e) {
+    if (opSeq !== viewSeq) {
+      return
+    }
+    const err = e as NormalizedError
+    confirmDialogVisible.value = false
+    if (err.code === 'UNAUTHENTICATED') {
+      return
+    }
+    if (err.code === 'INSUFFICIENT_STOCK') {
+      confirmError.value = { message: mapErrorMessage(err), requestId: err.requestId }
+      if (plan.value) {
+        void fetchBoundStocks(plan.value)
+      }
+      return
+    }
+    if (err.code === 'STATE_CONFLICT') {
+      try {
+        const fresh = await mealPlansApi.getDetail(targetPlanId)
+        if (opSeq !== viewSeq) {
+          return
+        }
+        detailState.data.value = fresh
+        if (fresh.status === 'confirmed') {
+          cachedIdempotency = null
+          ElMessage.info('该计划已被确认，已同步最新状态')
+          return
+        }
+        // 仍为草稿：可能是关联库存已归档或幂等键冲突 → 轮换 Key 并刷新库存，不自动重发。
+        cachedIdempotency = null
+        void fetchBoundStocks(fresh)
+        confirmError.value = {
+          message: '库存状态已更新，请核对最新用量后重试',
+          requestId: err.requestId,
+        }
+      } catch {
+        if (opSeq !== viewSeq) {
+          return
+        }
+        cachedIdempotency = null
+        confirmError.value = { message: mapErrorMessage(err), requestId: err.requestId }
+      }
+      return
+    }
+    if (err.code === 'RESOURCE_NOT_FOUND') {
+      cachedIdempotency = null
+      confirmError.value = {
+        message: '计划或关联库存已不存在，请刷新后核对',
+        requestId: err.requestId,
+      }
+      if (plan.value) {
+        void fetchBoundStocks(plan.value)
+      }
+      return
+    }
+    // 400 / 500 / NETWORK_ERROR：保留 cachedIdempotency，确保原样重试幂等。
+    confirmError.value = { message: mapErrorMessage(err), requestId: err.requestId }
+  } finally {
+    if (opSeq === viewSeq) {
+      confirming.value = false
+    }
+  }
+}
+
+async function onImportShopping(): Promise<void> {
+  if (!plan.value || plan.value.status !== 'confirmed' || importing.value) {
+    return
+  }
+  const opSeq = viewSeq
+  const targetPlanId = plan.value.id
+  importing.value = true
+  importError.value = null
+  try {
+    const res = await shoppingApi.importFromMealPlan(targetPlanId)
+    if (opSeq !== viewSeq) {
+      return
+    }
+    importMessage.value = formatShoppingImportMessage(res)
+  } catch (e) {
+    if (opSeq !== viewSeq) {
+      return
+    }
+    const err = e as NormalizedError
+    if (err.code === 'UNAUTHENTICATED') {
+      return
+    }
+    importError.value = { message: mapErrorMessage(err), requestId: err.requestId }
+  } finally {
+    if (opSeq === viewSeq) {
+      importing.value = false
+    }
+  }
+}
+
+function goHome(): void {
+  router?.push({ name: 'home' })
+}
+function goPlanner(): void {
+  router?.push({ name: 'planner' })
+}
+function goShopping(): void {
+  router?.push({ name: 'shopping' })
+}
 </script>
 
 <template>
-  <PlaceholderView
-    page-id="UI-08"
-    title="计划结果"
-    desc="菜谱、用量、步骤、缺失项、约束说明。"
-    :ops="['确认用量', '加采购清单']"
-    todo="确认时携带 Idempotency-Key 调用 /meal-plans/{id}/confirm；确认前不得改动库存（FR-014/015）。"
-  />
+  <div>
+    <AiPrivacyNotice compact />
+    <PageHeader
+      :title="plan ? plan.title : '膳食计划详情'"
+      description="核对菜谱与食材用量，确认后将同步扣减库存"
+      page-id="UI-08"
+    />
+
+    <el-empty v-if="!hasValidPlanId" description="未找到该膳食计划，请从膳食规划或首页进入。">
+      <div class="empty-actions">
+        <el-button type="primary" @click="goPlanner">
+          返回膳食规划
+        </el-button>
+        <el-button @click="goHome">
+          返回首页
+        </el-button>
+      </div>
+    </el-empty>
+
+    <FourState
+      v-else
+      :loading="detailState.loading.value && !plan"
+      :error="detailState.error.value"
+      :empty="!detailState.loading.value && !detailState.error.value && !plan"
+      empty-text="未找到该膳食计划"
+      @retry="loadPlan"
+    >
+      <template #error-actions>
+        <el-button @click="goPlanner">
+          返回膳食规划
+        </el-button>
+        <el-button @click="goHome">
+          返回首页
+        </el-button>
+      </template>
+      <template v-if="plan">
+        <el-alert
+          v-if="plan.status === 'draft'"
+          type="info"
+          :closable="false"
+          title="当前计划待确认，确认前不会扣减库存。"
+          class="plan-banner"
+        />
+        <el-alert
+          v-if="refreshWarning"
+          type="warning"
+          :closable="false"
+          :title="refreshWarning"
+          class="plan-banner"
+        />
+
+        <div class="plan-meta">
+          <span>计划日期：{{ plan.plan_date }}</span>
+          <span class="plan-status" :class="`plan-status--${plan.status}`">
+            {{ plan.status === 'confirmed' ? '已确认' : '待确认' }}
+          </span>
+        </div>
+
+        <div v-if="constraints.length > 0" class="constraint-chips">
+          <span v-for="c in constraints" :key="c.key" class="constraint-chip">
+            {{ c.label }}：{{ c.value }}
+          </span>
+        </div>
+
+        <PlanDishCard
+          v-for="item in plan.items"
+          :key="item.id"
+          :item="item"
+          :status="plan.status"
+          :draft-rows="draftRows"
+          :stock-map="stockMap"
+          :short-batch-ids="shortBatchIds"
+          :disabled="confirming"
+          @update-row="onUpdateRow"
+        />
+
+        <PlanConfirmSummary
+          :plan="plan"
+          :aggregated-batches="aggregatedBatches"
+          :selected-count="selectedEntries.length"
+          :block-reason="blockReason"
+          :confirming="confirming"
+          :confirm-error="confirmError"
+          :confirm-result="confirmResult"
+          :missing-gap-count="missingGapCount"
+          :importing="importing"
+          :import-message="importMessage"
+          :import-error="importError"
+          @request-confirm="openConfirmDialog"
+          @import-shopping="onImportShopping"
+          @go-shopping="goShopping"
+        />
+      </template>
+    </FourState>
+
+    <ConfirmDialog
+      v-model="confirmDialogVisible"
+      title="确认扣减库存"
+      confirm-text="确认扣减"
+      :loading="confirming"
+      @confirm="onExecuteConfirm"
+    >
+      <p class="confirm-intro">
+        即将按以下实际用量扣减库存，确认后计划将锁定不可修改：
+      </p>
+      <ul class="confirm-items">
+        <li v-for="entry in selectedEntries" :key="entry.ingredient.id">
+          {{ entry.ingredient.display_name }}：<QuantityText :quantity="entry.actualQuantity" :unit="entry.ingredient.unit" />
+        </li>
+      </ul>
+      <div v-if="aggregatedBatches.some((b) => b.rowCount > 1)" class="confirm-merged">
+        <strong>同库存合并扣减：</strong>
+        <ul class="confirm-items">
+          <li v-for="b in aggregatedBatches" :key="b.inventoryItemId">
+            {{ b.names.join(' / ') }}：<QuantityText :quantity="b.totalQuantity" :unit="b.unit" />
+          </li>
+        </ul>
+      </div>
+      <el-alert
+        v-if="aggregatedBatches.some((b) => b.exceedsStock)"
+        type="warning"
+        :closable="false"
+        title="部分食材预计扣减量超过当前库存，请核对调整后再确认。"
+        class="confirm-warn"
+      />
+    </ConfirmDialog>
+  </div>
 </template>
+
+<style scoped>
+.plan-banner {
+  margin-bottom: 12px;
+}
+.plan-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: #475569;
+}
+.plan-status {
+  padding: 2px 10px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.plan-status--draft {
+  background: #fff1d8;
+  color: #8a5a00;
+}
+.plan-status--confirmed {
+  background: #e8f5e9;
+  color: #2b8a3e;
+}
+.constraint-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.constraint-chip {
+  font-size: 12px;
+  background: #f1f5f9;
+  color: #334155;
+  padding: 3px 10px;
+  border-radius: 12px;
+}
+.confirm-intro {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+.confirm-items {
+  margin: 0 0 10px;
+  padding-left: 20px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.confirm-merged {
+  padding-top: 8px;
+  border-top: 1px dashed var(--pp-line);
+  font-size: 13px;
+}
+.confirm-warn {
+  margin-top: 8px;
+}
+.empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.empty-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+</style>

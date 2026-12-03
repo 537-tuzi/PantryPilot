@@ -1,0 +1,157 @@
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+
+import { categories } from '@/api/inventory'
+import type { InventoryFilters } from '@/api/inventory'
+import type { InventoryStatus } from '@/types/api'
+import {
+  areInventoryFiltersEqual,
+  MAX_INVENTORY_NAME_QUERY,
+  normalizeInventoryFilters,
+} from '@/utils/inventoryQuery'
+
+const props = defineProps<{ modelValue: InventoryFilters }>()
+const emit = defineEmits<{ change: [filters: InventoryFilters]; create: []; aiEntry: [] }>()
+
+const initial = normalizeInventoryFilters(props.modelValue)
+const local = reactive<InventoryFilters>({ ...initial })
+const nameDraft = ref(initial.name ?? '')
+
+let timer: ReturnType<typeof setTimeout> | undefined
+
+// 仅当父级筛选与 local 不等时才视为外部变更（如清空筛选、浏览器前进/后退、侧栏重置）：
+// 取消任何悬挂防抖并同步 4 键；自身 emit 的回显直接跳过，避免打断末尾空格输入。
+watch(
+  () => props.modelValue,
+  (v) => {
+    const next = normalizeInventoryFilters(v)
+    if (areInventoryFiltersEqual(next, local)) {
+      return
+    }
+    clearTimeout(timer)
+    nameDraft.value = next.name ?? ''
+    local.name = next.name
+    local.category = next.category
+    local.status = next.status
+    local.include_archived = next.include_archived
+  },
+  { deep: true },
+)
+
+// 分类选项来自后端真实食材库（无硬编码）
+const categoryOptions = ref<string[]>([])
+onMounted(() => {
+  categories()
+    .then((list) => {
+      categoryOptions.value = list
+    })
+    .catch(() => {
+      categoryOptions.value = []
+    })
+})
+
+onBeforeUnmount(() => {
+  clearTimeout(timer)
+})
+
+function emitChange(): void {
+  emit('change', normalizeInventoryFilters(local))
+}
+function parseDraftName(raw: string): string | undefined {
+  const trimmed = raw.trim()
+  return trimmed.length > 0 && trimmed.length <= MAX_INVENTORY_NAME_QUERY ? trimmed : undefined
+}
+function flushNameDraft(): void {
+  clearTimeout(timer)
+  local.name = parseDraftName(nameDraft.value)
+}
+function onNameInput(value: string): void {
+  nameDraft.value = value
+  clearTimeout(timer)
+  const nextName = parseDraftName(value)
+  if (nextName === local.name) {
+    return
+  }
+  timer = setTimeout(() => {
+    local.name = nextName
+    emitChange()
+  }, 300)
+}
+function onNameClear(): void {
+  clearTimeout(timer)
+  nameDraft.value = ''
+  if (local.name !== undefined) {
+    local.name = undefined
+    emitChange()
+  }
+}
+function onCategory(value: string | undefined): void {
+  flushNameDraft()
+  local.category = value || undefined
+  emitChange()
+}
+function onStatus(value: InventoryStatus | '' | undefined): void {
+  flushNameDraft()
+  local.status = value || undefined
+  emitChange()
+}
+function onArchived(value: string | number | boolean): void {
+  flushNameDraft()
+  local.include_archived = value ? true : undefined
+  emitChange()
+}
+</script>
+
+<template>
+  <div class="toolbar">
+    <el-input
+      :model-value="nameDraft"
+      placeholder="搜索名称"
+      :maxlength="MAX_INVENTORY_NAME_QUERY"
+      clearable
+      class="toolbar-search"
+      @input="onNameInput"
+      @clear="onNameClear"
+    />
+    <el-select :model-value="local.category" placeholder="分类" clearable class="toolbar-select" @change="onCategory">
+      <el-option v-for="c in categoryOptions" :key="c" :label="c" :value="c" />
+    </el-select>
+    <el-select :model-value="local.status" placeholder="状态" clearable class="toolbar-select" @change="onStatus">
+      <el-option label="正常" value="normal" />
+      <el-option label="临期" value="expiring" />
+      <el-option label="过期" value="expired" />
+    </el-select>
+    <el-checkbox :model-value="Boolean(local.include_archived)" @change="onArchived">
+      显示已删除
+    </el-checkbox>
+    <div class="toolbar-actions">
+      <el-button type="primary" @click="emit('create')">
+        新增食材
+      </el-button>
+      <el-button @click="emit('aiEntry')">
+        AI 录入
+      </el-button>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 16px;
+}
+.toolbar-actions {
+  display: inline-flex;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+.toolbar-search {
+  width: 200px;
+}
+.toolbar-select {
+  width: 130px;
+}
+</style>

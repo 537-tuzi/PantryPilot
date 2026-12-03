@@ -1,13 +1,179 @@
 <script setup lang="ts">
-import PlaceholderView from '@/components/PlaceholderView.vue'
+import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+
+import * as inventoryApi from '@/api/inventory'
+import FourState from '@/components/FourState.vue'
+import PageHeader from '@/components/PageHeader.vue'
+import QuantityText from '@/components/QuantityText.vue'
+import StatusTag from '@/components/StatusTag.vue'
+import ConsumeDialog from '@/components/inventory/ConsumeDialog.vue'
+import { useAsyncState } from '@/composables/useAsyncState'
+import type { InventoryItem } from '@/types/api'
+import { appToday, expiryDayLabel } from '@/utils/appToday'
+import { compareDecimal } from '@/utils/decimal'
+
+const router = useRouter()
+const { data, loading, error, execute, reset } = useAsyncState<InventoryItem[]>(() => inventoryApi.expiring())
+const today = appToday()
+
+const items = computed(() => data.value ?? [])
+const expiredCount = computed(() => items.value.filter((i) => i.status === 'expired').length)
+const expiringCount = computed(() => items.value.filter((i) => i.status === 'expiring').length)
+
+// 渲染上限：/inventory/expiring 返回**裸数组且无分页**，条目多时一次性渲染会拖慢页面
+// （spec D19 登记的延后项）。这里只截断**渲染**，统计口径仍按全部条目计算，
+// 并明确告知还有多少条没显示、到哪里去看全部。
+const MAX_RENDER = 100
+const visibleItems = computed(() => items.value.slice(0, MAX_RENDER))
+const hiddenCount = computed(() => items.value.length - visibleItems.value.length)
+
+const consumeVisible = ref(false)
+const consumeItem = ref<InventoryItem | null>(null)
+
+onMounted(() => {
+  void execute()
+})
+
+function daysLabel(item: InventoryItem): string {
+  return expiryDayLabel(item.expiry_date, today)
+}
+
+function viewInventory(item: InventoryItem): void {
+  router.push({ name: 'inventory', query: { name: item.display_name } })
+}
+function onConsume(item: InventoryItem): void {
+  consumeItem.value = item
+  consumeVisible.value = true
+}
+function onConsumeConfirmed(updated: InventoryItem): void {
+  if (data.value) {
+    if (compareDecimal(updated.quantity, '0') <= 0) {
+      data.value = data.value.filter((i) => i.id !== updated.id)
+    } else {
+      data.value = data.value.map((i) => (i.id === updated.id ? updated : i))
+    }
+  }
+  void execute()
+}
+function onConsumeRemoved(id: string): void {
+  if (data.value) {
+    data.value = data.value.filter((i) => i.id !== id)
+  }
+  void execute()
+}
+function onRetry(): void {
+  reset()
+  void execute()
+}
+function goInventoryAll(): void {
+  // 到库存页看全部临期/过期条目（带上状态筛选，避免用户自己筛）
+  router.push({ name: 'inventory', query: { status: 'expiring' } })
+}
+function goPlanner(): void {
+  router.push({ name: 'planner' })
+}
 </script>
 
 <template>
-  <PlaceholderView
-    page-id="UI-06"
-    title="临期管理"
-    desc="临期/过期列表、到期日、剩余天数。"
-    :ops="['查看库存', '去规划']"
-    todo="接入 /inventory/expiring；状态由服务端按 3 天阈值计算，前端不自行判定（FR-009）。"
-  />
+  <div>
+    <PageHeader title="临期管理" description="及时处理即将到期与已过期的食材，减少浪费" page-id="UI-06">
+      <template #actions>
+        <el-button @click="goPlanner">
+          去规划
+        </el-button>
+      </template>
+    </PageHeader>
+    <FourState
+      :loading="loading && items.length === 0"
+      :error="error"
+      :empty="!loading && !error && items.length === 0"
+      empty-text="暂无临期或过期食材"
+      @retry="onRetry"
+    >
+      <div class="expiry-summary">
+        已过期 {{ expiredCount }} 项 · 临期 {{ expiringCount }} 项
+      </div>
+      <el-alert
+        v-if="hiddenCount > 0"
+        type="info"
+        :closable="false"
+        class="expiry-truncated"
+        :title="`共 ${items.length} 项，此处只显示前 ${MAX_RENDER} 项，还有 ${hiddenCount} 项未显示`"
+      >
+        <el-button size="small" @click="goInventoryAll">
+          到库存页查看全部
+        </el-button>
+      </el-alert>
+      <div class="expiry-list">
+        <div v-for="item in visibleItems" :key="item.id" class="expiry-row">
+          <span class="expiry-name" :title="item.display_name">{{ item.display_name }}</span>
+          <QuantityText :quantity="item.quantity" :unit="item.unit" />
+          <span>{{ item.expiry_date }}</span>
+          <span>{{ daysLabel(item) }}</span>
+          <StatusTag :status="item.status" />
+          <span class="expiry-actions">
+            <el-button size="small" :disabled="loading" @click="onConsume(item)">
+              耗尽
+            </el-button>
+            <el-button size="small" @click="viewInventory(item)">
+              查看库存
+            </el-button>
+          </span>
+        </div>
+      </div>
+    </FourState>
+    <ConsumeDialog
+      v-model="consumeVisible"
+      :item="consumeItem"
+      @confirmed="onConsumeConfirmed"
+      @removed="onConsumeRemoved"
+    />
+  </div>
 </template>
+
+<style scoped>
+.expiry-summary {
+  margin-bottom: 12px;
+  color: #64748b;
+  font-size: 13px;
+}
+.expiry-truncated {
+  margin-bottom: 12px;
+}
+.expiry-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.expiry-row {
+  display: grid;
+  grid-template-columns: minmax(100px, 1fr) auto auto auto auto auto;
+  align-items: center;
+  gap: 12px;
+  background: #fff;
+  border: 1px solid var(--pp-line);
+  border-radius: 8px;
+  padding: 12px 16px;
+}
+.expiry-row > :not(.expiry-name) {
+  white-space: nowrap;
+}
+.expiry-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.expiry-actions {
+  display: flex;
+  gap: 6px;
+}
+@media (max-width: 960px) {
+  .expiry-row {
+    grid-template-columns: 1fr 1fr;
+  }
+  .expiry-actions {
+    grid-column: 1 / -1;
+  }
+}
+</style>

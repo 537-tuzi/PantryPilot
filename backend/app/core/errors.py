@@ -135,9 +135,7 @@ async def request_validation_error_handler(
     return await app_error_handler(request, ValidationError("Request validation failed"))
 
 
-async def http_exception_handler(
-    request: Request, exc: StarletteHTTPException
-) -> JSONResponse:
+async def http_exception_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
     error_by_status = {
         401: UnauthenticatedError,
         403: ForbiddenError,

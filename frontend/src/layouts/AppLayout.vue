@@ -1,6 +1,13 @@
 <script setup lang="ts">
-import { RouterLink, RouterView, useRoute } from 'vue-router'
+import { onMounted } from 'vue'
+import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
+import { ArrowDown } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
 
+import { useAuthStore } from '@/stores/auth'
+
+const auth = useAuthStore()
+const router = useRouter()
 const route = useRoute()
 
 const navItems = [
@@ -11,22 +18,69 @@ const navItems = [
   { name: 'shopping', label: '采购清单' },
   { name: 'preferences', label: '个人偏好' },
 ]
+
+// 精确按路由名判定高亮：RouterLink 默认前缀匹配会让 "/" 在所有页面常亮。
+const NAV_GROUPS: Record<string, string[]> = {
+  inventory: ['inventory', 'ingredient-form', 'ingredient-edit', 'ai-entry'],
+  planner: ['planner', 'plan-result'],
+}
+function isNavActive(itemName: string): boolean {
+  const names = NAV_GROUPS[itemName] ?? [itemName]
+  return typeof route.name === 'string' && names.includes(route.name)
+}
+
+onMounted(() => {
+  if (auth.token && !auth.user) {
+    auth.fetchMe().catch(() => {})
+  }
+})
+
+function onCommand(command: string): void {
+  if (command === 'preferences') {
+    router.push({ name: 'preferences' })
+  } else if (command === 'logout') {
+    auth.logout()
+    router.push({ name: 'login' })
+    ElMessage.success('已退出登录')
+  }
+}
 </script>
 
 <template>
   <div class="layout">
     <header class="header">
-      食刻管家 PantryPilot · AI 家庭食材管理
+      <span class="brand">食刻管家 PantryPilot</span>
+      <el-dropdown @command="onCommand">
+        <span class="user-trigger">
+          {{ auth.user?.username ?? '我的账号' }}
+          <el-icon><ArrowDown /></el-icon>
+        </span>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item command="preferences">
+              个人偏好
+            </el-dropdown-item>
+            <el-dropdown-item command="logout">
+              退出登录
+            </el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
     </header>
     <div class="body">
       <aside class="sidebar">
-        <RouterLink v-for="item in navItems" :key="item.name" :to="{ name: item.name }" class="nav">
+        <RouterLink
+          v-for="item in navItems"
+          :key="item.name"
+          :to="{ name: item.name }"
+          class="nav"
+          :class="{ 'nav-active': isNavActive(item.name) }"
+        >
           {{ item.label }}
         </RouterLink>
       </aside>
       <main class="main">
-        <RouterView v-if="route.name !== 'login'" />
-        <RouterView v-else />
+        <RouterView />
       </main>
     </div>
   </div>
@@ -34,55 +88,94 @@ const navItems = [
 
 <style scoped>
 .header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
   background: #fff;
-  border-bottom: 1px solid #e3eaf2;
+  border-bottom: 1px solid var(--pp-line);
   padding: 14px 24px;
+}
+.brand {
   font-size: 18px;
   font-weight: bold;
-  color: #2b4c7e;
+  color: var(--pp-navy);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-
+.user-trigger {
+  flex-shrink: 0;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  color: var(--pp-ink);
+  font-size: 14px;
+}
 .body {
   display: grid;
   grid-template-columns: 200px 1fr;
   min-height: calc(100vh - 53px);
 }
-
 .sidebar {
   background: #fff;
-  border-right: 1px solid #e3eaf2;
+  border-right: 1px solid var(--pp-line);
   padding: 16px 12px;
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
-
 .nav {
   display: block;
   padding: 9px 12px;
   border-radius: 8px;
-  color: #0d1b2a;
+  color: var(--pp-ink);
   text-decoration: none;
   font-size: 14px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
-
 .nav:hover {
   background: #eaf1f8;
 }
-
+.nav-active {
+  background: #eaf1f8;
+  color: var(--pp-navy);
+  font-weight: 600;
+}
 .main {
   padding: 24px;
   overflow: auto;
 }
-
 @media (max-width: 760px) {
   .body {
     grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
   }
-
   .sidebar {
-    flex-direction: row;
-    overflow-x: auto;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    border-right: none;
+    border-bottom: 1px solid var(--pp-line);
+    padding: 8px 12px;
+  }
+  .nav {
+    text-align: center;
+    padding: 7px 6px;
+    font-size: 13px;
+  }
+  .header {
+    padding: 12px 16px;
+  }
+  .brand {
+    font-size: 15px;
+  }
+  .main {
+    padding: 16px;
   }
 }
 </style>
