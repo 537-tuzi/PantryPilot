@@ -1,0 +1,50 @@
+[
+  {
+    "id": "AI-008-01",
+    "scenario": "AI-008",
+    "kind": "failure",
+    "title": "限流 429 → RATE_LIMITED",
+    "prompt_version": "ingredient_draft.v1",
+    "input": {"text": "买了鸡蛋"},
+    "provider_script": [
+      {"kind": "failure", "status": 429}
+    ],
+    "expect": {
+      "schema_valid": false,
+      "error_code": "RATE_LIMITED",
+      "fields": {}
+    }
+  },
+  {
+    "id": "AI-008-02",
+    "scenario": "AI-008",
+    "kind": "failure",
+    "title": "网关超时 504 → AI_TIMEOUT",
+    "prompt_version": "ingredient_draft.v1",
+    "input": {"text": "买了鸡蛋"},
+    "provider_script": [
+      {"kind": "failure", "status": 504}
+    ],
+    "expect": {
+      "schema_valid": false,
+      "error_code": "AI_TIMEOUT",
+      "fields": {}
+    }
+  },
+  {
+    "id": "AI-008-03",
+    "scenario": "AI-008",
+    "kind": "failure",
+    "title": "服务端 500 → AI_PROVIDER_ERROR",
+    "prompt_version": "ingredient_draft.v1",
+    "input": {"text": "买了鸡蛋"},
+    "provider_script": [
+      {"kind": "failure", "status": 500}
+    ],
+    "expect": {
+      "schema_valid": false,
+      "error_code": "AI_PROVIDER_ERROR",
+      "fields": {}
+    }
+  }
+]
