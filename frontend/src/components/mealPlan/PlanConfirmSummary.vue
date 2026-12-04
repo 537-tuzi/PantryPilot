@@ -20,19 +20,23 @@ export interface InlineErrorInfo {
   requestId?: string
 }
 
-defineProps<{
-  plan: MealPlanDetail
-  aggregatedBatches: AggregatedBatch[]
-  selectedCount: number
-  blockReason: string
-  confirming: boolean
-  confirmError: InlineErrorInfo | null
-  confirmResult: MealPlanConfirmResult | null
-  missingGapCount: number
-  importing: boolean
-  importMessage: string
-  importError: InlineErrorInfo | null
-}>()
+withDefaults(
+  defineProps<{
+    plan: MealPlanDetail
+    aggregatedBatches: AggregatedBatch[]
+    selectedCount: number
+    blockReason: string
+    confirming: boolean
+    confirmError: InlineErrorInfo | null
+    confirmResult: MealPlanConfirmResult | null
+    missingGapCount: number
+    unquantifiedMissingCount?: number
+    importing: boolean
+    importMessage: string
+    importError: InlineErrorInfo | null
+  }>(),
+  { unquantifiedMissingCount: 0 },
+)
 
 const emit = defineEmits<{
   'request-confirm': []
@@ -120,6 +124,9 @@ const emit = defineEmits<{
           >
             将缺失食材加入采购清单（{{ missingGapCount }} 项）
           </el-button>
+          <span v-else-if="unquantifiedMissingCount > 0" class="muted">
+            无自动定量缺口可导入；有 {{ unquantifiedMissingCount }} 项未定量食材，如需补充可前往采购清单手动添加。
+          </span>
           <span v-else class="muted">本计划无待补充的缺失食材。</span>
           <el-button @click="emit('go-shopping')">
             前往采购清单

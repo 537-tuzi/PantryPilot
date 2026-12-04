@@ -45,7 +45,7 @@ onMounted(() => {
   // 对方看到的也是未筛选，却以为有筛选。这里把地址栏改写成规范形式。
   const canonical = serializeInventoryQuery(filters.value)
   if (!isRouteQuerySynced(route.query, canonical)) {
-    void router.replace({ name: 'inventory', query: canonical })
+    void router.replace({ name: 'inventory', query: canonical }).catch(() => {})
   }
   void load()
 })

@@ -143,7 +143,7 @@ export interface AiIngredientDraftListResponse {
   drafts: AiIngredientDraft[]
   requires_confirmation?: boolean
   provider?: string
-  prompt_version?: string
+  prompt_version?: string | null
   warnings?: string[]
 }
 
@@ -167,7 +167,7 @@ export interface MealPlanDraftResponse {
   warnings?: string[]
   constraint_notes?: string[]
   requires_confirmation?: boolean
-  expires_at?: string
+  expires_at?: string | null
 }
 
 /** AI 缺失食材（ai/contracts.py:55-60）。 */

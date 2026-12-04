@@ -23,6 +23,24 @@ export function isValidDecimal(value: string, scale: number, maxInt: number): bo
   return re.test(value)
 }
 
+/** 是否为大于 0 的合法 Decimal(9, 3) 字符串。 */
+export function isPositiveDecimal3(value: string | null | undefined): boolean {
+  if (typeof value !== 'string') {
+    return false
+  }
+  const trimmed = value.trim()
+  return isValidDecimal(trimmed, 3, 9) && compareDecimal(trimmed, '0') > 0
+}
+
+/** 是否为合法的零值 Decimal(9, 3) 字符串（如 "0" / "0.000"）。 */
+export function isZeroDecimal3(value: string | null | undefined): boolean {
+  if (typeof value !== 'string') {
+    return false
+  }
+  const trimmed = value.trim()
+  return isValidDecimal(trimmed, 3, 9) && compareDecimal(trimmed, '0') === 0
+}
+
 const SIGNED_DECIMAL3_RE = /^(-)?(\d+)(?:\.(\d{1,3}))?$/
 
 function parseMilliunitsBigInt(value: string): bigint {

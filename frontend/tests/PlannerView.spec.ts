@@ -10,6 +10,7 @@ import * as aiApi from '@/api/ai'
 import * as prefApi from '@/api/preferences'
 import { useAiSettingsStore } from '@/stores/aiSettings'
 import type { MealPlanDraftResponse, UserPreferences } from '@/types/api'
+import { clearAllPlanDraftNotices, readPlanDraftNotices } from '@/utils/mealPlanSnapshot'
 import PlannerView from '@/views/PlannerView.vue'
 
 const VALID_PLAN_ID = '11111111-1111-4111-8111-111111111111'
@@ -50,6 +51,7 @@ async function mountPlanner() {
 
 beforeEach(() => {
   localStorage.clear()
+  clearAllPlanDraftNotices()
   setActivePinia(createPinia())
   vi.clearAllMocks()
 })
@@ -354,4 +356,46 @@ it('409 冲突轮换幂等键；仅首尾空格变化复用幂等键；编辑人
   await flushPromises()
   const key3 = vi.mocked(aiApi.createMealPlanDraft).mock.calls[2][1]
   expect(key3).not.toBe(key2)
+})
+
+it('生成计划返回 warnings/constraint_notes 与 expires_at=null 时暂存并在空列表时清理', async () => {
+  vi.mocked(prefApi.getPreferences).mockResolvedValue(makePrefs())
+  vi.mocked(aiApi.createMealPlanDraft)
+    .mockResolvedValueOnce({
+      id: VALID_PLAN_ID,
+      plan_date: '2026-12-04',
+      title: '清淡减脂餐',
+      status: 'draft',
+      ai_provider: 'qwen',
+      warnings: ['  部分食材余量偏少 ', '部分食材余量偏少', ''],
+      constraint_notes: ['已避开花生、香菜'],
+      requires_confirmation: true,
+      expires_at: null,
+    })
+    .mockResolvedValueOnce({
+      id: VALID_PLAN_ID,
+      plan_date: '2026-12-04',
+      title: '无告警重生成',
+      status: 'draft',
+      ai_provider: 'qwen',
+      warnings: [],
+      constraint_notes: [],
+      expires_at: null,
+    })
+
+  const { w, router } = await mountPlanner()
+  await w.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
+  await flushPromises()
+
+  expect(router.currentRoute.value.fullPath).toBe(`/plans/${VALID_PLAN_ID}`)
+  expect(readPlanDraftNotices(VALID_PLAN_ID)).toEqual({
+    warnings: ['部分食材余量偏少'],
+    constraintNotes: ['已避开花生、香菜'],
+  })
+
+  // 二次生成相同 ID 且新提示均为空时，不再残留旧暂存
+  const { w: w2 } = await mountPlanner()
+  await w2.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
+  await flushPromises()
+  expect(readPlanDraftNotices(VALID_PLAN_ID)).toBeNull()
 })

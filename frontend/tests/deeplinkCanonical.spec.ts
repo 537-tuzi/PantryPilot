@@ -82,3 +82,14 @@ it('改写地址栏不产生多余的重复请求', async () => {
   // 初始化 1 次；改写地址栏触发的 watch 因为筛选没变而跳过，不应再发一次
   expect(vi.mocked(inventoryApi.list)).toHaveBeenCalledTimes(1)
 })
+
+it('挂载规范化改写路由被中止或拒绝时，静默吸收且不影响库存列表正常加载', async () => {
+  const router = makeRouter()
+  const replaceSpy = vi.spyOn(router, 'replace').mockRejectedValueOnce(new Error('navigation aborted'))
+  await router.push({ name: 'inventory', query: { status: 'not-a-status' } })
+  await router.isReady()
+  mount({ components: { RouterView }, template: '<RouterView />' }, { global: { plugins: [router] } })
+  await flushPromises()
+  expect(replaceSpy).toHaveBeenCalledTimes(1)
+  expect(vi.mocked(inventoryApi.list)).toHaveBeenCalledTimes(1)
+})

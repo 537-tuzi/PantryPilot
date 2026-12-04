@@ -13,6 +13,7 @@ import { useAiSettingsStore } from '@/stores/aiSettings'
 import type { MealPlanDraftRequest, UserPreferences } from '@/types/api'
 import { appToday } from '@/utils/appToday'
 import { mapAiErrorMessage, mapErrorMessage } from '@/utils/errorMap'
+import { stashPlanDraftNotices } from '@/utils/mealPlanSnapshot'
 import { generateUuidV4, isValidUuid } from '@/utils/uuid'
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
@@ -278,6 +279,10 @@ async function onGenerate(event?: Event): Promise<void> {
       return
     }
     cachedIdempotency = null
+    stashPlanDraftNotices(res.id, {
+      warnings: res.warnings,
+      constraintNotes: res.constraint_notes,
+    })
     ElMessage.success('膳食计划已生成，请核对用量后确认')
     router?.push({ name: 'plan-result', params: { id: res.id } })
   } catch (e) {
