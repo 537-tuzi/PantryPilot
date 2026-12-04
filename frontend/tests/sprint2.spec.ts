@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
+import { ElMessageBox } from 'element-plus'
 import { createPinia, setActivePinia } from 'pinia'
 
 vi.mock('@/api/preferences', () => ({ getPreferences: vi.fn(), putPreferences: vi.fn() }))
@@ -112,16 +113,38 @@ it('采购勾选仅 PATCH status（不入库不下单）', async () => {
   expect(shopApi.create).not.toHaveBeenCalled()
 })
 
-it('采购删除二次确认后硬删除', async () => {
+it('采购取消二次确认后软删除并在全部视图原地更新为已取消', async () => {
   const item = shopItem()
-  vi.mocked(shopApi.list).mockResolvedValue({ items: [item], total: 1, page: 1, page_size: 20 })
+  let resolveRefresh!: (val: { items: ShoppingItem[]; total: number; page: number; page_size: number }) => void
+  vi.mocked(shopApi.list)
+    .mockResolvedValueOnce({ items: [item], total: 1, page: 1, page_size: 20 })
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRefresh = resolve
+        }),
+    )
   vi.mocked(shopApi.remove).mockResolvedValue(undefined)
   const w = mount(ShoppingView)
   await flushPromises()
-  const del = w.findAll('button').find((b) => b.text().includes('删除'))
-  await del!.trigger('click')
+  const cancelBtn = w.findAll('button').find((b) => b.text().trim() === '取消')
+  expect(cancelBtn).toBeDefined()
+  await cancelBtn!.trigger('click')
   await flushPromises()
+  expect(vi.mocked(ElMessageBox.confirm)).toHaveBeenCalledWith(
+    expect.stringContaining('已取消'),
+    '取消采购条目',
+    expect.objectContaining({ type: 'warning' }),
+  )
   expect(shopApi.remove).toHaveBeenCalledWith('s1')
+  // 刷新返回前即已原地更新为已取消且未闪删
+  expect(w.text()).toContain('番茄')
+  expect(w.text()).toContain('已取消')
+
+  resolveRefresh({ items: [{ ...item, status: 'cancelled' }], total: 1, page: 1, page_size: 20 })
+  await flushPromises()
+  expect(w.text()).toContain('番茄')
+  expect(w.text()).toContain('已取消')
 })
 
 it('采购新增数量 0 阻止提交', async () => {

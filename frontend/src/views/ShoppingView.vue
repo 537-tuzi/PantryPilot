@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 
 import type { NormalizedError } from '@/api/client'
@@ -18,88 +18,148 @@ const statusFilter = ref<ShoppingStatus | undefined>(undefined)
 const { items, total, page, pageSize, loading, error, load, setPage, setPageSize, refresh } =
   usePagination<ShoppingItem>((p) => shoppingApi.list({ ...p, status: statusFilter.value }))
 const pendingIds = ref<Set<string>>(new Set())
+let unmounted = false
 
 onMounted(() => {
   void load()
 })
 
-function onFilter(value: ShoppingStatus | undefined): void {
-  statusFilter.value = value
-  if (error.value) {
+onBeforeUnmount(() => {
+  unmounted = true
+})
+
+function parseFilterValue(value: string | number | boolean | undefined): ShoppingStatus | undefined {
+  if (value === 'pending' || value === 'purchased' || value === 'cancelled') {
+    return value
+  }
+  return undefined
+}
+
+function onFilter(value: string | number | boolean | undefined): void {
+  const next = parseFilterValue(value)
+  if (next !== statusFilter.value || error.value) {
     items.value = []
   }
+  statusFilter.value = next
   setPage(1)
 }
 
-async function patchStatus(item: ShoppingItem, status: ShoppingStatus): Promise<boolean> {
+async function refreshAndClampPage(): Promise<void> {
+  const filterAtCall = statusFilter.value
+  const pageAtCall = page.value
+  await refresh()
+  if (unmounted || error.value || statusFilter.value !== filterAtCall || page.value !== pageAtCall) {
+    return
+  }
+  if (items.value.length === 0 && page.value > 1) {
+    const maxPage = total.value > 0 ? Math.max(1, Math.ceil(total.value / pageSize.value)) : 1
+    if (maxPage !== page.value) {
+      setPage(maxPage)
+    }
+  }
+}
+
+function removeFromFilteredPage(itemId: string): void {
+  items.value = items.value.filter((i) => i.id !== itemId)
+  if (items.value.length === 0 && page.value > 1) {
+    setPage(page.value - 1)
+  } else {
+    void refreshAndClampPage()
+  }
+}
+
+function handleMutationError(err: NormalizedError, itemId: string): void {
+  if (err.code === 'UNAUTHENTICATED') {
+    return
+  }
+  if (err.code === 'RESOURCE_NOT_FOUND') {
+    removeFromFilteredPage(itemId)
+    ElMessage.info('条目不存在，可能已被删除')
+    return
+  }
+  if (err.code === 'STATE_CONFLICT') {
+    ElMessage.error(mapErrorMessage(err))
+    void refreshAndClampPage()
+    return
+  }
+  ElMessage.error(mapErrorMessage(err))
+}
+
+async function onMarkPurchased(item: ShoppingItem): Promise<void> {
+  if (item.status !== 'pending' || pendingIds.value.has(item.id)) {
+    return
+  }
   pendingIds.value.add(item.id)
+  const filterAtStart = statusFilter.value
   try {
-    const updated = await shoppingApi.updateStatus(item.id, status)
-    const idx = items.value.findIndex((i) => i.id === item.id)
-    if (idx >= 0) {
-      items.value[idx] = updated
+    const updated = await shoppingApi.updateStatus(item.id, 'purchased')
+    if (unmounted) {
+      return
     }
-    return true
-  } catch (e) {
-    const err = e as NormalizedError
-    if (err.code === 'RESOURCE_NOT_FOUND') {
-      items.value = items.value.filter((i) => i.id !== item.id)
-      void refresh()
-      ElMessage.info('条目不存在，可能已被删除')
+    if (statusFilter.value !== filterAtStart) {
+      void refreshAndClampPage()
+    } else if (statusFilter.value === undefined) {
+      const idx = items.value.findIndex((i) => i.id === item.id)
+      if (idx >= 0) {
+        items.value[idx] = updated
+      }
     } else {
-      ElMessage.error(mapErrorMessage(err))
+      removeFromFilteredPage(item.id)
     }
-    return false
+    ElMessage.success('已标记为已购')
+  } catch (e) {
+    if (!unmounted) {
+      handleMutationError(e as NormalizedError, item.id)
+    }
   } finally {
     pendingIds.value.delete(item.id)
   }
 }
 
-function onToggle(item: ShoppingItem): void {
-  const target: ShoppingStatus = item.status === 'purchased' ? 'pending' : 'purchased'
-  void patchStatus(item, target).then((ok) => {
-    if (ok) {
-      ElMessage.success(target === 'purchased' ? '已标记为已购' : '已标记为待购')
-    }
-  })
-}
-function onCancel(item: ShoppingItem): void {
-  void patchStatus(item, 'cancelled')
-}
-function onRestore(item: ShoppingItem): void {
-  void patchStatus(item, 'pending')
-}
-
-async function onRemove(item: ShoppingItem): Promise<void> {
-  const ok = await useConfirm({
-    title: '删除采购条目',
-    message: `删除「${item.display_name}（${formatQuantityDisplay(item.quantity, item.unit)}）」后不可恢复。确认删除？`,
-    type: 'warning',
-  })
-  if (!ok) {
+async function onCancel(item: ShoppingItem): Promise<void> {
+  if (item.status === 'cancelled' || pendingIds.value.has(item.id)) {
     return
   }
+  pendingIds.value.add(item.id)
+  const filterAtStart = statusFilter.value
   try {
+    const ok = await useConfirm({
+      title: '取消采购条目',
+      message: `将「${item.display_name}（${formatQuantityDisplay(item.quantity, item.unit)}）」标记为已取消后无法恢复，条目仍会保留在「已取消」记录中。确认取消？`,
+      type: 'warning',
+    })
+    if (!ok || unmounted) {
+      return
+    }
     await shoppingApi.remove(item.id)
-    items.value = items.value.filter((i) => i.id !== item.id)
-    if (items.value.length === 0 && page.value > 1) {
-      setPage(page.value - 1)
-    } else {
-      void refresh()
+    if (unmounted) {
+      return
     }
-    ElMessage.success('已删除')
+    if (statusFilter.value !== filterAtStart) {
+      void refreshAndClampPage()
+    } else if (statusFilter.value === undefined) {
+      const idx = items.value.findIndex((i) => i.id === item.id)
+      if (idx >= 0) {
+        items.value[idx] = { ...items.value[idx], status: 'cancelled' }
+      }
+      void refreshAndClampPage()
+    } else {
+      removeFromFilteredPage(item.id)
+    }
+    ElMessage.success('已取消')
   } catch (e) {
-    const err = e as NormalizedError
-    if (err.code === 'RESOURCE_NOT_FOUND') {
-      items.value = items.value.filter((i) => i.id !== item.id)
-      void refresh()
-    } else {
-      ElMessage.error(mapErrorMessage(err))
+    if (!unmounted) {
+      handleMutationError(e as NormalizedError, item.id)
     }
+  } finally {
+    pendingIds.value.delete(item.id)
   }
 }
 
 function onCreated(): void {
+  if (statusFilter.value !== undefined || error.value) {
+    items.value = []
+  }
   statusFilter.value = undefined
   setPage(1)
 }
@@ -118,8 +178,8 @@ function onRetry(): void {
       page-id="UI-09"
     />
     <ShoppingAddForm @created="onCreated" />
-    <el-radio-group :model-value="statusFilter" class="shop-filter" @change="onFilter">
-      <el-radio-button :value="undefined">
+    <el-radio-group :model-value="statusFilter ?? 'all'" class="shop-filter" @change="onFilter">
+      <el-radio-button value="all">
         全部
       </el-radio-button>
       <el-radio-button value="pending">
@@ -145,10 +205,8 @@ function onRetry(): void {
           :key="item.id"
           :item="item"
           :pending="pendingIds.has(item.id)"
-          @toggle="onToggle"
+          @mark-purchased="onMarkPurchased"
           @cancel="onCancel"
-          @restore="onRestore"
-          @remove="onRemove"
         />
       </div>
       <el-pagination
