@@ -121,6 +121,30 @@ node tests/responsive/check-responsive.mjs http://localhost:5200 "$TOKEN" /tmp/r
 - `el-input` 的 clearable "×" 清除按钮
 - 移动端真机的触摸与滚动手感
 
+## 端到端走查脚本（可重复）
+
+上面的清单原本只能人工按着点。`frontend/tests/e2e/core-loop.mjs` 把**核心闭环**变成一条命令，
+跑真实后端 + 真实浏览器，有步骤失败就以非零码退出：
+
+```bash
+bash scripts/dev.sh up && bash scripts/dev.sh seed
+cd frontend && npm run dev
+geckodriver --port 4444 --host 127.0.0.1 &
+node tests/e2e/core-loop.mjs http://localhost:5200
+```
+
+覆盖 16 步：登录 → 首页统计口径 → 新增食材 → 筛选写回地址栏 → 深链刷新保持 →
+耗尽后数量归 0 → 临期页 → AI 不可用时诚实降级 → 隐私说明（走云端且不宣称"数据不出户"）→
+AI 关闭入口 → 采购项新增 → **勾选已购不自动入库** → 退出登录跳回并清 token。
+
+两点说明：
+
+- 走查用**自己的账号**（`e2e@example.com`，首次自动注册），不去动 demo 账号 ——
+  demo 是演示视频与人工走查要用的。每跑一次会在走查账号上留下一条归档的食材与一条已取消的采购项
+  （软删除，界面上不可见），demo 账号的数据保持干净。
+- 脚本**只依赖 node 内置 fetch 与 WebDriver 原生 HTTP**，不引入新依赖；
+  与 `frontend/tests/responsive/check-responsive.mjs` 是同一套思路。
+
 ## 门禁
 - [ ] `npm run lint && npm run typecheck && npx vitest run && npm run build` 全绿。
 - [ ] 无密钥进前端产物；不日志 token/密码。
