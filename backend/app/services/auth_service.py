@@ -15,6 +15,13 @@ from app.models.user import User
 from app.repositories.user_repository import UserRepository
 from app.schemas.auth import LoginRequest, RegisterRequest, TokenResponse, UserResponse
 
+# A valid Argon2id hash of a throwaway value. Unknown-email logins verify against it so
+# their response time stays close to known-email logins (no account-enumeration timing).
+_DUMMY_PASSWORD_HASH = (
+    "$argon2id$v=19$m=65536,t=3,p=4$OZi9WbXFVZgdZwjETZ7Dkw"
+    "$PFLNX3sg8SkAUvAh8qhDzB/k6qTlHgvbdenXYt7jKJw"
+)
+
 
 class AuthService:
     def __init__(self, users: UserRepository | None = None) -> None:
@@ -43,7 +50,10 @@ class AuthService:
 
     def login(self, db: Session, payload: LoginRequest) -> TokenResponse:
         user = self._users.get_by_email(db, str(payload.email))
-        if user is None or not verify_password(payload.password, user.password_hash):
+        if user is None:
+            verify_password(payload.password, _DUMMY_PASSWORD_HASH)
+            raise UnauthenticatedError("Invalid email or password")
+        if not verify_password(payload.password, user.password_hash):
             raise UnauthenticatedError("Invalid email or password")
         if not user.is_active:
             raise ForbiddenError("User account is disabled")

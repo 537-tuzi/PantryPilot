@@ -161,7 +161,7 @@ class MealPlanService:
         source_type = plan_source_type(plan)
 
         requested = {item.meal_plan_ingredient_id: item for item in payload.items}
-        ingredients = self._plans.list_ingredients(db, plan.id, list(requested))
+        ingredients = self._plans.list_ingredients(db, user_id, plan.id, list(requested))
         if len(ingredients) != len(requested):
             raise ValidationError("Some meal plan ingredients do not belong to this plan")
         by_id = {ingredient.id: ingredient for ingredient in ingredients}
@@ -209,7 +209,7 @@ class MealPlanService:
             for inventory_id in ordered_ids
         ]
 
-        all_ingredients = self._plans.list_ingredients(db, plan.id)
+        all_ingredients = self._plans.list_ingredients(db, user_id, plan.id)
         missing = self._collect_missing(all_ingredients, requested)
 
         snapshot = MealPlanConfirmResponse(

@@ -1,0 +1,285 @@
+"""AI use cases: draft extraction and draft meal-plan persistence.
+
+Hard rule: AI generation never writes inventory and never deducts stock. This module only
+persists a ``draft`` meal plan; confirmation remains the explicit, transactional step.
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from uuid import UUID
+
+from pydantic import ValidationError as PydanticValidationError
+from sqlalchemy.orm import Session
+
+from app.ai.contracts import IngredientDraft, RecipeIngredient
+from app.ai.contracts import MealPlan as AIMealPlan
+from app.ai.provider import (
+    AIProvider,
+    InventoryContextItem,
+    MealPlanContext,
+    PreferenceContext,
+)
+from app.core.errors import AIOutputInvalidError, AIProviderError
+from app.domain.expiry import current_date, inventory_status
+from app.models.meal_plan import MealPlan as MealPlanModel
+from app.models.meal_plan import MealPlanIngredient, MealPlanItem
+from app.repositories.inventory_repository import InventoryRepository
+from app.repositories.meal_plan_repository import MealPlanRepository
+from app.repositories.preference_repository import PreferenceRepository
+from app.schemas.ai import (
+    AiIngredientDraftListResponse,
+    AiIngredientDraftRequest,
+    AiIngredientDraftResponse,
+    MealPlanDraftRequest,
+    MealPlanDraftResponse,
+)
+
+QUANTUM = Decimal("0.001")
+
+
+def get_ai_provider() -> AIProvider | None:
+    """Return the configured provider.
+
+    C 组接入真实模型后在这里返回实现；未配置时端点返回 502，前端按既有降级提示处理。
+    """
+    return None
+
+
+class AIService:
+    def __init__(
+        self,
+        provider: AIProvider | None = None,
+        inventory: InventoryRepository | None = None,
+        plans: MealPlanRepository | None = None,
+        preferences: PreferenceRepository | None = None,
+    ) -> None:
+        self._provider = provider if provider is not None else get_ai_provider()
+        self._inventory = inventory or InventoryRepository()
+        self._plans = plans or MealPlanRepository()
+        self._preferences = preferences or PreferenceRepository()
+
+    def create_ingredient_drafts(
+        self, db: Session, user_id: UUID, payload: AiIngredientDraftRequest
+    ) -> AiIngredientDraftListResponse:
+        provider = self._require_provider()
+        try:
+            raw_drafts = provider.parse_ingredient_drafts(payload.text)
+            drafts = [IngredientDraft.model_validate(draft) for draft in raw_drafts]
+        except PydanticValidationError as exc:
+            raise AIOutputInvalidError("AI ingredient output did not match the schema") from exc
+
+        validated = [self._validate_draft(draft) for draft in drafts]
+        catalog = self._inventory.catalog_names_by_normalized(
+            db, {draft.name.strip() for draft in validated}
+        )
+        response_drafts = [
+            AiIngredientDraftResponse(
+                name=draft.name.strip(),
+                quantity=draft.quantity,
+                unit=draft.unit.strip() if draft.unit else None,
+                category=draft.category.strip() if draft.category else None,
+                purchase_date=draft.purchase_date,
+                expiry_date=draft.expiry_date,
+                storage_location=draft.storage_location.value if draft.storage_location else None,
+                uncertainties=list(draft.uncertainties),
+                in_catalog=draft.name.strip().casefold() in catalog,
+            )
+            for draft in validated
+        ]
+        return AiIngredientDraftListResponse(
+            drafts=response_drafts,
+            requires_confirmation=True,
+            provider=provider.name,
+            prompt_version=getattr(provider, "prompt_version", None),
+            warnings=[],
+        )
+
+    def create_meal_plan_draft(
+        self, db: Session, user_id: UUID, payload: MealPlanDraftRequest
+    ) -> MealPlanDraftResponse:
+        provider = self._require_provider()
+        context = self._build_context(db, user_id, payload)
+        try:
+            ai_plan = AIMealPlan.model_validate(provider.generate_meal_plan(context))
+        except PydanticValidationError as exc:
+            raise AIOutputInvalidError("AI meal plan output did not match the schema") from exc
+
+        self._validate_meal_plan(ai_plan)
+
+        plan = MealPlanModel(
+            user_id=user_id,
+            plan_date=payload.plan_date,
+            title=ai_plan.title.strip(),
+            request_constraints=payload.model_dump(mode="json"),
+            status="draft",
+            ai_provider=provider.name,
+        )
+        inventory_by_key = {
+            (item.display_name.strip().casefold(), item.unit.strip()): item
+            for item in context.inventory
+        }
+        try:
+            self._plans.add_plan(db, plan)
+            db.flush()
+            for sort_order, recipe in enumerate(ai_plan.recipes):
+                item = MealPlanItem(
+                    meal_plan_id=plan.id,
+                    recipe_id=None,
+                    recipe_snapshot=recipe.model_dump(mode="json"),
+                    sort_order=sort_order,
+                )
+                self._plans.add_item(db, item)
+                db.flush()
+                for ingredient in recipe.ingredients:
+                    self._plans.add_ingredient(
+                        db,
+                        self._build_ingredient(item.id, ingredient, inventory_by_key),
+                    )
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        db.refresh(plan)
+        return MealPlanDraftResponse(
+            id=plan.id,
+            plan_date=plan.plan_date,
+            title=plan.title,
+            status="draft",
+            ai_provider=plan.ai_provider,
+            warnings=list(ai_plan.warnings),
+            constraint_notes=list(ai_plan.constraint_notes),
+            requires_confirmation=True,
+            expires_at=None,
+        )
+
+    def _require_provider(self) -> AIProvider:
+        if self._provider is None:
+            raise AIProviderError("AI provider is not configured")
+        return self._provider
+
+    def _build_context(
+        self, db: Session, user_id: UUID, payload: MealPlanDraftRequest
+    ) -> MealPlanContext:
+        today = current_date()
+        items = self._inventory.list_active_for_ai(db, user_id)
+        inventory = [
+            InventoryContextItem(
+                id=item.id,
+                display_name=item.display_name,
+                quantity=item.quantity,
+                unit=item.unit,
+                expiry_date=item.expiry_date,
+                status=inventory_status(item.expiry_date, today),
+            )
+            for item in items
+        ]
+        preference = self._preferences.get_for_user(db, user_id)
+        preferences = (
+            PreferenceContext(
+                dietary_preferences=list(preference.dietary_preferences or []),
+                allergens=list(preference.allergens or []),
+                disliked_ingredients=list(preference.disliked_ingredients or []),
+                default_servings=preference.default_servings,
+                default_budget=preference.default_budget,
+                default_cooking_minutes=preference.default_cooking_minutes,
+            )
+            if preference is not None
+            else None
+        )
+        return MealPlanContext(
+            plan_date=payload.plan_date,
+            meals=payload.meals,
+            servings=payload.servings,
+            max_cooking_minutes=payload.max_cooking_minutes,
+            use_expiring_first=payload.use_expiring_first,
+            note=payload.note,
+            inventory=inventory,
+            preferences=preferences,
+        )
+
+    @staticmethod
+    def _validate_draft(draft: IngredientDraft) -> IngredientDraft:
+        name = draft.name.strip()
+        if not name or len(name) > 80:
+            raise AIOutputInvalidError("AI ingredient name is invalid")
+        AIService._validate_quantity(draft.quantity, "ingredient quantity")
+        if draft.unit is not None and len(draft.unit.strip()) > 32:
+            raise AIOutputInvalidError("AI ingredient unit is too long")
+        if draft.category is not None and len(draft.category.strip()) > 100:
+            raise AIOutputInvalidError("AI ingredient category is too long")
+        if (
+            draft.purchase_date is not None
+            and draft.expiry_date is not None
+            and draft.expiry_date < draft.purchase_date
+        ):
+            raise AIOutputInvalidError("AI ingredient expiry date is before purchase date")
+        return draft
+
+    @staticmethod
+    def _validate_meal_plan(plan: AIMealPlan) -> None:
+        title = plan.title.strip()
+        if not title or len(title) > 200:
+            raise AIOutputInvalidError("AI meal plan title is invalid")
+        if not plan.recipes:
+            raise AIOutputInvalidError("AI meal plan must contain at least one recipe")
+        if len(plan.recipes) > 20:
+            raise AIOutputInvalidError("AI meal plan contains too many recipes")
+        for recipe in plan.recipes:
+            name = recipe.name.strip()
+            if not name or len(name) > 200:
+                raise AIOutputInvalidError("AI recipe name is invalid")
+            if not recipe.ingredients:
+                raise AIOutputInvalidError("AI recipe must contain at least one ingredient")
+            if len(recipe.ingredients) > 100:
+                raise AIOutputInvalidError("AI recipe contains too many ingredients")
+            if len(recipe.steps) > 100:
+                raise AIOutputInvalidError("AI recipe contains too many steps")
+            for ingredient in recipe.ingredients:
+                ingredient_name = ingredient.name.strip()
+                if not ingredient_name or len(ingredient_name) > 200:
+                    raise AIOutputInvalidError("AI recipe ingredient name is invalid")
+                AIService._validate_quantity(ingredient.quantity, "recipe ingredient quantity")
+                if ingredient.unit is not None and len(ingredient.unit.strip()) > 32:
+                    raise AIOutputInvalidError("AI recipe ingredient unit is too long")
+
+    @staticmethod
+    def _validate_quantity(value: Decimal | None, label: str) -> None:
+        if value is None:
+            return
+        if value <= 0:
+            raise AIOutputInvalidError(f"AI {label} must be positive")
+        if len(value.as_tuple().digits) > 12:
+            raise AIOutputInvalidError(f"AI {label} is too large")
+        if value != value.quantize(QUANTUM):
+            raise AIOutputInvalidError(f"AI {label} must have at most 3 decimal places")
+
+    @staticmethod
+    def _build_ingredient(
+        item_id: UUID,
+        ingredient: RecipeIngredient,
+        inventory_by_key: dict[tuple[str, str], InventoryContextItem],
+    ) -> MealPlanIngredient:
+        name = ingredient.name.strip()
+        unit = (ingredient.unit or "").strip()
+        matched = inventory_by_key.get((name.casefold(), unit)) if unit else None
+        if matched is None and not unit:
+            candidates = [
+                item
+                for (item_name, _), item in inventory_by_key.items()
+                if item_name == name.casefold()
+            ]
+            matched = candidates[0] if candidates else None
+        if matched is not None and not unit:
+            unit = matched.unit
+        required = ingredient.quantity if ingredient.quantity is not None else Decimal("0")
+        is_missing = matched is None or ingredient.quantity is None or required > matched.quantity
+        return MealPlanIngredient(
+            meal_plan_item_id=item_id,
+            inventory_item_id=matched.id if matched is not None else None,
+            display_name=name,
+            required_quantity=required,
+            actual_quantity=None,
+            unit=unit,
+            is_missing=is_missing,
+        )

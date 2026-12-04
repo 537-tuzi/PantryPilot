@@ -11,6 +11,7 @@ const MESSAGE_MAP: Record<string, string> = {
   STATE_CONFLICT: '数据已被其他操作修改，请核对最新值后重试',
   INSUFFICIENT_STOCK: '库存不足，无法扣减',
   METHOD_NOT_ALLOWED: '当前操作不受支持',
+  HTTP_ERROR: '请求未成功，请稍后重试',
   AI_DISABLED: 'AI 功能已关闭，可前往「个人偏好」开启或继续使用手动操作',
   AI_OUTPUT_INVALID: '智能识别结果不完整，请重试或改用手动操作',
   RATE_LIMITED: '操作过于频繁，请稍后再试',
