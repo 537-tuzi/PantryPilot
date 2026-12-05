@@ -150,6 +150,9 @@ it('批量逐条入库部分失败后锁定已入库卡，重试仅提交失败�
       makeDraft({ name: '牛奶', quantity: '2', unit: '盒' }),
       makeDraft({ name: '番茄', quantity: '500', unit: 'g', storage_location: '常温' }),
     ],
+    provider: 'mock-provider',
+    prompt_version: null,
+    warnings: [],
     requires_confirmation: true,
   })
   vi.mocked(inventoryApi.create)
@@ -190,7 +193,13 @@ it('解析返回 404 / 504 时保留输入并展示降级提示与手动录入�
   vi.mocked(aiApi.createIngredientDrafts)
     .mockRejectedValueOnce({ code: 'RESOURCE_NOT_FOUND', message: 'Not Found', requestId: 'req-404', status: 404 })
     .mockRejectedValueOnce({ code: 'AI_TIMEOUT', message: 'timeout', requestId: 'req-504', status: 504 })
-    .mockResolvedValueOnce({ drafts: [], requires_confirmation: true })
+    .mockResolvedValueOnce({
+      drafts: [],
+      requires_confirmation: true,
+      provider: 'mock-provider',
+      prompt_version: null,
+      warnings: [],
+    })
     .mockRejectedValueOnce({ code: 'UNAUTHENTICATED', message: 'expired', requestId: 'r401', status: 401 })
 
   const { w } = await mountAiEntry()
@@ -224,6 +233,10 @@ it('S1-1 单卡保存并发锁 + 单卡编辑移除 + 日期倒挂取消确认 +
       makeDraft({ name: '牛奶', quantity: '2', unit: '盒', purchase_date: '2026-12-05', expiry_date: '2026-12-01' }),
       makeDraft({ name: '菠菜', quantity: null, unit: null }),
     ],
+    requires_confirmation: true,
+    provider: 'mock-provider',
+    prompt_version: null,
+    warnings: [],
   })
   vi.mocked(inventoryApi.create).mockImplementationOnce(
     () =>
@@ -285,6 +298,10 @@ it('S2-2 仅重试失败项保留待入库提示 + S2-3 批量 401 短路且跳�
       makeDraft({ name: '牛奶', quantity: '2', unit: '盒' }),
       makeDraft({ name: '番茄', quantity: '500', unit: 'g' }),
     ],
+    requires_confirmation: true,
+    provider: 'mock-provider',
+    prompt_version: null,
+    warnings: [],
   })
   // 单卡先失败，卡 2 仍是 draft；点“仅重试失败项”后不得谎称“已全部写入库存”
   vi.mocked(inventoryApi.create)

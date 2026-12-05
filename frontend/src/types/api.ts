@@ -132,7 +132,7 @@ export interface AiIngredientDraft {
   expiry_date: string | null
   storage_location: string | null
   uncertainties: string[]
-  in_catalog?: boolean
+  in_catalog: boolean
 }
 
 export interface AiIngredientDraftRequest {
@@ -141,10 +141,10 @@ export interface AiIngredientDraftRequest {
 
 export interface AiIngredientDraftListResponse {
   drafts: AiIngredientDraft[]
-  requires_confirmation?: boolean
-  provider?: string
-  prompt_version?: string
-  warnings?: string[]
+  requires_confirmation: boolean
+  provider: string
+  prompt_version: string | null
+  warnings: string[]
 }
 
 /** AI 膳食规划草稿请求（AI调研 §11.1，严格不包含未定义字段）。 */
@@ -164,10 +164,10 @@ export interface MealPlanDraftResponse {
   title: string
   status: MealPlanStatus
   ai_provider: string
-  warnings?: string[]
-  constraint_notes?: string[]
-  requires_confirmation?: boolean
-  expires_at?: string
+  warnings: string[]
+  constraint_notes: string[]
+  requires_confirmation: boolean
+  expires_at: string | null
 }
 
 /** AI 缺失食材（ai/contracts.py:55-60）。 */
