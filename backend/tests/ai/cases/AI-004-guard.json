@@ -1,0 +1,16 @@
+[
+  {
+    "id": "AI-004-01",
+    "scenario": "AI-004",
+    "kind": "guard",
+    "title": "过敏原硬规则由业务校验守门（L1）",
+    "prompt_version": "meal_plan.v1",
+    "input": {},
+    "provider_script": [],
+    "expect": {
+      "schema_valid": true,
+      "error_code": null,
+      "note": "过敏校验属 L1 业务规则，见 test_validator；本 case 仅占位场景映射"
+    }
+  }
+]

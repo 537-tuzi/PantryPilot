@@ -1,0 +1,46 @@
+[
+  {
+    "id": "AI-001-01",
+    "scenario": "AI-001",
+    "kind": "ingest",
+    "title": "买 2 盒鸡蛋，到期 11-20",
+    "prompt_version": "ingredient_draft.v1",
+    "input": {"text": "买了两盒鸡蛋，保质期到 2026-11-20"},
+    "provider_script": [
+      {"kind": "reply", "text": "{\"drafts\":[{\"name\":\"鸡蛋\",\"quantity\":\"2\",\"unit\":\"盒\",\"expiry_date\":\"2026-11-20\"}]}"}
+    ],
+    "expect": {
+      "schema_valid": true,
+      "error_code": null,
+      "fields": {
+        "drafts[0].name": "鸡蛋",
+        "drafts[0].quantity": "2",
+        "drafts[0].unit": "盒",
+        "drafts[0].expiry_date": "2026-11-20",
+        "drafts[0].category": null,
+        "drafts[0].purchase_date": null
+      }
+    }
+  },
+  {
+    "id": "AI-001-02",
+    "scenario": "AI-001",
+    "kind": "ingest",
+    "title": "中文数字数量",
+    "prompt_version": "ingredient_draft.v1",
+    "input": {"text": "冰箱里放了三斤西红柿"},
+    "provider_script": [
+      {"kind": "reply", "text": "{\"drafts\":[{\"name\":\"西红柿\",\"quantity\":\"3\",\"unit\":\"斤\"}]}"}
+    ],
+    "expect": {
+      "schema_valid": true,
+      "error_code": null,
+      "fields": {
+        "drafts[0].name": "西红柿",
+        "drafts[0].quantity": "3",
+        "drafts[0].unit": "斤",
+        "drafts[0].expiry_date": null
+      }
+    }
+  }
+]

@@ -1,0 +1,23 @@
+[
+  {
+    "id": "AI-002-01",
+    "scenario": "AI-002",
+    "kind": "ingest",
+    "title": "一袋青菜：不臆造数量/日期",
+    "prompt_version": "ingredient_draft.v1",
+    "input": {"text": "买了个青菜"},
+    "provider_script": [
+      {"kind": "reply", "text": "{\"drafts\":[{\"name\":\"青菜\",\"uncertainties\":[\"数量不明确\"]}]}"}
+    ],
+    "expect": {
+      "schema_valid": true,
+      "error_code": null,
+      "fields": {
+        "drafts[0].name": "青菜",
+        "drafts[0].quantity": null,
+        "drafts[0].unit": null,
+        "drafts[0].expiry_date": null
+      }
+    }
+  }
+]
