@@ -14,6 +14,7 @@ import InventoryTable from '@/components/inventory/InventoryTable.vue'
 import InventoryToolbar from '@/components/inventory/InventoryToolbar.vue'
 import { useConfirm } from '@/composables/useConfirm'
 import { usePagination } from '@/composables/usePagination'
+import { useAiSettingsStore } from '@/stores/aiSettings'
 import type { InventoryItem } from '@/types/api'
 import { showErrorToast } from '@/utils/errorMap'
 import { formatQuantityDisplay } from '@/utils/formatDisplay'
@@ -28,6 +29,7 @@ import {
 
 const route = useRoute()
 const router = useRouter()
+const aiSettings = useAiSettingsStore()
 const filters = ref<InventoryFilters>(parseInventoryQuery(route.query))
 const hasActiveFilters = computed(() => hasActiveInventoryFilters(filters.value))
 
@@ -166,6 +168,9 @@ async function onArchive(item: InventoryItem): Promise<void> {
       return
     }
     showErrorToast(err)
+    if (err.code === 'STATE_CONFLICT') {
+      await refresh()
+    }
   } finally {
     archivingIds.value.delete(item.id)
   }
@@ -198,6 +203,7 @@ function onRetry(): void {
     <PageHeader title="食材库存" description="管理家中食材余量与保质期" page-id="UI-03" />
     <InventoryToolbar
       :model-value="filters"
+      :ai-enabled="aiSettings.aiEnabled"
       @change="onFilterChange"
       @create="onCreate"
       @ai-entry="goAiEntry"
@@ -217,8 +223,11 @@ function onRetry(): void {
           <el-button type="primary" @click="onCreate">
             新增食材
           </el-button>
-          <el-button @click="goAiEntry">
-            AI 智能录入
+          <el-button
+            :title="aiSettings.aiEnabled ? undefined : 'AI 智能助手已关闭，点击查看开启方式'"
+            @click="goAiEntry"
+          >
+            {{ aiSettings.aiEnabled ? 'AI 智能录入' : 'AI 智能录入（已关闭）' }}
           </el-button>
         </div>
       </template>
@@ -237,7 +246,13 @@ function onRetry(): void {
         @update:page-size="setPageSize"
       />
     </FourState>
-    <ConsumeDialog v-model="consumeVisible" :item="consumeItem" @confirmed="onConfirmed" @removed="onRemoved" />
+    <ConsumeDialog
+      v-model="consumeVisible"
+      :item="consumeItem"
+      @confirmed="onConfirmed"
+      @synced="onConfirmed"
+      @removed="onRemoved"
+    />
   </div>
 </template>
 

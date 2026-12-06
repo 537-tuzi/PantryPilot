@@ -16,6 +16,7 @@ import { compareDecimal, isValidDecimal } from '@/utils/decimal'
 import { mapErrorMessage, showErrorToast } from '@/utils/errorMap'
 import { formatQuantityDisplay } from '@/utils/formatDisplay'
 import { parseInventoryQuery, serializeInventoryQuery } from '@/utils/inventoryQuery'
+import { isValidUuid } from '@/utils/uuid'
 
 interface ConflictDiffRow {
   label: string
@@ -23,10 +24,13 @@ interface ConflictDiffRow {
   localValue: string
 }
 
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+
 const route = useRoute()
 const router = useRouter()
 const id = computed(() => route.params.id as string | undefined)
 const isEdit = computed(() => Boolean(id.value))
+const hasValidEditId = computed(() => !isEdit.value || isValidUuid(id.value))
 const inventoryQuery = computed(() => serializeInventoryQuery(parseInventoryQuery(route.query)))
 
 function goInventory(): void {
@@ -132,6 +136,12 @@ async function loadItem(): Promise<void> {
     return
   }
 
+  if (!hasValidEditId.value) {
+    loading.value = false
+    await syncFormFromItem(null, mySeq)
+    return
+  }
+
   const targetId = id.value
   loading.value = true
   try {
@@ -178,20 +188,21 @@ const conflictDiffs = computed<ConflictDiffRow[]>(() => {
       localValue: localName || '未填写',
     })
   }
-  const qtyValid = isValidDecimal(form.quantity, 3, 9)
-  if (!qtyValid || compareDecimal(form.quantity, server.quantity) !== 0) {
-    const localQtyDisplay = !form.quantity.trim()
+  const qtyTrimmed = form.quantity.trim()
+  const qtyValid = isValidDecimal(qtyTrimmed, 3, 9)
+  if (!qtyValid || compareDecimal(qtyTrimmed, server.quantity) !== 0) {
+    const localQtyDisplay = !qtyTrimmed
       ? '未填写'
       : qtyValid
-        ? formatQuantityDisplay(form.quantity, server.unit)
-        : form.quantity
+        ? formatQuantityDisplay(qtyTrimmed, server.unit)
+        : qtyTrimmed
     rows.push({
       label: '数量',
       serverValue: formatQuantityDisplay(server.quantity, server.unit),
       localValue: localQtyDisplay,
     })
   }
-  const localPurchase = form.purchase_date || null
+  const localPurchase = form.purchase_date.trim() || null
   if (localPurchase !== server.purchase_date) {
     rows.push({
       label: '购买日期',
@@ -199,7 +210,7 @@ const conflictDiffs = computed<ConflictDiffRow[]>(() => {
       localValue: localPurchase ?? '未填写',
     })
   }
-  const localExpiry = form.expiry_date || null
+  const localExpiry = form.expiry_date.trim() || null
   if (localExpiry !== server.expiry_date) {
     rows.push({
       label: '到期日期',
@@ -238,16 +249,19 @@ function buildDiff(): InventoryUpdateRequest {
   if (name !== s.display_name) {
     body.display_name = name
   }
-  const cmp = compareDecimal(form.quantity, s.quantity)
+  const qty = form.quantity.trim()
+  const cmp = compareDecimal(qty, s.quantity)
   if (cmp !== 0) {
-    body.quantity = form.quantity
+    body.quantity = qty
     body.reason = cmp > 0 ? 'add' : 'consume'
   }
-  if ((form.purchase_date || null) !== s.purchase_date) {
-    body.purchase_date = form.purchase_date || null
+  const purchaseDate = form.purchase_date.trim() || null
+  if (purchaseDate !== s.purchase_date) {
+    body.purchase_date = purchaseDate
   }
-  if ((form.expiry_date || null) !== s.expiry_date) {
-    body.expiry_date = form.expiry_date || null
+  const expiryDate = form.expiry_date.trim() || null
+  if (expiryDate !== s.expiry_date) {
+    body.expiry_date = expiryDate
   }
   const location = form.storage_location.trim() || null
   if (location !== s.storage_location) {
@@ -269,11 +283,9 @@ async function onSubmit(event?: Event): Promise<void> {
   if (submitting.value || confirmingDate.value || loading.value) {
     return
   }
-  if (isEdit.value && (!snapshot.value || !id.value)) {
+  if (isEdit.value && (!hasValidEditId.value || !snapshot.value || !id.value)) {
     return
   }
-  conflict.value = ''
-  conflictServerItem.value = null
   validationError.value = ''
   const name = form.display_name.trim()
   const nameMax = isEdit.value ? 200 : 80
@@ -290,12 +302,19 @@ async function onSubmit(event?: Event): Promise<void> {
     validationError.value = '单位最多 32 字'
     return
   }
-  if (!isValidDecimal(form.quantity, 3, 9)) {
+  const qty = form.quantity.trim()
+  if (!isValidDecimal(qty, 3, 9)) {
     validationError.value = '请输入有效的数量（最多 3 位小数）'
     return
   }
-  if (!isEdit.value && compareDecimal(form.quantity, '0') <= 0) {
+  if (!isEdit.value && compareDecimal(qty, '0') <= 0) {
     validationError.value = '数量需大于 0'
+    return
+  }
+  const purchaseDate = form.purchase_date.trim()
+  const expiryDate = form.expiry_date.trim()
+  if ((purchaseDate && !ISO_DATE_RE.test(purchaseDate)) || (expiryDate && !ISO_DATE_RE.test(expiryDate))) {
+    validationError.value = '日期格式需为 YYYY-MM-DD'
     return
   }
   const locationTrimmed = form.storage_location.trim()
@@ -305,7 +324,7 @@ async function onSubmit(event?: Event): Promise<void> {
   }
 
   const loadSeqAtStart = loadSeq
-  if (form.purchase_date && form.expiry_date && form.expiry_date < form.purchase_date) {
+  if (purchaseDate && expiryDate && expiryDate < purchaseDate) {
     const myConfirmSeq = ++confirmSeq
     confirmingDate.value = true
     let ok = false
@@ -321,6 +340,8 @@ async function onSubmit(event?: Event): Promise<void> {
     }
   }
 
+  conflict.value = ''
+  conflictServerItem.value = null
   const editMode = isEdit.value
   const targetId = id.value
   const mySubmitSeq = ++submitSeq
@@ -343,10 +364,10 @@ async function onSubmit(event?: Event): Promise<void> {
     } else if (!editMode) {
       await inventoryApi.create({
         display_name: name,
-        quantity: form.quantity,
+        quantity: qty,
         unit,
-        purchase_date: form.purchase_date || null,
-        expiry_date: form.expiry_date || null,
+        purchase_date: purchaseDate || null,
+        expiry_date: expiryDate || null,
         storage_location: locationTrimmed || null,
       })
       if (unmounted || loadSeqAtStart !== loadSeq || mySubmitSeq !== submitSeq) {
@@ -413,7 +434,17 @@ defineExpose({ form, onSubmit, dirty, validationError, loadItem, conflict, apply
 <template>
   <div>
     <PageHeader :title="isEdit ? '编辑食材' : '新增食材'" page-id="UI-04" />
-    <FourState :loading="loading" :error="loadError" @retry="loadItem">
+    <el-empty v-if="!hasValidEditId" description="未找到该食材记录，请从食材库存列表进入。">
+      <el-button type="primary" @click="goInventory">
+        返回库存
+      </el-button>
+    </el-empty>
+    <FourState v-else :loading="loading" :error="loadError" @retry="loadItem">
+      <template #error-actions>
+        <el-button @click="goInventory">
+          返回库存
+        </el-button>
+      </template>
       <el-form label-position="top" novalidate class="ingredient-form" @submit.prevent="onSubmit">
         <el-form-item label="名称" required>
           <el-input v-model="form.display_name" :maxlength="isEdit ? 200 : 80" show-word-limit />
@@ -438,10 +469,10 @@ defineExpose({ form, onSubmit, dirty, validationError, loadItem, conflict, apply
           </div>
         </el-form-item>
         <el-form-item label="购买日期">
-          <el-input v-model="form.purchase_date" type="date" />
+          <el-input v-model="form.purchase_date" type="date" max="9999-12-31" />
         </el-form-item>
         <el-form-item label="到期日期">
-          <el-input v-model="form.expiry_date" type="date" />
+          <el-input v-model="form.expiry_date" type="date" max="9999-12-31" />
         </el-form-item>
         <el-form-item label="存储位置">
           <el-input v-model="form.storage_location" maxlength="100" placeholder="冷藏/冷冻/常温/自定义" />

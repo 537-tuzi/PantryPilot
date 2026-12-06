@@ -292,3 +292,34 @@ it('ShoppingAddForm 卸载丢弃迟到成功弹窗与 created；401 不写内联
   expect(vm2.error).toBe('')
   w2.unmount()
 })
+
+it('PreferencesView：受限存储写开关失败显示会话提醒，编辑表单自动清除 saveError', async () => {
+  vi.mocked(prefApi.getPreferences).mockResolvedValue(prefs)
+  const w = await mountPrefs()
+  const vm = w.vm as unknown as {
+    form: { default_servings: number }
+    onSave: () => Promise<void>
+    saveError: string
+  }
+
+  // 1) 用户编辑控件（input/change/update:modelValue）自动清除 saveError
+  vm.form.default_servings = 0
+  await vm.onSave()
+  expect(vm.saveError).toContain('1~100')
+  w.findComponent({ name: 'ElInputNumber' }).vm.$emit('change', 2)
+  await flushPromises()
+  expect(vm.saveError).toBe('')
+
+  // 2) 存储受限写开关失败时页面明确警告“仅在本次会话内生效”
+  const setSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('QuotaExceededError')
+  })
+  try {
+    w.findComponent({ name: 'ElSwitch' }).vm.$emit('update:modelValue', false)
+    await flushPromises()
+    expect(w.text()).toContain('AI 开关仅在本次会话内生效')
+  } finally {
+    setSpy.mockRestore()
+  }
+  w.unmount()
+})

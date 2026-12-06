@@ -16,9 +16,11 @@ import { useAiSettingsStore } from '@/stores/aiSettings'
 import { appError, clearAppError, setAppError } from '@/utils/appError'
 import type { InventoryItem } from '@/types/api'
 
+const ID_1 = '11111111-1111-4111-8111-111111111111'
+
 function item(over: Partial<InventoryItem> = {}): InventoryItem {
   return {
-    id: 'i1', ingredient_id: null, display_name: '牛奶', quantity: '1.000', unit: '盒',
+    id: ID_1, ingredient_id: null, display_name: '牛奶', quantity: '1.000', unit: '盒',
     purchase_date: null, expiry_date: '2026-11-25', storage_location: '冷藏', status: 'expiring',
     version: 1, archived_at: null, created_at: '2026-11-24T00:00:00Z', updated_at: '2026-11-24T00:00:00Z', ...over,
   }
@@ -45,7 +47,7 @@ beforeEach(() => {
 it('#1 编辑载入后 dirty 为 false（未触碰不弹脏守卫）', async () => {
   vi.mocked(api.get).mockResolvedValue(item())
   const router = formRouter()
-  router.push({ name: 'ingredient-edit', params: { id: 'i1' } })
+  router.push({ name: 'ingredient-edit', params: { id: ID_1 } })
   await router.isReady()
   const w = mount(IngredientFormView, { global: { plugins: [router] } })
   await flushPromises()

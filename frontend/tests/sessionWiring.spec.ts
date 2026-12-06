@@ -1,0 +1,198 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { createPinia, setActivePinia } from 'pinia'
+import { ElMessage } from 'element-plus'
+
+vi.mock('@/api/users', () => ({ getMe: vi.fn() }))
+
+import client, {
+  resetUnauthorizedFlag,
+  setUnauthorizedHandler,
+} from '@/api/client'
+import * as usersApi from '@/api/users'
+import { setupSessionHandlers } from '@/app/sessionWiring'
+import AppLayout from '@/layouts/AppLayout.vue'
+import prodRouter from '@/router'
+import { setupGuards } from '@/router/guards'
+import { setExternalSessionChangeHandler, useAuthStore } from '@/stores/auth'
+import { appError, setAppError } from '@/utils/appError'
+import {
+  clearAllPlanDraftNotices,
+  readPlanDraftNotices,
+  stashPlanDraftNotices,
+} from '@/utils/mealPlanSnapshot'
+
+const origAdapter = client.defaults.adapter
+
+function makeTestRouter() {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/login', name: 'login', component: { render: () => null } },
+      { path: '/', name: 'home', component: { render: () => null } },
+      { path: '/inventory', name: 'inventory', component: { render: () => null } },
+      { path: '/expiry', name: 'expiry', component: { render: () => null } },
+      { path: '/planner', name: 'planner', component: { render: () => null } },
+      { path: '/shopping', name: 'shopping', component: { render: () => null } },
+      { path: '/preferences', name: 'preferences', component: { render: () => null } },
+    ],
+  })
+  setupGuards(router)
+  return router
+}
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.clearAllMocks()
+  resetUnauthorizedFlag()
+  clearAllPlanDraftNotices()
+  setAppError('')
+  appError.value = null
+})
+
+afterEach(() => {
+  setUnauthorizedHandler(null)
+  setExternalSessionChangeHandler(null)
+  resetUnauthorizedFlag()
+  clearAllPlanDraftNotices()
+  appError.value = null
+  client.defaults.adapter = origAdapter
+})
+
+it('setupSessionHandlers：401 清态/清草稿提示并跳回登录保留 redirect', async () => {
+  const auth = useAuthStore()
+  auth.setToken('tok-1')
+  stashPlanDraftNotices('11111111-1111-4111-8111-111111111111', { warnings: ['w1'] })
+  setAppError('旧错误')
+
+  const router = makeTestRouter()
+  await router.push('/inventory?status=expiring')
+  await router.isReady()
+  setupSessionHandlers(router, vi.fn())
+
+  client.defaults.adapter = (config) =>
+    Promise.reject({
+      isAxiosError: true,
+      config,
+      response: { status: 401, data: { code: 'UNAUTHENTICATED', message: 'expired', request_id: 'r1' } },
+    })
+
+  await expect(client.get('/inventory')).rejects.toMatchObject({ code: 'UNAUTHENTICATED' })
+  await flushPromises()
+
+  expect(auth.isAuthenticated).toBe(false)
+  expect(readPlanDraftNotices('11111111-1111-4111-8111-111111111111')).toBeNull()
+  expect(appError.value).toBeNull()
+  expect(ElMessage.warning).toHaveBeenCalledWith('登录已过期，请重新登录')
+  expect(router.currentRoute.value.name).toBe('login')
+  expect(router.currentRoute.value.query.redirect).toBe('/inventory?status=expiring')
+
+  // 已在 /login 页触发 401（含无 token 或已有 token 过期）不崩溃并重置并发标志
+  await expect(client.get('/inventory')).rejects.toMatchObject({ code: 'UNAUTHENTICATED' })
+  await flushPromises()
+  expect(router.currentRoute.value.name).toBe('login')
+})
+
+it('setupSessionHandlers：跨标签 StorageEvent 登出跳 login；在 login 页收新 token 净化跳转；业务页换号触发 reloadPage', async () => {
+  const auth = useAuthStore()
+  const reloadSpy = vi.fn()
+  const router = makeTestRouter()
+
+  // 1) 在 /login?redirect=//evil.com 收到真实 StorageEvent 登录事件 -> 净化并跳转 '/'
+  await router.push('/login?redirect=//evil.com')
+  await router.isReady()
+  setupSessionHandlers(router, reloadSpy)
+  vi.mocked(usersApi.getMe).mockResolvedValue({
+    id: 'u2',
+    username: 'bob',
+    email: 'b@x.com',
+    is_active: true,
+  })
+
+  window.dispatchEvent(new StorageEvent('storage', { key: 'pantrypilot.token', oldValue: null, newValue: 'tok-tab2' }))
+  await flushPromises()
+  expect(router.currentRoute.value.name).toBe('home')
+  expect(reloadSpy).not.toHaveBeenCalled()
+
+  // 2) 在 /login?redirect=/preferences 收到其它标签页登录事件 -> 跳回 /preferences
+  auth.clear()
+  await router.push('/login?redirect=/preferences')
+  await flushPromises()
+  window.dispatchEvent(new StorageEvent('storage', { key: 'pantrypilot.token', oldValue: null, newValue: 'tok-tab2-pref' }))
+  await flushPromises()
+  expect(router.currentRoute.value.name).toBe('preferences')
+  expect(reloadSpy).not.toHaveBeenCalled()
+
+  // 3) 已在业务页时另一标签切换为其它账号 token -> 清理草稿提示并 reloadPage 重置表单状态
+  stashPlanDraftNotices('11111111-1111-4111-8111-111111111111', { warnings: ['old-user-warn'] })
+  window.dispatchEvent(new StorageEvent('storage', { key: 'pantrypilot.token', oldValue: 'tok-tab2-pref', newValue: 'tok-user-b' }))
+  await flushPromises()
+  expect(readPlanDraftNotices('11111111-1111-4111-8111-111111111111')).toBeNull()
+  expect(reloadSpy).toHaveBeenCalledTimes(1)
+
+  // 4) 已在业务页时另一标签退出登录 -> 跳回 /login
+  window.dispatchEvent(new StorageEvent('storage', { key: 'pantrypilot.token', oldValue: 'tok-user-b', newValue: null }))
+  await flushPromises()
+  expect(router.currentRoute.value.name).toBe('login')
+})
+
+it('生产 router 表具备全部 UI-01~UI-10 命名路由且 catch-all 置最后', () => {
+  const names = prodRouter.getRoutes().map((r) => r.name)
+  for (const required of [
+    'login',
+    'home',
+    'inventory',
+    'ingredient-form',
+    'ingredient-edit',
+    'ai-entry',
+    'expiry',
+    'planner',
+    'plan-result',
+    'shopping',
+    'preferences',
+    'not-found',
+  ]) {
+    expect(names).toContain(required)
+  }
+  expect(prodRouter.resolve('/non-existent-xyz').name).toBe('not-found')
+})
+
+it('AppLayout：下拉打开兜底重试 fetchMe、跳转偏好与退出登录清态', async () => {
+  const auth = useAuthStore()
+  auth.setToken('tok-layout')
+  stashPlanDraftNotices('22222222-2222-4222-8222-222222222222', { warnings: ['draft-warn'] })
+
+  vi.mocked(usersApi.getMe)
+    .mockRejectedValueOnce(new Error('transient'))
+    .mockResolvedValueOnce({ id: 'u1', username: 'alice', email: 'a@x.com', is_active: true })
+
+  const router = makeTestRouter()
+  await router.push('/')
+  await router.isReady()
+
+  const w = mount(AppLayout, { global: { plugins: [router] } })
+  await flushPromises()
+  expect(w.text()).toContain('我的账号')
+
+  // 展开账号菜单时若 user 仍为空则自动重试 fetchMe
+  w.findComponent({ name: 'ElDropdown' }).vm.$emit('visible-change', true)
+  await flushPromises()
+  expect(w.text()).toContain('alice')
+
+  // 选择偏好跳转
+  w.findComponent({ name: 'ElDropdown' }).vm.$emit('command', 'preferences')
+  await flushPromises()
+  expect(router.currentRoute.value.name).toBe('preferences')
+
+  // 退出登录清理 token/草稿提示并跳 login
+  setAppError('temp')
+  w.findComponent({ name: 'ElDropdown' }).vm.$emit('command', 'logout')
+  await flushPromises()
+  expect(auth.isAuthenticated).toBe(false)
+  expect(appError.value).toBeNull()
+  expect(readPlanDraftNotices('22222222-2222-4222-8222-222222222222')).toBeNull()
+  expect(router.currentRoute.value.name).toBe('login')
+  expect(ElMessage.success).toHaveBeenCalledWith('已退出登录')
+  w.unmount()
+})

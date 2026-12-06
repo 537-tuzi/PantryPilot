@@ -18,7 +18,7 @@ import { compareDecimal, isValidDecimal } from '@/utils/decimal'
 import { mapAiErrorMessage, mapErrorMessage } from '@/utils/errorMap'
 
 const EXAMPLES = [
-  '今天买了 2 盒牛奶放冷藏，保质期到 2026-12-05，还有 500g 番茄放常温',
+  '今天买了 2 盒牛奶放冷藏，3 天后到期，还有 500g 番茄放常温',
   '刚买了一袋菠菜和 6 个鸡蛋',
 ]
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
@@ -433,13 +433,13 @@ async function onSavePending(onlyFailed: boolean): Promise<void> {
 }
 
 function goManualCreate(): void {
-  router?.push({ name: 'ingredient-form' })
+  void router?.push({ name: 'ingredient-form' }).catch(() => {})
 }
 function goInventory(): void {
-  router?.push({ name: 'inventory' })
+  void router?.push({ name: 'inventory' }).catch(() => {})
 }
 function goPreferences(): void {
-  router?.push({ name: 'preferences' })
+  void router?.push({ name: 'preferences' }).catch(() => {})
 }
 </script>
 
@@ -483,7 +483,7 @@ function goPreferences(): void {
               maxlength="2000"
               show-word-limit
               :disabled="anyBusy"
-              placeholder="例如：今天买了 2 盒牛奶放冷藏，保质期到 2026-12-05，还有 500g 番茄"
+              placeholder="例如：今天买了 2 盒牛奶放冷藏，3 天后到期，还有 500g 番茄"
             />
           </el-form-item>
           <div class="example-row">

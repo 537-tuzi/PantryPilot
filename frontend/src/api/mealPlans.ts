@@ -7,7 +7,7 @@ import type {
 } from '@/types/api'
 
 export function getDetail(planId: string): Promise<MealPlanDetail> {
-  return client.get<MealPlanDetail>(`/meal-plans/${planId}`).then((r) => r.data)
+  return client.get<MealPlanDetail>(`/meal-plans/${encodeURIComponent(planId)}`).then((r) => r.data)
 }
 
 export function confirm(
@@ -16,7 +16,7 @@ export function confirm(
   idempotencyKey: string,
 ): Promise<MealPlanConfirmResult> {
   return client
-    .post<MealPlanConfirmResult>(`/meal-plans/${planId}/confirm`, payload, {
+    .post<MealPlanConfirmResult>(`/meal-plans/${encodeURIComponent(planId)}/confirm`, payload, {
       headers: { 'Idempotency-Key': idempotencyKey },
     })
     .then((r) => r.data)

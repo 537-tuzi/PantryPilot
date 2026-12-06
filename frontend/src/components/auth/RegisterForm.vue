@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import type { FormInstance, FormRules } from 'element-plus'
 
 import type { NormalizedError } from '@/api/client'
@@ -31,6 +31,16 @@ const usernameOk = computed(() => {
 })
 const passwordOk = computed(() => lengthOk.value && hasLower.value && hasUpper.value && hasDigit.value)
 
+watch(
+  form,
+  () => {
+    if (validationError.value) {
+      validationError.value = ''
+    }
+  },
+  { flush: 'sync' },
+)
+
 // el-form 规则用于生产字段级 UX；提交门禁由 onSubmit 确定性守卫保证。
 const rules: FormRules = {
   username: [{ required: true, whitespace: true, message: '请输入用户名', trigger: 'blur' }],
@@ -38,8 +48,32 @@ const rules: FormRules = {
     { required: true, whitespace: true, message: '请输入邮箱', trigger: 'blur' },
     { validator: validateTrimmedEmail, trigger: 'blur' },
   ],
-  password: [{ required: true, message: '请输入密码', trigger: 'blur' }],
-  confirmPassword: [{ required: true, message: '请确认密码', trigger: 'blur' }],
+  password: [
+    { required: true, message: '请输入密码', trigger: 'blur' },
+    {
+      validator: (_rule, value: unknown, callback) => {
+        if (typeof value !== 'string' || !value) {
+          callback()
+          return
+        }
+        callback(passwordOk.value ? undefined : new Error('密码需 8~128 位且含大小写字母与数字'))
+      },
+      trigger: 'blur',
+    },
+  ],
+  confirmPassword: [
+    { required: true, message: '请确认密码', trigger: 'blur' },
+    {
+      validator: (_rule, value: unknown, callback) => {
+        if (typeof value !== 'string' || !value) {
+          callback()
+          return
+        }
+        callback(value === form.password ? undefined : new Error('两次密码不一致'))
+      },
+      trigger: 'blur',
+    },
+  ],
 }
 
 async function onSubmit(event?: Event): Promise<void> {
@@ -129,6 +163,9 @@ defineExpose({ form, onSubmit, validationError })
 </template>
 
 <style scoped>
+.register-error {
+  margin-bottom: 12px;
+}
 .submit-btn {
   width: 100%;
 }

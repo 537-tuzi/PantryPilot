@@ -102,6 +102,13 @@ it('TagListField 全部非法输入时 emit 空数组（而不是原样透出脏
   w.unmount()
 })
 
+it('TagListField 按中英文逗号与顿号拆分为独立标签并受 maxItems 上限约束', () => {
+  const w = mount(TagListField, { props: { modelValue: [], maxItems: 3 } })
+  const emitted = changeTags(w, ['花生、海鲜, 芒果，牛奶、鸡蛋'])
+  expect(emitted[0]).toEqual(['花生', '海鲜', '芒果'])
+  w.unmount()
+})
+
 // ---------------------------------------------------------------- ConstraintNotice
 
 it('ConstraintNotice 明确告知会避开过敏原与忌口', () => {

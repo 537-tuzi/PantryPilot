@@ -141,47 +141,79 @@ async function main() {
   await goto('/')
   await js("window.localStorage.setItem('pantrypilot.token', arguments[0]); return 1;", [token])
 
-  // ── 1. 登录态与首页 ────────────────────────────────────────────────
-  await goto('/')
-  const homeText = await js('return document.body.innerText')
-  record('首页显示统计卡与统计日期', /当前在库/.test(homeText) && /统计日期/.test(homeText))
-  record('首页标注了统计口径（不含已用完的食材）', homeText.includes('不含已用完的食材'))
-
-  // ── 2. 新增食材 ────────────────────────────────────────────────────
-  await goto('/inventory/new')
   const name = '走查食材' + RUN_ID
-  const inputs = await js(
-    `const items=[...document.querySelectorAll('.el-form-item')];
-     const get=(label)=>{const it=items.find(i=>i.textContent.includes(label));
-       return it?it.querySelector('input,textarea'):null;};
-     const r=[];
-     for(const l of ['名称','数量','单位']){const el=get(l); r.push(el?el.tagName:null);}
-     return r;`,
-  )
-  record('新增表单有名称/数量/单位三个输入项', inputs.every((t) => t !== null), JSON.stringify(inputs))
-  const setByLabel = async (label, value) => {
-    const el = await js(
-      `const items=[...document.querySelectorAll('.el-form-item')];
-       const it=items.find(i=>i.textContent.includes(arguments[0]));
-       return it?it.querySelector('input,textarea'):null;`,
-      [label],
-    )
-    if (!el) return false
-    await setInput(el, value)
-    return true
+  const shopName = '走查采购' + RUN_ID
+  const findInventoryByName = async (targetName) => {
+    const res = await apiGet(`/inventory?page=1&page_size=100&name=${encodeURIComponent(targetName)}`, token)
+    return (res.items || []).filter((i) => i.display_name === targetName)
   }
-  await setByLabel('名称', name)
-  await setByLabel('数量', '3.000')
-  await setByLabel('单位', '个')
-  await clickText('保存')
-  const created = await waitFor(async () => {
-    const list = await apiGet('/inventory?page=1&page_size=100', token)
-    return (list.items || []).some((i) => i.display_name === name)
-  })
-  record('新增的食材出现在列表里', created, name)
-  const item = created
-    ? (await apiGet('/inventory?page=1&page_size=100', token)).items.find((i) => i.display_name === name)
-    : null
+  const listAllShopping = async () => {
+    const all = []
+    for (let p = 1; p <= 20; p++) {
+      const res = await apiGet(`/shopping-items?page=${p}&page_size=100`, token)
+      const batch = res.items || []
+      all.push(...batch)
+      if (batch.length < 100 || all.length >= (res.total ?? all.length)) {
+        break
+      }
+    }
+    return all
+  }
+  const cleanup = async () => {
+    const shopList = await listAllShopping()
+    for (const it of shopList) {
+      if (it.display_name === shopName && it.status !== 'cancelled') {
+        await fetch(API + '/shopping-items/' + encodeURIComponent(it.id), {
+          method: 'DELETE',
+          headers: { Authorization: 'Bearer ' + token },
+        })
+      }
+    }
+    const invList = await findInventoryByName(name)
+    for (const it of invList) {
+      await fetch(API + '/inventory/' + encodeURIComponent(it.id), {
+        method: 'DELETE',
+        headers: { Authorization: 'Bearer ' + token },
+      })
+    }
+  }
+
+  try {
+    // ── 1. 登录态与首页 ────────────────────────────────────────────────
+    await goto('/')
+    const homeText = await js('return document.body.innerText')
+    record('首页显示统计卡与统计日期', /当前在库/.test(homeText) && /统计日期/.test(homeText))
+    record('首页标注了统计口径（不含已用完的食材）', homeText.includes('不含已用完的食材'))
+
+    // ── 2. 新增食材 ────────────────────────────────────────────────────
+    await goto('/inventory/new')
+    const inputs = await js(
+      `const items=[...document.querySelectorAll('.el-form-item')];
+       const get=(label)=>{const it=items.find(i=>i.textContent.includes(label));
+         return it?it.querySelector('input,textarea'):null;};
+       const r=[];
+       for(const l of ['名称','数量','单位']){const el=get(l); r.push(el?el.tagName:null);}
+       return r;`,
+    )
+    record('新增表单有名称/数量/单位三个输入项', inputs.every((t) => t !== null), JSON.stringify(inputs))
+    const setByLabel = async (label, value) => {
+      const el = await js(
+        `const items=[...document.querySelectorAll('.el-form-item')];
+         const it=items.find(i=>i.textContent.includes(arguments[0]));
+         return it?it.querySelector('input,textarea'):null;`,
+        [label],
+      )
+      if (!el) return false
+      await setInput(el, value)
+      return true
+    }
+    await setByLabel('名称', name)
+    await setByLabel('数量', '3.000')
+    await setByLabel('单位', '个')
+    await clickText('保存')
+    const created = await waitFor(async () => (await findInventoryByName(name)).length > 0)
+    record('新增的食材出现在列表里', created, name)
+    const item = created ? (await findInventoryByName(name))[0] : null
 
   // ── 3. 筛选与深链 ──────────────────────────────────────────────────
   await goto('/inventory')
@@ -196,10 +228,15 @@ async function main() {
   await sleep(900) // 搜索框有 300ms 防抖
   const url1 = await driver('GET', `/session/${sid}/url`)
   record('筛选写回地址栏（可分享）', url1.includes('name='), url1.split('/inventory')[1] || '(无 query)')
-  await goto('/inventory?' + new URL(url1).search)
+  await goto('/inventory' + new URL(url1).search)
   const kept = await waitFor(async () => {
-    const list = await apiGet('/inventory?page=1&page_size=100&name=' + encodeURIComponent(name), token)
-    return (list.items || []).length === 1 && (list.items || [])[0].display_name === name
+    const domState = await js(
+      `const inp=[...document.querySelectorAll('input')].find(i=>i.placeholder&&i.placeholder.includes('搜索'));
+       const rows=[...document.querySelectorAll('.inv-row')];
+       return { val: inp ? inp.value : '', hasRow: rows.some(r=>r.textContent.includes(arguments[0])) };`,
+      [name],
+    )
+    return domState.val === name && domState.hasRow
   })
   record('深链刷新后筛选仍然生效', kept)
 
@@ -232,8 +269,8 @@ async function main() {
       await clickText('确认耗尽')
     }
     const consumed = await waitFor(async () => {
-      const l = await apiGet('/inventory?page=1&page_size=100', token)
-      const it = (l.items || []).find((i) => i.id === item.id)
+      const l = await findInventoryByName(name)
+      const it = l.find((i) => i.id === item.id)
       return it && it.quantity === '0.000'
     }, 4000)
     record('耗尽后数量归 0（条目仍在，只是不再计入在库）', consumed)
@@ -244,7 +281,10 @@ async function main() {
   // ── 5. 临期页 ──────────────────────────────────────────────────────
   await goto('/expiry')
   const expiryText = await js('return document.body.innerText')
-  record('临期页显示过期/临期统计', /已过期|临期/.test(expiryText))
+  record(
+    '临期页显示过期/临期统计或空态',
+    /已过期\s+\d+\s*项\s*·\s*临期\s+\d+\s*项|暂无临期或过期食材/.test(expiryText),
+  )
 
   // ── 6. AI 降级（后端未接模型时必须诚实降级，不能弹原始英文） ─────────
   await goto('/ai-entry')
@@ -288,74 +328,71 @@ async function main() {
   )
   await sleep(800)
 
-  // ── 8. 采购清单：勾选已购不自动入库 ─────────────────────────────────
-  await goto('/shopping')
-  const shopName = '走查采购' + RUN_ID
-  const shopOk = await js(
-    `const items=[...document.querySelectorAll('.el-form-item')];
-     const get=(l)=>{const it=items.find(i=>i.textContent.includes(l));
-       return it?it.querySelector('input'):null;};
-     const n=get('名称'), q=get('数量'), u=get('单位');
-     if(!n||!q||!u) return false;
-     const set=(el,v)=>{Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set.call(el,v);
-       el.dispatchEvent(new Event('input',{bubbles:true}));};
-     set(n,${JSON.stringify(shopName)}); set(q,'2.000'); set(u,'个');
-     return true;`,
-  )
-  if (shopOk) await clickText('新增')
-  await sleep(900)
-  const shopCreated = await waitFor(async () => {
-    const list = await apiGet('/shopping-items?page=1&page_size=50', token)
-    return (list.items || []).some((i) => i.display_name === shopName)
-  }, 4000)
-  record('采购项新增成功', shopCreated, shopName)
-  const inStock = await apiGet('/inventory?page=1&page_size=100', token)
-  record(
-    '采购项没有自动写入库存',
-    !(inStock.items || []).some((i) => i.display_name === shopName),
-  )
-
-  // ── 9. 退出登录 ────────────────────────────────────────────────────
-  await goto('/')
-  await js(
-    `const t=document.querySelector('.user-trigger');
-     if(!t) return false;
-     t.click(); return true;`,
-  )
-  await sleep(900)
-  await js(
-    `const it=[...document.querySelectorAll('.el-dropdown-menu__item')].find(x=>x.textContent.includes('退出登录'));
-     if(!it) return false;
-     it.click(); return true;`,
-  )
-  await sleep(1200)
-  const afterLogout = await driver('GET', `/session/${sid}/url`)
-  const tokenLeft = await js("return localStorage.getItem('pantrypilot.token')")
-  record('退出登录后跳回登录页', afterLogout.includes('/login'), afterLogout.split('5200')[-1])
-  record('退出登录后清掉本地 token', tokenLeft === null || tokenLeft === '')
-
-  // ── 清理：删掉自己创建的采购项与食材 ────────────────────────────────
-  const cleanup = async () => {
-    const list = await apiGet('/shopping-items?page=1&page_size=100', token)
-    for (const it of list.items || []) {
-      if (it.display_name === shopName) {
-        await fetch(API + '/shopping-items/' + it.id, {
-          method: 'DELETE',
-          headers: { Authorization: 'Bearer ' + token },
-        })
-      }
+    // ── 8. 采购清单：勾选已购不自动入库 ─────────────────────────────────
+    await goto('/shopping')
+    const shopOk = await js(
+      `const items=[...document.querySelectorAll('.el-form-item')];
+       const get=(l)=>{const it=items.find(i=>i.textContent.includes(l));
+         return it?it.querySelector('input'):null;};
+       const n=get('名称'), q=get('数量'), u=get('单位');
+       if(!n||!q||!u) return false;
+       const set=(el,v)=>{Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set.call(el,v);
+         el.dispatchEvent(new Event('input',{bubbles:true}));};
+       set(n,${JSON.stringify(shopName)}); set(q,'2.000'); set(u,'个');
+       return true;`,
+    )
+    if (shopOk) await clickText('新增')
+    await sleep(900)
+    const shopCreated = await waitFor(async () => {
+      const list = await listAllShopping()
+      return list.some((i) => i.display_name === shopName)
+    }, 4000)
+    record('采购项新增成功', shopCreated, shopName)
+    if (shopCreated) {
+      const checked = await js(
+        `const rows=[...document.querySelectorAll('.shop-row')];
+         const row=rows.find(r=>r.textContent.includes(arguments[0]));
+         const cb=row?row.querySelector('input[type="checkbox"]'):null;
+         if(!cb) return false;
+         cb.click(); return true;`,
+        [shopName],
+      )
+      const purchased = checked
+        ? await waitFor(async () => {
+            const list = await listAllShopping()
+            return list.some((i) => i.display_name === shopName && i.status === 'purchased')
+          }, 4000)
+        : false
+      record('采购项可勾选为已购', purchased, shopName)
+    } else {
+      record('采购项可勾选为已购', false, '前置新增失败')
     }
-    const inv = await apiGet('/inventory?page=1&page_size=100', token)
-    for (const it of inv.items || []) {
-      if (it.display_name === name) {
-        await fetch(API + '/inventory/' + it.id, {
-          method: 'DELETE',
-          headers: { Authorization: 'Bearer ' + token },
-        })
-      }
-    }
+    const inStock = await findInventoryByName(shopName)
+    record('采购项勾选已购后仍未自动写入库存', inStock.length === 0)
+
+    // ── 9. 退出登录 ────────────────────────────────────────────────────
+    await goto('/')
+    await js(
+      `const t=document.querySelector('.user-trigger');
+       if(!t) return false;
+       t.click(); return true;`,
+    )
+    await sleep(900)
+    await js(
+      `const it=[...document.querySelectorAll('.el-dropdown-menu__item')].find(x=>x.textContent.includes('退出登录'));
+       if(!it) return false;
+       it.click(); return true;`,
+    )
+    await sleep(1200)
+    const afterLogout = await driver('GET', `/session/${sid}/url`)
+    const tokenLeft = await js("return localStorage.getItem('pantrypilot.token')")
+    record('退出登录后跳回登录页', afterLogout.includes('/login'), afterLogout.split('5200').pop())
+    record('退出登录后清掉本地 token', tokenLeft === null || tokenLeft === '')
+  } finally {
+    await cleanup().catch((err) => {
+      console.warn('清理失败：', err?.message || err)
+    })
   }
-  await cleanup()
   notes.push('已清理本次走查创建的食材与采购项')
 
   // ── 汇总 ───────────────────────────────────────────────────────────

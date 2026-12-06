@@ -124,7 +124,6 @@ it('AiEntryView 解析在途期间关闭 AI 开关时，延迟返回的草稿会
   const { nextTick } = await import('vue')
   const { createPinia, setActivePinia } = await import('pinia')
   const { mount, flushPromises } = await import('@vue/test-utils')
-  const ElementPlus = (await import('element-plus')).default
   const { default: client } = await import('@/api/client')
   const { default: AiEntryView } = await import('@/views/AiEntryView.vue')
 
@@ -142,7 +141,7 @@ it('AiEntryView 解析在途期间关闭 AI 开关时，延迟返回的草稿会
     })
 
   const w = mount(AiEntryView, {
-    global: { plugins: [ElementPlus, pinia] },
+    global: { plugins: [pinia] },
   })
   try {
     await w.find('textarea').setValue('两个西红柿和一盒牛奶')

@@ -54,6 +54,12 @@ watch(
   { deep: true },
 )
 
+function clearSaveError(): void {
+  if (saveError.value) {
+    saveError.value = ''
+  }
+}
+
 async function applyFormValues(fn: () => void, expectedSeq?: number): Promise<void> {
   syncingForm = true
   try {
@@ -267,6 +273,14 @@ defineExpose({ form, onSave, onReset, load, firstRun, baseline, dirty, saveError
           @update:model-value="aiSettings.setAiEnabled(Boolean($event))"
         />
       </div>
+      <el-alert
+        v-if="aiSettings.storageWriteFailed"
+        type="warning"
+        role="alert"
+        :closable="false"
+        title="当前浏览器存储受限，AI 开关仅在本次会话内生效，刷新页面后将恢复默认开启。"
+        class="ai-switch-warn"
+      />
     </el-card>
     <FourState :loading="loading" :error="loadError" @retry="load">
       <el-alert
@@ -282,6 +296,7 @@ defineExpose({ form, onSave, onReset, load, firstRun, baseline, dirty, saveError
             v-model="form.allergens"
             :disabled="saving || confirmingAllergens"
             placeholder="如 花生、海鲜，回车添加"
+            @update:model-value="clearSaveError"
           />
         </el-form-item>
         <el-form-item label="忌口食材">
@@ -289,6 +304,7 @@ defineExpose({ form, onSave, onReset, load, firstRun, baseline, dirty, saveError
             v-model="form.disliked_ingredients"
             :disabled="saving || confirmingAllergens"
             placeholder="如 香菜、内脏，回车添加"
+            @update:model-value="clearSaveError"
           />
         </el-form-item>
         <ConstraintNotice />
@@ -297,6 +313,7 @@ defineExpose({ form, onSave, onReset, load, firstRun, baseline, dirty, saveError
             v-model="form.dietary_preferences"
             :disabled="saving || confirmingAllergens"
             placeholder="如 素食、低糖，回车添加"
+            @update:model-value="clearSaveError"
           />
         </el-form-item>
         <el-form-item label="默认人数">
@@ -307,9 +324,11 @@ defineExpose({ form, onSave, onReset, load, firstRun, baseline, dirty, saveError
             :step="1"
             :precision="0"
             :disabled="saving || confirmingAllergens"
+            @input="clearSaveError"
+            @change="clearSaveError"
           />
         </el-form-item>
-        <el-form-item label="默认预算">
+        <el-form-item label="默认预算（元，0 表示不限）">
           <el-input-number
             v-model="form.default_budget"
             :min="0"
@@ -317,6 +336,8 @@ defineExpose({ form, onSave, onReset, load, firstRun, baseline, dirty, saveError
             :step="0.01"
             :precision="2"
             :disabled="saving || confirmingAllergens"
+            @input="clearSaveError"
+            @change="clearSaveError"
           />
         </el-form-item>
         <el-form-item label="默认烹饪时间（分钟）">
@@ -327,6 +348,8 @@ defineExpose({ form, onSave, onReset, load, firstRun, baseline, dirty, saveError
             :step="1"
             :precision="0"
             :disabled="saving || confirmingAllergens"
+            @input="clearSaveError"
+            @change="clearSaveError"
           />
         </el-form-item>
         <el-alert v-if="saveError" type="error" :title="saveError" :closable="false" class="pref-save-error" />
@@ -368,6 +391,9 @@ defineExpose({ form, onSave, onReset, load, firstRun, baseline, dirty, saveError
   font-size: 12px;
   color: var(--pp-muted);
   line-height: 1.6;
+}
+.ai-switch-warn {
+  margin-top: 12px;
 }
 .pref-form {
   max-width: 640px;

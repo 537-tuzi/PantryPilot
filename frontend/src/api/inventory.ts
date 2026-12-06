@@ -29,16 +29,16 @@ export function create(body: InventoryCreateRequest): Promise<InventoryItem> {
 }
 
 export function get(id: string): Promise<InventoryItem> {
-  return client.get<InventoryItem>(`/inventory/${id}`).then((r) => r.data)
+  return client.get<InventoryItem>(`/inventory/${encodeURIComponent(id)}`).then((r) => r.data)
 }
 
 export function update(id: string, body: InventoryUpdateRequest): Promise<InventoryItem> {
-  return client.patch<InventoryItem>(`/inventory/${id}`, body).then((r) => r.data)
+  return client.patch<InventoryItem>(`/inventory/${encodeURIComponent(id)}`, body).then((r) => r.data)
 }
 
 /** 软归档（204 无 body，幂等）。 */
 export function archive(id: string): Promise<void> {
-  return client.delete(`/inventory/${id}`).then(() => undefined)
+  return client.delete(`/inventory/${encodeURIComponent(id)}`).then(() => undefined)
 }
 
 export function expiring(): Promise<InventoryItem[]> {
