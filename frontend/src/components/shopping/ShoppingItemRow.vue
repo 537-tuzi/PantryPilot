@@ -38,7 +38,7 @@ function onCheckboxChange(val: string | number | boolean): void {
 
 function goSourcePlan(): void {
   if (props.item.source_meal_plan_id) {
-    router?.push({ name: 'plan-result', params: { id: props.item.source_meal_plan_id } })
+    void router?.push({ name: 'plan-result', params: { id: props.item.source_meal_plan_id } }).catch(() => {})
   }
 }
 </script>

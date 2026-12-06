@@ -5,6 +5,7 @@ import { ArrowDown } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 
 import { useAuthStore } from '@/stores/auth'
+import { clearAppError } from '@/utils/appError'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -37,10 +38,11 @@ onMounted(() => {
 
 function onCommand(command: string): void {
   if (command === 'preferences') {
-    router.push({ name: 'preferences' })
+    void router.push({ name: 'preferences' }).catch(() => {})
   } else if (command === 'logout') {
     auth.logout()
-    router.push({ name: 'login' })
+    clearAppError()
+    void router.replace({ name: 'login' }).catch(() => {})
     ElMessage.success('已退出登录')
   }
 }

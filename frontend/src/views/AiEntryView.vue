@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, ref } from 'vue'
+import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
 import { routeLocationKey, routerKey } from 'vue-router'
 import { ElMessage } from 'element-plus'
 
@@ -50,6 +50,16 @@ onBeforeUnmount(() => {
   parseSeq += 1
   saveSeq += 1
 })
+
+watch(
+  () => aiSettings.aiEnabled,
+  (enabled) => {
+    if (!enabled) {
+      parseSeq += 1
+      parsing.value = false
+    }
+  },
+)
 
 const pendingCards = computed(() =>
   cards.value.filter((c) => c.status === 'draft' || c.status === 'failed'),
@@ -170,7 +180,7 @@ async function onParse(event?: Event): Promise<void> {
   parsing.value = true
   try {
     const res = await aiApi.createIngredientDrafts(trimmed)
-    if (unmounted || mySeq !== parseSeq) {
+    if (unmounted || mySeq !== parseSeq || !aiSettings.aiEnabled) {
       return
     }
     const list = Array.isArray(res.drafts) ? res.drafts : []
@@ -179,7 +189,7 @@ async function onParse(event?: Event): Promise<void> {
     parseWarnings.value = Array.isArray(res.warnings) ? res.warnings : []
     hasParsed.value = true
   } catch (e) {
-    if (unmounted || mySeq !== parseSeq) {
+    if (unmounted || mySeq !== parseSeq || !aiSettings.aiEnabled) {
       return
     }
     const err = e as NormalizedError

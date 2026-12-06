@@ -3,11 +3,13 @@ import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 
 import AiPrivacyNotice from '@/components/AiPrivacyNotice.vue'
+import { AI_ENABLED_STORAGE_KEY, isAiEnabled, useAiSettingsStore } from '@/stores/aiSettings'
 import AiEntryView from '@/views/AiEntryView.vue'
 import PlannerView from '@/views/PlannerView.vue'
 import PlanResultView from '@/views/PlanResultView.vue'
 
 beforeEach(() => {
+  localStorage.clear()
   setActivePinia(createPinia())
 })
 
@@ -41,5 +43,131 @@ it('三个 AI 相关页面都展示隐私说明', () => {
   for (const view of [AiEntryView, PlannerView, PlanResultView]) {
     const w = mount(view)
     expect(w.findComponent({ name: 'AiPrivacyNotice' }).exists()).toBe(true)
+  }
+})
+
+it('跨标签页关闭 AI 时通过 storage 事件与 isAiEnabled 双检立即同步拦截', () => {
+  const store = useAiSettingsStore()
+  expect(isAiEnabled()).toBe(true)
+
+  // 1) storage 事件关闭与重开同步到活动 store
+  window.dispatchEvent(new StorageEvent('storage', { key: AI_ENABLED_STORAGE_KEY, oldValue: 'true', newValue: 'false' }))
+  expect(store.aiEnabled).toBe(false)
+  window.dispatchEvent(new StorageEvent('storage', { key: AI_ENABLED_STORAGE_KEY, oldValue: 'false', newValue: 'true' }))
+  expect(store.aiEnabled).toBe(true)
+
+  // 2) 即使 storage 事件尚未送达，isAiEnabled() 读到 localStorage='false' 也会立即硬拦截并同步 store
+  localStorage.setItem(AI_ENABLED_STORAGE_KEY, 'false')
+  expect(isAiEnabled()).toBe(false)
+  expect(store.aiEnabled).toBe(false)
+})
+
+it('QuotaExceededError 时 setAiEnabled(true) 通过 removeItem 与 storageWriteFailedValue 解除陈旧 false 阻塞', async () => {
+  const { createPinia, setActivePinia } = await import('pinia')
+  setActivePinia(createPinia())
+  localStorage.setItem(AI_ENABLED_STORAGE_KEY, 'false')
+  const store = useAiSettingsStore()
+  expect(isAiEnabled()).toBe(false)
+
+  // 场景 A：setItem 抛 QuotaExceededError 时通过 removeItem 清除陈旧 'false'
+  const setSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('QuotaExceededError')
+  })
+  try {
+    store.setAiEnabled(true)
+    expect(store.aiEnabled).toBe(true)
+    expect(localStorage.getItem(AI_ENABLED_STORAGE_KEY)).toBeNull()
+    expect(isAiEnabled()).toBe(true)
+  } finally {
+    setSpy.mockRestore()
+  }
+
+  // 场景 B：即使 removeItem 也失败（localStorage 仍残余 'false'），storageWriteFailedValue 仍解除阻塞
+  store.setAiEnabled(false)
+  localStorage.setItem(AI_ENABLED_STORAGE_KEY, 'false')
+  const setSpy2 = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('QuotaExceededError')
+  })
+  const removeSpy2 = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+    throw new DOMException('SecurityError')
+  })
+  try {
+    store.setAiEnabled(true)
+    expect(store.aiEnabled).toBe(true)
+    expect(isAiEnabled()).toBe(true)
+  } finally {
+    setSpy2.mockRestore()
+    removeSpy2.mockRestore()
+    store.setAiEnabled(false)
+    localStorage.removeItem(AI_ENABLED_STORAGE_KEY)
+  }
+})
+
+it('AiEntryView 解析在途期间关闭 AI 开关时，延迟返回的草稿会被丢弃且不写入卡片', async () => {
+  const { nextTick } = await import('vue')
+  const { createPinia, setActivePinia } = await import('pinia')
+  const { mount, flushPromises } = await import('@vue/test-utils')
+  const ElementPlus = (await import('element-plus')).default
+  const { default: client } = await import('@/api/client')
+  const { default: AiEntryView } = await import('@/views/AiEntryView.vue')
+
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const store = useAiSettingsStore()
+  store.setAiEnabled(true)
+
+  const origAdapter = client.defaults.adapter
+  let resolveDrafts!: (data: unknown) => void
+  client.defaults.adapter = (config) =>
+    new Promise((resolve) => {
+      resolveDrafts = (data) =>
+        resolve({ data, status: 200, statusText: 'OK', headers: {}, config })
+    })
+
+  const w = mount(AiEntryView, {
+    global: { plugins: [ElementPlus, pinia] },
+  })
+  try {
+    await w.find('textarea').setValue('两个西红柿和一盒牛奶')
+    const parseBtn = w.findAll('button').find((b) => b.text().trim() === '智能识别')
+    expect(parseBtn).toBeDefined()
+    await parseBtn!.trigger('click')
+    expect(resolveDrafts).toBeTypeOf('function')
+
+    // 解析在途期间关闭 AI 开关
+    store.setAiEnabled(false)
+    await nextTick()
+    expect(w.text()).toContain('AI 智能助手已关闭')
+
+    // 迟到的 AI 响应到达
+    resolveDrafts({
+      drafts: [
+        {
+          name: '延迟西红柿',
+          quantity: 2,
+          unit: '个',
+          purchase_date: null,
+          expiry_date: null,
+          storage_location: '常温',
+          uncertainties: [],
+          confidence: 0.9,
+        },
+      ],
+      requires_confirmation: true,
+      provider: 'qwen',
+      prompt_version: null,
+      warnings: [],
+    })
+    await flushPromises()
+
+    // 重新开启 AI 后检查卡片仍为空（未被迟到响应写入）
+    store.setAiEnabled(true)
+    await nextTick()
+    expect(w.text()).not.toContain('延迟西红柿')
+  } finally {
+    w.unmount()
+    client.defaults.adapter = origAdapter
+    store.setAiEnabled(false)
+    localStorage.removeItem(AI_ENABLED_STORAGE_KEY)
   }
 })

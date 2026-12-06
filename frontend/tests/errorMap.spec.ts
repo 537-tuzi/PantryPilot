@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 
-import { mapErrorMessage } from '@/utils/errorMap'
+import { mapAiErrorMessage, mapErrorMessage } from '@/utils/errorMap'
 
 /**
  * 错误码契约测试：后端会抛的**每一个**错误码都必须有中文映射。
@@ -48,4 +48,15 @@ it('未知错误码回退到服务端 message，不会显示空白', () => {
 it('未知错误码且 message 为空时给出兜底文案（不是空 toast）', () => {
   expect(mapErrorMessage({ code: 'SOME_FUTURE_CODE', message: '' })).not.toBe('')
   expect(mapErrorMessage({ code: 'SOME_FUTURE_CODE', message: '' })).toBeTruthy()
+})
+
+it('超时与网关不可用错误在通用页与 AI 页均映射为可读中文', () => {
+  expect(mapErrorMessage({ code: 'REQUEST_TIMEOUT', message: '' })).toContain('超时')
+  expect(mapErrorMessage({ code: 'GATEWAY_TIMEOUT', message: '' })).toContain('超时')
+  expect(mapErrorMessage({ code: 'SERVICE_UNAVAILABLE', message: '' })).toContain('不可用')
+
+  expect(mapAiErrorMessage({ code: 'REQUEST_TIMEOUT', message: '', status: 0 })).toContain('AI 响应较慢')
+  expect(mapAiErrorMessage({ code: 'GATEWAY_TIMEOUT', message: '', status: 504 })).toContain('AI 响应较慢')
+  expect(mapAiErrorMessage({ code: 'SERVICE_UNAVAILABLE', message: '', status: 502 })).toContain('AI 服务暂时不可用')
+  expect(mapAiErrorMessage({ code: 'HTTP_ERROR', message: '', status: 503 })).toContain('AI 服务暂时不可用')
 })

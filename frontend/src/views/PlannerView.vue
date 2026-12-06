@@ -60,6 +60,7 @@ const minutesEdited = ref(false)
 const validationError = ref('')
 const generating = ref(false)
 const generateError = ref<{ message: string; requestId?: string } | null>(null)
+const lastCreatedPlanId = ref<string | null>(null)
 
 let prefsSeq = 0
 let genSeq = 0
@@ -169,6 +170,7 @@ watch(
       prefsLoading.value = false
       generating.value = false
       generateError.value = null
+      lastCreatedPlanId.value = null
       cachedIdempotency = null
       return
     }
@@ -247,6 +249,7 @@ async function onGenerate(event?: Event): Promise<void> {
   }
   validationError.value = ''
   generateError.value = null
+  lastCreatedPlanId.value = null
 
   if (!aiSettings.aiEnabled) {
     generateError.value = { message: mapAiErrorMessage({ code: 'AI_DISABLED', message: '' }) }
@@ -283,8 +286,24 @@ async function onGenerate(event?: Event): Promise<void> {
       warnings: res.warnings,
       constraintNotes: res.constraint_notes,
     })
-    ElMessage.success('膳食计划已生成，请核对用量后确认')
-    router?.push({ name: 'plan-result', params: { id: res.id } })
+    if (router) {
+      try {
+        const failure = await router.push({ name: 'plan-result', params: { id: res.id } })
+        if (!failure) {
+          ElMessage.success('膳食计划已生成，请核对用量后确认')
+        } else if (!unmounted) {
+          lastCreatedPlanId.value = res.id
+          generateError.value = { message: '膳食计划已生成，但页面跳转未完成，请点击下方按钮前往查看' }
+        }
+      } catch {
+        if (!unmounted) {
+          lastCreatedPlanId.value = res.id
+          generateError.value = { message: '膳食计划已生成，但页面跳转失败，请点击下方按钮前往查看' }
+        }
+      }
+    } else {
+      ElMessage.success('膳食计划已生成，请核对用量后确认')
+    }
   } catch (e) {
     if (unmounted || mySeq !== genSeq || !aiSettings.aiEnabled) {
       return
@@ -314,13 +333,18 @@ async function onGenerate(event?: Event): Promise<void> {
 }
 
 function goPreferences(): void {
-  router?.push({ name: 'preferences' })
+  void router?.push({ name: 'preferences' }).catch(() => {})
 }
 function goInventory(): void {
-  router?.push({ name: 'inventory' })
+  void router?.push({ name: 'inventory' }).catch(() => {})
 }
 function goExpiry(): void {
-  router?.push({ name: 'expiry' })
+  void router?.push({ name: 'expiry' }).catch(() => {})
+}
+function goCreatedPlan(): void {
+  if (lastCreatedPlanId.value) {
+    void router?.push({ name: 'plan-result', params: { id: lastCreatedPlanId.value } }).catch(() => {})
+  }
 }
 </script>
 
@@ -463,6 +487,20 @@ function goExpiry(): void {
             </el-button>
           </div>
         </el-form>
+
+        <el-alert
+          v-if="lastCreatedPlanId"
+          type="success"
+          :closable="false"
+          title="最新生成的膳食计划已保存，可直接前往核对确认"
+          class="section-alert"
+        >
+          <div class="fallback-actions">
+            <el-button size="small" type="primary" @click="goCreatedPlan">
+              查看已生成计划
+            </el-button>
+          </div>
+        </el-alert>
 
         <el-alert
           v-if="generateError"

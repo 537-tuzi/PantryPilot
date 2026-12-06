@@ -126,10 +126,41 @@ it('#7 首页关闭 AI 时禁用规划按钮由 span 包裹（tooltip 可显示�
   expect(btn!.element.parentElement?.tagName).toBe('SPAN')
 })
 
-it('#8 全局错误状态可设置/清除', () => {
+it('#8 全局错误状态可设置/清除，且过滤原始英文报错与资源加载异常', () => {
   setAppError({ message: '渲染异常', requestId: 'req-9' })
   expect(appError.value?.message).toBe('渲染异常')
   expect(appError.value?.requestId).toBe('req-9')
   clearAppError()
   expect(appError.value).toBeNull()
+
+  setAppError(new TypeError('Failed to fetch dynamically imported module: https://example.com/a.js'))
+  expect(appError.value?.message).toBe('页面资源加载失败，请检查网络后刷新重试')
+
+  setAppError(new Error("Cannot read properties of undefined (reading 'id')"))
+  expect(appError.value?.message).toBe('应用发生异常，请刷新重试')
+
+  setAppError({ code: 'NETWORK_ERROR', message: 'Network Error' })
+  expect(appError.value?.message).toBe('网络连接异常，请稍后重试')
+
+  setAppError('')
+  expect(appError.value?.message).toBe('应用发生未知错误，请刷新重试')
+
+  setAppError({ code: 'ERR_BAD_REQUEST', message: 'Request failed with status code 400' })
+  expect(appError.value?.message).not.toContain('Request failed')
+  expect(appError.value?.message).toMatch(/[\u4e00-\u9fff]/)
+
+  setAppError('network error')
+  expect(appError.value?.message).not.toMatch(/network error/i)
+  expect(appError.value?.message).toMatch(/[\u4e00-\u9fff]/)
+
+  setAppError('Failed to fetch dynamically imported module')
+  expect(appError.value?.message).toBe('页面资源加载失败，请检查网络后刷新重试')
+
+  setAppError("加载失败: Cannot read properties of null (reading 'foo')")
+  expect(appError.value?.message).not.toContain('Cannot read properties')
+  expect(appError.value?.message).toMatch(/[\u4e00-\u9fff]/)
+
+  setAppError('自定义中文错误')
+  expect(appError.value?.message).toBe('自定义中文错误')
+  clearAppError()
 })

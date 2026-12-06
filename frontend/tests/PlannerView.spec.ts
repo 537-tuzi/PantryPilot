@@ -400,6 +400,7 @@ it('生成计划返回 warnings/constraint_notes 与 expires_at=null 时暂存�
       ai_provider: 'qwen',
       warnings: [],
       constraint_notes: [],
+      requires_confirmation: true,
       expires_at: null,
     })
 
@@ -418,4 +419,97 @@ it('生成计划返回 warnings/constraint_notes 与 expires_at=null 时暂存�
   await w2.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
   await flushPromises()
   expect(readPlanDraftNotices(VALID_PLAN_ID)).toBeNull()
+})
+
+it('生成成功后若路由跳转失败，保留已生成计划入口并展示恢复提示', async () => {
+  vi.mocked(prefApi.getPreferences).mockResolvedValueOnce(makePrefs())
+  vi.mocked(aiApi.createMealPlanDraft).mockResolvedValueOnce({
+    id: VALID_PLAN_ID,
+    plan_date: '2026-12-06',
+    title: '跳转异常恢复计划',
+    status: 'draft',
+    ai_provider: 'qwen',
+    warnings: [],
+    constraint_notes: [],
+    requires_confirmation: true,
+    expires_at: null,
+  })
+
+  const { w, router } = await mountPlanner()
+  const pushSpy = vi
+    .spyOn(router, 'push')
+    .mockRejectedValueOnce(new Error('Failed to fetch dynamically imported module'))
+    .mockResolvedValueOnce(undefined as never)
+
+  await w.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
+  await flushPromises()
+
+  expect(w.text()).toContain('膳食计划已生成，但页面跳转失败')
+  const viewBtn = w.findAll('button').find((b) => b.text().includes('查看已生成计划'))
+  expect(viewBtn).toBeDefined()
+  await viewBtn!.trigger('click')
+  await flushPromises()
+  expect(pushSpy).toHaveBeenLastCalledWith({ name: 'plan-result', params: { id: VALID_PLAN_ID } })
+})
+
+it('包裹在 RouterView 中时跳转卸载组件仍触发 ElMessage.success；NavigationFailure 时展示恢复提示且不弹 success；编辑表单保留已生成计划入口', async () => {
+  const { h } = await import('vue')
+  const { RouterView } = await import('vue-router')
+  const { ElMessage } = await import('element-plus')
+
+  const makeDraftResp = (): MealPlanDraftResponse => ({
+    id: VALID_PLAN_ID,
+    plan_date: '2026-12-06',
+    title: 'RouterView 测试计划',
+    status: 'draft',
+    ai_provider: 'qwen',
+    warnings: [],
+    constraint_notes: [],
+    requires_confirmation: true,
+    expires_at: null,
+  })
+
+  // 1) 包裹在 RouterView 中成功跳转并卸载 PlannerView，仍弹出 ElMessage.success
+  vi.mocked(prefApi.getPreferences).mockResolvedValueOnce(makePrefs())
+  vi.mocked(aiApi.createMealPlanDraft).mockResolvedValueOnce(makeDraftResp())
+  const successSpy = vi.spyOn(ElMessage, 'success').mockImplementation(() => ({ close: vi.fn() }) as never)
+  const router1 = makeRouter()
+  await router1.push({ name: 'planner' })
+  await router1.isReady()
+  const host = mount({ render: () => h(RouterView) }, { global: { plugins: [router1] } })
+  try {
+    await flushPromises()
+    await host.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
+    await flushPromises()
+    expect(router1.currentRoute.value.name).toBe('plan-result')
+    expect(successSpy).toHaveBeenCalledTimes(1)
+  } finally {
+    host.unmount()
+    successSpy.mockClear()
+  }
+
+  // 2) NavigationFailure（导航守卫返回 false）触发恢复提示且不弹出 ElMessage.success
+  vi.mocked(prefApi.getPreferences).mockResolvedValueOnce(makePrefs())
+  vi.mocked(aiApi.createMealPlanDraft).mockResolvedValueOnce(makeDraftResp())
+  const { w, router: router2 } = await mountPlanner()
+  const removeGuard = router2.beforeEach((to) => (to.name === 'plan-result' ? false : true))
+  try {
+    await w.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
+    await flushPromises()
+    expect(successSpy).not.toHaveBeenCalled()
+    expect(w.text()).toContain('膳食计划已生成，但页面跳转未完成')
+    expect(w.text()).toContain('最新生成的膳食计划已保存')
+    expect(w.findAll('button').find((b) => b.text().includes('查看已生成计划'))).toBeDefined()
+
+    // 3) 编辑表单输入清除 generateError，同时保留 lastCreatedPlanId「查看已生成计划」横幅
+    await w.find('textarea').setValue('少油清淡')
+    await flushPromises()
+    expect(w.text()).not.toContain('膳食计划已生成，但页面跳转未完成')
+    expect(w.text()).toContain('最新生成的膳食计划已保存')
+    expect(w.findAll('button').find((b) => b.text().includes('查看已生成计划'))).toBeDefined()
+  } finally {
+    removeGuard()
+    successSpy.mockRestore()
+    w.unmount()
+  }
 })

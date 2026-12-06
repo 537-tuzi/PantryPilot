@@ -18,7 +18,7 @@ const aiSettings = useAiSettingsStore()
 const router = inject(routerKey, undefined)
 
 function goPreferences(): void {
-  router?.push({ name: 'preferences' })
+  void router?.push({ name: 'preferences' }).catch(() => {})
 }
 </script>
 

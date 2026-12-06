@@ -3,6 +3,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { config } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 
+import { clearStoredToken } from '@/api/client'
+
 // jsdom 缺失的浏览器 API polyfill（el-table/el-select/el-pagination 依赖）
 globalThis.ResizeObserver = class {
   observe(): void {}
@@ -58,6 +60,7 @@ vi.mock('element-plus', async (importOriginal) => {
 config.global.plugins.push(ElementPlus)
 
 beforeEach(() => {
+  clearStoredToken()
   localStorage.clear()
   setActivePinia(createPinia())
   vi.stubEnv('TZ', 'Asia/Shanghai')
