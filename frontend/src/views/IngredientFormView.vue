@@ -251,7 +251,11 @@ function buildDiff(): InventoryUpdateRequest {
   }
   const qty = form.quantity.trim()
   const cmp = compareDecimal(qty, s.quantity)
-  if (cmp !== 0) {
+  if (Number.isNaN(cmp)) {
+    // 服务端返回的数量格式异常 → 比较不出增减方向。
+    // **绝不猜一个 reason**：猜错方向会写一条方向相反的流水（规范：reason 方向必须正确）。
+    // onSubmit 会先挡住并给出提示，这里只是兜底。
+  } else if (cmp !== 0) {
     body.quantity = qty
     body.reason = cmp > 0 ? 'add' : 'consume'
   }
@@ -305,6 +309,12 @@ async function onSubmit(event?: Event): Promise<void> {
   const qty = form.quantity.trim()
   if (!isValidDecimal(qty, 3, 9)) {
     validationError.value = '请输入有效的数量（最多 3 位小数）'
+    return
+  }
+  if (isEdit.value && snapshot.value && !isValidDecimal(snapshot.value.quantity.trim(), 3, 9)) {
+    // 服务端给的数量不是合法 Decimal → 没法比较增减方向，也就没法给出方向正确的 reason。
+    // 明确告知并让用户刷新，不要拿一个猜出来的方向去提交。
+    validationError.value = '服务端返回的数量格式异常，请刷新页面后重试'
     return
   }
   if (!isEdit.value && compareDecimal(qty, '0') <= 0) {

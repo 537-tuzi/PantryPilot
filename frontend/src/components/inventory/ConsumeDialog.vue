@@ -101,7 +101,12 @@ async function onConfirm(): Promise<void> {
     conflict.value = '数量格式不正确（最多 3 位小数）'
     return
   }
-  if (!isValidDecimal(it.quantity.trim(), 3, 9) || compareDecimal(trimmedTarget, it.quantity) > 0) {
+  if (!isValidDecimal(it.quantity.trim(), 3, 9)) {
+    // 服务端给的当前数量不是合法 Decimal —— 与「目标太大」是两回事，别混成一句话
+    conflict.value = '当前数量格式异常，请刷新列表后重试'
+    return
+  }
+  if (compareDecimal(trimmedTarget, it.quantity) > 0) {
     conflict.value = '耗尽目标不得大于当前数量'
     return
   }
