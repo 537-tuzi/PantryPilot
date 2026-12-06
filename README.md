@@ -131,5 +131,9 @@ Sprint 1/2/3 的确定性业务已实现：邮箱注册/登录与 JWT、用户�
 首页汇总、计划详情与确认扣减（幂等 + 行锁 + 乐观锁）、采购清单（状态机/软删除）与计划导入；
 前端 UI-01~UI-10 已实现并接入后端。
 
-AI 自然语言录入与膳食规划的后端尚未实现（C 组）；前端页面已按契约完成，接口缺失时降级为手动操作。
+AI 自然语言录入与膳食规划的**后端已实现**（`/ai/ingredient-drafts`、`/ai/meal-plans` + Provider 工厂），
+前端三个 AI 页面与失败降级也已就绪；**本环境未配置模型服务商**（缺 `LLM_API_KEY`），
+所以 AI 调用返回 502 `AI_PROVIDER_ERROR`、页面诚实降级为手动操作 —— 非 AI 功能不受影响。
+仓库自带一个 OpenAI 兼容的**测试替身**（`frontend/tests/e2e/fake-llm.mjs`），
+可在不接真模型、不花钱的前提下把 AI 成功路径端到端跑通（见 `docs/specs/sprint1-manual-integration-checklist.md`）。
 执行进度以 `10_工程管理台账.xlsx` 为准；部署环境的验证记录见 `文档/08` 附录 A。
