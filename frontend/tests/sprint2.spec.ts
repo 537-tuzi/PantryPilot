@@ -61,12 +61,27 @@ it('偏好 404 渲染首设态而非错误', async () => {
   expect((w.vm as unknown as { firstRun: boolean }).firstRun).toBe(true)
 })
 
-it('偏好 200 填充六字段（budget 字符串转 number）', async () => {
+it('偏好 200 填充六字段（budget 全程保持字符串，不 parseFloat 往返）', async () => {
   vi.mocked(prefApi.getPreferences).mockResolvedValue(prefs)
   const w = await mountPrefs()
-  const vm = w.vm as unknown as { form: { allergens: string[]; default_budget: number } }
+  const vm = w.vm as unknown as { form: { allergens: string[]; default_budget: string } }
   expect(vm.form.allergens).toEqual(['花生'])
-  expect(vm.form.default_budget).toBe(120.5)
+  // 规范：Decimal → JSON 字符串，提交也用字符串，绝不 parseFloat 往返
+  expect(vm.form.default_budget).toBe('120.50')
+  expect(typeof vm.form.default_budget).toBe('string')
+})
+
+it('后端返回非法预算时不静默当成 0，而是原样显示让用户看见并改', async () => {
+  // 旧实现是 `Number(p.default_budget)` → NaN → `|| 0`，
+  // 于是用户的预算被悄悄变成 0，下一次保存就把真实预算抹掉。
+  vi.mocked(prefApi.getPreferences).mockResolvedValue({
+    ...prefs,
+    default_budget: 'abc' as unknown as string,
+  })
+  const w = await mountPrefs()
+  const vm = w.vm as unknown as { form: { default_budget: string } }
+  expect(vm.form.default_budget).toBe('abc')
+  expect(vm.form.default_budget).not.toBe('0.00')
 })
 
 it('偏好保存 PUT 六字段整表（budget 2 位小数字符串）', async () => {
@@ -177,7 +192,7 @@ it('PreferencesView 严防非整数/小数超限/科学计数预算与重入保�
       allergens: string[]
       disliked_ingredients: string[]
       default_servings: number
-      default_budget: number | null
+      default_budget: string
       default_cooking_minutes: number
     }
     onSave: () => Promise<void>
@@ -200,7 +215,15 @@ it('PreferencesView 严防非整数/小数超限/科学计数预算与重入保�
   }
   vm.form.default_cooking_minutes = 30
 
-  for (const badBudget of [undefined as unknown as number, Number.NaN, 1.001, 1e-7, -0.01]) {
+  for (const badBudget of [
+    undefined as unknown as string,
+    '' as string,
+    'abc' as string,
+    '1.001' as string,
+    '1e-7' as string,
+    '-0.01' as string,
+    '100000000' as string,
+  ]) {
     vm.form.default_budget = badBudget
     await vm.onSave()
     expect(vm.saveError).toContain('2 位小数')
@@ -229,7 +252,7 @@ it('PreferencesView 严防非整数/小数超限/科学计数预算与重入保�
 
   // 3) -0 预算归一为 '0.00'，且 401 保存失败不写内联 saveError
   vm.form.allergens = ['花生']
-  vm.form.default_budget = -0
+  vm.form.default_budget = '0'
   vi.mocked(prefApi.putPreferences).mockResolvedValueOnce({ ...prefs, default_budget: '0.00' })
   await vm.onSave()
   expect(prefApi.putPreferences).toHaveBeenCalledWith(expect.objectContaining({ default_budget: '0.00' }))

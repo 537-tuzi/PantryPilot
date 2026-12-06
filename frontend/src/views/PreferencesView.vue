@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 
 import type { NormalizedError } from '@/api/client'
@@ -12,6 +12,7 @@ import { useConfirm } from '@/composables/useConfirm'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useAiSettingsStore } from '@/stores/aiSettings'
 import type { UserPreferences } from '@/types/api'
+import { cents2ToString, isValidBudgetString, parseCents2 } from '@/utils/decimal'
 import { mapErrorMessage } from '@/utils/errorMap'
 
 const aiSettings = useAiSettingsStore()
@@ -39,8 +40,27 @@ const form = reactive({
   allergens: [] as string[],
   disliked_ingredients: [] as string[],
   default_servings: 2,
-  default_budget: 0 as number | null,
+  // 预算在表单里保持**字符串**：后端给的就是 Decimal 字符串，
+  // 全程用整数分做中间量（见 utils/decimal.ts 的 parseCents2 / cents2ToString），
+  // 不做 parseFloat 往返（开发规范 §契约总则）。
+  default_budget: '0.00' as string,
   default_cooking_minutes: 30,
+})
+
+/**
+ * el-input-number 需要 number 绑定，而规范要求预算全程是字符串。
+ * 这里用 computed 在「字符串 ↔ 整数分」之间转：中间量是整数分（精确），
+ * 既不 parseFloat 解析十进制串，也不用 toFixed 做浮点格式化。
+ */
+const budgetNumber = computed<number | undefined>({
+  get: () => {
+    const cents = parseCents2(form.default_budget)
+    return cents === null ? undefined : cents / 100
+  },
+  set: (value) => {
+    form.default_budget =
+      value === undefined || value === null ? '' : cents2ToString(Math.round(value * 100))
+  },
 })
 
 useUnsavedGuard(dirty)
@@ -78,8 +98,11 @@ function applyBaseline(p: UserPreferences): void {
   form.allergens = [...p.allergens]
   form.disliked_ingredients = [...p.disliked_ingredients]
   form.default_servings = p.default_servings
-  const parsedBudget = Number(p.default_budget)
-  form.default_budget = Number.isFinite(parsedBudget) ? parsedBudget : 0
+  // 不静默把非法值当成 0（那会在下次保存时把用户预算悄悄抹掉）：
+  // 合法就规整成 2 位小数，非法就保留原文，让用户看得见并改。
+  const budgetCents = parseCents2(p.default_budget)
+  const rawBudget = typeof p.default_budget === 'string' ? p.default_budget.trim() : ''
+  form.default_budget = budgetCents === null ? rawBudget : cents2ToString(budgetCents)
   form.default_cooking_minutes = p.default_cooking_minutes
 }
 
@@ -88,7 +111,7 @@ function applyDefaults(): void {
   form.allergens = []
   form.disliked_ingredients = []
   form.default_servings = 2
-  form.default_budget = 0
+  form.default_budget = '0.00'
   form.default_cooking_minutes = 30
 }
 
@@ -126,14 +149,8 @@ async function load(): Promise<void> {
 }
 onMounted(load)
 
-function isValidBudget(val: unknown): val is number {
-  return (
-    typeof val === 'number' &&
-    Number.isFinite(val) &&
-    val >= 0 &&
-    val <= 99999999.99 &&
-    Number(val.toFixed(2)) === val
-  )
+function isValidBudget(val: string): boolean {
+  return isValidBudgetString(val)
 }
 
 function sanitizeTags(tags: string[]): string[] {
@@ -203,13 +220,15 @@ async function onSave(event?: Event): Promise<void> {
     }
   }
 
-  const normalizedBudget = form.default_budget === 0 ? 0 : form.default_budget
+  const budgetCents = parseCents2(form.default_budget)
   const payload: UserPreferences = {
     dietary_preferences: sanitizedDietary,
     allergens: sanitizedAllergens,
     disliked_ingredients: sanitizedDisliked,
     default_servings: form.default_servings,
-    default_budget: normalizedBudget.toFixed(2),
+    // 提交**字符串**，规整到 2 位小数（整数分 → 字符串，不经浮点格式化）
+    default_budget:
+      budgetCents === null ? String(form.default_budget ?? '').trim() : cents2ToString(budgetCents),
     default_cooking_minutes: form.default_cooking_minutes,
   }
   saving.value = true
@@ -330,7 +349,7 @@ defineExpose({ form, onSave, onReset, load, firstRun, baseline, dirty, saveError
         </el-form-item>
         <el-form-item label="默认预算（元，0 表示不限）">
           <el-input-number
-            v-model="form.default_budget"
+            v-model="budgetNumber"
             :min="0"
             :max="99999999.99"
             :step="0.01"

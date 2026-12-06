@@ -36,6 +36,40 @@ export function isValidDecimal(value: string, scale: number, maxInt: number): bo
   return re.test(value)
 }
 
+// ── 预算专用：Numeric(10,2)，用**整数分**做中间量 ───────────────────────
+// 规范：「Decimal → JSON 字符串；提交也用字符串，绝不 parseFloat 往返」。
+// 预算的中间量一律走整数分（≤ 999999999，double 里精确可表示），
+// 不用 parseFloat/Number 直接解析十进制串，也不用 toFixed 做浮点格式化。
+
+/** 校验预算格式：最多 8 整数位 + 最多 2 位小数（非负）。非字符串一律判非法（不抛错）。 */
+export function isValidBudgetString(value: string | null | undefined): boolean {
+  if (typeof value !== 'string') {
+    return false
+  }
+  return isValidDecimal(value.trim(), 2, 8)
+}
+
+/** 把预算字符串解析成**整数分**。非法输入返回 null —— 不静默当成 0。 */
+export function parseCents2(value: string | null | undefined): number | null {
+  if (typeof value !== 'string') {
+    return null
+  }
+  const trimmed = value.trim()
+  if (!isValidBudgetString(trimmed)) {
+    return null
+  }
+  const [intPart, decPart = ''] = trimmed.split('.')
+  const padded = (decPart + '00').slice(0, 2)
+  return Number(intPart) * 100 + Number(padded)
+}
+
+/** 把整数分格式化成预算字符串（固定 2 位小数，如 5000 → "50.00"）。 */
+export function cents2ToString(cents: number): string {
+  const sign = cents < 0 ? '-' : ''
+  const abs = Math.abs(Math.trunc(cents))
+  return `${sign}${Math.trunc(abs / 100)}.${String(abs % 100).padStart(2, '0')}`
+}
+
 /** 是否为大于 0 的合法 Decimal(9, 3) 字符串。 */
 export function isPositiveDecimal3(value: string | null | undefined): boolean {
   if (typeof value !== 'string') {
