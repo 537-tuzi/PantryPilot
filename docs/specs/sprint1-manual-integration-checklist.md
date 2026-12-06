@@ -79,16 +79,72 @@
 等 C 组的 AI 端点上线后，本节需重跑：届时 `/ai/*` 应返回结构化草稿而不是 404，
 且超时（504）/ 服务不可用（502）/ 输出不合规（422）/ 限流（429）各对应一条提示。
 
+## AI 成功路径（假模型端到端，2026-12-06 新增）
+
+C 组的 Provider 工厂在 PR #45 接上之后，`/ai/*` 有了**成功分支**，但仓库里没有配置
+`LLM_API_KEY` → 端点只会 502，前端成功路径**从未被真实执行过**，AT-04/05/06 因此长期挂起。
+
+为此在 `frontend/tests/e2e/` 加了两个测试替身（**只属于测试，不进产品产物**）：
+
+| 文件 | 作用 |
+|---|---|
+| `fake-llm.mjs` | 扮演一个 **OpenAI 兼容的 `/chat/completions`**：按提示词里的库存行生成**逐字匹配**的用料（服务端靠 `(名称, 单位)` 绑定库存批次），并支持故障注入 |
+| `ai-core-loop.mjs` | AI 闭环验收脚本，**35 条断言** |
+
+### 跑法
+
+```bash
+# 1) 起假模型（宿主机）
+node frontend/tests/e2e/fake-llm.mjs --port 8899
+
+# 2) 后端指向假模型（.env 是本机未跟踪文件，不入库）
+LLM_BASE_URL=http://172.18.0.1:8899/v1   # 172.18.0.1 = compose 网络网关 → 宿主机
+LLM_API_KEY=fake-local-key
+LLM_MODEL=fake-model
+
+# 3) ⚠️ 必须重建后端镜像：Provider 代码在镜像里，env_file 变化**不会**触发重编译
+bash scripts/dev.sh up            # 或 docker compose -f deploy/docker-compose.yml up -d --build backend
+
+# 4) 起前端与浏览器驱动
+cd frontend && npm run dev         # :5200
+geckodriver --port 4444 --host 127.0.0.1 &
+
+# 5) 跑验收
+node frontend/tests/e2e/ai-core-loop.mjs
+```
+
+### 实测结论（35 条断言全绿）
+
+- **AT-04 AI 录入**：草稿非空；`requires_confirmation=true`；`quantity` 是 **3 位小数的 JSON 字符串**
+  （`"2.000"`），不是 number；每条草稿都带 `uncertainties`；浏览器实测渲染出草稿卡片并标注「待确认」。
+- **AT-05 AI 规划**：返回 201 + `status=draft`；**生成前后库存逐条比对完全没变**（AI 不写库存）；
+  计划详情的用料绑到真实库存批次（2/2 条 `inventory_item_id` 非空）。
+- **AT-06 确认扣减**：库存按确认量**精确**减少、无负库存；同 Key 重放 → **200 且响应体逐字节一致**、
+  **无二次扣减**；不同 Key 确认已确认计划 → **409 `STATE_CONFLICT`**。
+  流水实测 `reason=meal_plan_deduction` / `source_type=ai` / 带 `operation_id`，
+  且 `sum(delta_quantity) == quantity` 逐条成立。
+- **FR-018 失败降级**：五种故障（限流 / 上游超时 / 上游 5xx / 输出非 JSON / 输出不合契约）
+  分别落到 `RATE_LIMITED` / `AI_TIMEOUT` / `AI_PROVIDER_ERROR` / `AI_OUTPUT_INVALID`；
+  页面给**中文**提示而不是后端英文原文，且保留「改用手动操作」的出路；**连续失败对库存零副作用**。
+
+### 数据卫生
+
+走查用**自己的账号** `e2e@example.com`，不碰 demo 账号（演示视频与人工走查要用）。
+膳食计划没有删除端点，计划草稿会留在走查账号下 —— 这是已知痕迹，只影响该测试账号。
+
 ## 验收场景实测结论（2026-12-03，对应 文档/09 §2）
+
+> **AT-04 / AT-05 / AT-06 已于 2026-12-06 补测通过** —— 见下面「AI 成功路径（假模型端到端）」一节。
+> 此前这三项停在「待补模型服务商配置」，因为没有模型就只能走 502 降级，成功分支从未被执行过。
 
 | 场景 | 通过条件 | 实测结论 |
 |---|---|---|
 | **AT-01** 账户与隔离 | 不能跨用户读写 | **通过**。注册 A/B 两账户后：B 读 A 的列表不含 A 的条目（total=0）；B 按 id 取/改/归档 A 的条目一律 **404**（不泄露存在性）；A 自己仍可取到（200）；A 设置的过敏原偏好 B 读不到（未设置时返回 404 = 首次设置态，非错误） |
 | **AT-02** 库存管理 | 数据准确且可追溯 | **通过**。新增 POST body 恰好 6 字段、Decimal 走字符串；编辑 PATCH 只含改动键（按值 diff）；每次数量变更写一条流水，`sum(delta_quantity) == quantity` 不变量成立（实测 0 条不匹配） |
 | **AT-03** 临期规则 | 状态符合规则 | **通过**。阈值在 `inventory_service.py:23`（`EXPIRING_WINDOW_DAYS = 3`），状态读取时算、不落库；ADR-0001 的边界（过期 / 今天 / 今天+3 / 今天+4）由后端测试覆盖 |
-| **AT-04** AI 录入 | 草稿可校验，确认后才入库 | **端点已上线**（`POST /ai/ingredient-drafts`，前端 `src/api/ai.ts` 已对接）。前端草稿卡片（可改可删、不确定项显式展示、入库后锁定）已有 11 条组件用例。**待补的是模型服务商配置**（当前无 `LLM_API_KEY` → 502，页面诚实降级，见「AI 失败降级」段）；配置模型后需重跑本场景 |
-| **AT-05** AI 规划 | 结构完整，禁忌有效，库存未变 | 同上（`POST /ai/meal-plans`，**只持久化草稿、不扣库存**）。前端「设置约束与忌口 → 生成 → 确认」界面已就绪 |
-| **AT-06** 确认扣减 | 只扣一次，流水正确，无负库存 | **后端已实现并有测试覆盖**（`tests/api/test_meal_plan_confirm.py` 34 条：幂等重放逐字节一致、同 Key 异内容 409、库存不足 409、行锁串行化）。缺的是**演示数据**（HTTP 目前无法创建膳食计划），端点上线后需补一条可复现的人工走查 |
+| **AT-04** AI 录入 | 草稿可校验，确认后才入库 | **通过（2026-12-06 补测）**。`POST /ai/ingredient-drafts` 返回结构化草稿：`requires_confirmation=true`、`quantity` 是固定 3 位小数的 **JSON 字符串**（`"2.000"`，不是 number）、每条都带 `uncertainties` 列表（缺信息显式留空而非猜测）；浏览器实测草稿卡片渲染为「待确认」而非「已入库」，并保留隐私说明 |
+| **AT-05** AI 规划 | 结构完整，禁忌有效，库存未变 | **通过（2026-12-06 补测）**。`POST /ai/meal-plans` 返回 201 + `status=draft` + `requires_confirmation=true`；`ai_provider` 由服务端写入；**生成计划前后库存数量逐条比对完全没变**（AI 不写库存）。计划详情的用料按 `(名称, 单位)` 绑到了真实库存批次（实测 2/2 条 `inventory_item_id` 非空） |
+| **AT-06** 确认扣减 | 只扣一次，流水正确，无负库存 | **通过（2026-12-06 补测）**。确认后库存按确认量**精确**减少、无负库存；同 `Idempotency-Key` 重放 → **HTTP 200 且响应体逐字节一致**、库存**没有二次扣减**；不同 Key 确认已确认计划 → **409 `STATE_CONFLICT`**。流水实测：`reason=meal_plan_deduction`、`source_type=ai`、带 `operation_id` 关联确认记录，且 `sum(delta_quantity) == quantity` 不变量成立（逐条核对 0 条不匹配） |
 | **AT-07** 采购清单 | 状态正确，不自动下单 | **通过**。新建 → 标记 `purchased` 状态正确；**勾选已购不会自动写入库存**（实测库存中同名条目 0 条）；DELETE 为硬删除（204） |
 | **AT-08** 部署恢复 | 可访问、持久化、恢复成功 | **通过**。compose 起停正常、健康检查通过；备份为 `pg_dump` 全量 SQL，在**隔离库**上恢复验证成功（表/行数/`alembic_version` 全对），并把备份/恢复的失败模式做了防护（0 字节备份会被拒绝，不会拿它清库） |
 
