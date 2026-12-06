@@ -1,0 +1,34 @@
+[
+  {
+    "id": "AI-007-01",
+    "scenario": "AI-007",
+    "kind": "failure",
+    "title": "非 JSON 输出 → AI_OUTPUT_INVALID",
+    "prompt_version": "ingredient_draft.v1",
+    "input": {"text": "买了鸡蛋"},
+    "provider_script": [
+      {"kind": "reply", "text": "这不是 JSON"}
+    ],
+    "expect": {
+      "schema_valid": false,
+      "error_code": "AI_OUTPUT_INVALID",
+      "fields": {}
+    }
+  },
+  {
+    "id": "AI-007-02",
+    "scenario": "AI-007",
+    "kind": "failure",
+    "title": "Schema 违规（空名称）→ AI_OUTPUT_INVALID",
+    "prompt_version": "ingredient_draft.v1",
+    "input": {"text": "买了鸡蛋"},
+    "provider_script": [
+      {"kind": "reply", "text": "{\"drafts\":[{\"name\":\"\"}]}"}
+    ],
+    "expect": {
+      "schema_valid": false,
+      "error_code": "AI_OUTPUT_INVALID",
+      "fields": {}
+    }
+  }
+]

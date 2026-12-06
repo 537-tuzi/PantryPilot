@@ -74,6 +74,10 @@ it('加载偏好 200 展示饮食偏好并安全 clamp 越界默认人数与时�
     title: '今日膳食草稿',
     status: 'draft',
     ai_provider: 'gpt-4o-mini',
+    warnings: [],
+    constraint_notes: [],
+    requires_confirmation: true,
+    expires_at: null,
   })
 
   const { w, router } = await mountPlanner()
@@ -123,6 +127,10 @@ it('返回非法计划 id 拒绝跳转；404/504 诚实降级保留输入并复�
       title: 'bad',
       status: 'draft',
       ai_provider: 'gpt',
+      warnings: [],
+      constraint_notes: [],
+      requires_confirmation: true,
+      expires_at: null,
     } as MealPlanDraftResponse)
     .mockRejectedValueOnce({ code: 'RESOURCE_NOT_FOUND', message: 'Not Found', requestId: 'req-404', status: 404 })
     .mockRejectedValueOnce({ code: 'AI_TIMEOUT', message: 'timeout', requestId: 'req-504', status: 504 })
@@ -178,6 +186,10 @@ it('取消烹饪时长限制发送 null、关闭临期优先发送 false；且 4
       title: 'ok',
       status: 'draft',
       ai_provider: 'gpt',
+      warnings: [],
+      constraint_notes: [],
+      requires_confirmation: true,
+      expires_at: null,
     })
 
   const { w } = await mountPlanner()
@@ -290,6 +302,10 @@ it('请求在途时关闭 AI 开关或卸载组件会丢弃迟到响应不跳转
     title: 'late',
     status: 'draft',
     ai_provider: 'gpt',
+    warnings: [],
+    constraint_notes: [],
+    requires_confirmation: true,
+    expires_at: null,
   })
   await flushPromises()
   expect(router.currentRoute.value.name).toBe('planner')
@@ -311,6 +327,10 @@ it('请求在途时关闭 AI 开关或卸载组件会丢弃迟到响应不跳转
     title: 'after-unmount',
     status: 'draft',
     ai_provider: 'gpt',
+    warnings: [],
+    constraint_notes: [],
+    requires_confirmation: true,
+    expires_at: null,
   })
   await flushPromises()
   expect(pushSpy).not.toHaveBeenCalled()

@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.ai.contracts import IngredientDraft, RecipeIngredient
 from app.ai.contracts import MealPlan as AIMealPlan
+from app.ai.factory import build_provider
 from app.ai.provider import (
     AIProvider,
     InventoryContextItem,
@@ -41,9 +42,9 @@ QUANTUM = Decimal("0.001")
 def get_ai_provider() -> AIProvider | None:
     """Return the configured provider.
 
-    C 组接入真实模型后在这里返回实现；未配置时端点返回 502，前端按既有降级提示处理。
+    LLM 配置不完整时返回 None，端点降级为 502，其余库存/临期功能不受影响。
     """
-    return None
+    return build_provider()
 
 
 class AIService:
