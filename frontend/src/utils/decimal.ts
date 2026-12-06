@@ -1,19 +1,32 @@
 /** Decimal 字符串工具：整数千分位运算，避免 parseFloat 精度漂移。归属：A 组。 */
 
-/** 将 Decimal 字符串转为整数千分位（scale 3）。"1.5" -> 1500。 */
+const SIGNED_DECIMAL3_RE = /^(-)?(\d+)(?:\.(\d{1,3}))?$/
+
+/** 将 Decimal 字符串转为整数千分位（scale 3）。"1.5" -> 1500；非法字符串返回 NaN。 */
 export function toMilliunits(value: string): number {
-  const negative = value.startsWith('-')
-  const unsigned = negative ? value.slice(1) : value
-  const [intPart, decPart = ''] = unsigned.split('.')
+  if (typeof value !== 'string') {
+    return Number.NaN
+  }
+  const match = SIGNED_DECIMAL3_RE.exec(value.trim())
+  if (!match) {
+    return Number.NaN
+  }
+  const [, sign, intPart, decPart = ''] = match
   const padded = (decPart + '000').slice(0, 3)
   const result = Number(intPart) * 1000 + Number(padded)
-  return negative ? -result : result
+  if (result === 0) {
+    return 0
+  }
+  return sign ? -result : result
 }
 
-/** 比较两个 Decimal 字符串（千分位精度）。返回 -1/0/1。 */
+/** 比较两个 Decimal 字符串（千分位精度）。返回 -1/0/1；任一输入非法时返回 NaN。 */
 export function compareDecimal(a: string, b: string): number {
   const ma = toMilliunits(a)
   const mb = toMilliunits(b)
+  if (Number.isNaN(ma) || Number.isNaN(mb)) {
+    return Number.NaN
+  }
   return ma < mb ? -1 : ma > mb ? 1 : 0
 }
 
@@ -40,8 +53,6 @@ export function isZeroDecimal3(value: string | null | undefined): boolean {
   const trimmed = value.trim()
   return isValidDecimal(trimmed, 3, 9) && compareDecimal(trimmed, '0') === 0
 }
-
-const SIGNED_DECIMAL3_RE = /^(-)?(\d+)(?:\.(\d{1,3}))?$/
 
 function parseMilliunitsBigInt(value: string): bigint {
   const trimmed = value.trim()

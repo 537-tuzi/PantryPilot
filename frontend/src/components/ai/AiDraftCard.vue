@@ -122,6 +122,7 @@ const locked = computed(
           :model-value="card.purchase_date"
           :disabled="locked"
           type="date"
+          max="9999-12-31"
           @update:model-value="emit('update', card.localId, { purchase_date: $event })"
         />
       </div>
@@ -132,6 +133,7 @@ const locked = computed(
           :model-value="card.expiry_date"
           :disabled="locked"
           type="date"
+          max="9999-12-31"
           @update:model-value="emit('update', card.localId, { expiry_date: $event })"
         />
         <span v-if="!card.expiry_date && card.status !== 'saved'" class="field-hint">

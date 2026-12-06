@@ -389,6 +389,7 @@ function goCreatedPlan(): void {
               <el-input
                 v-model="form.plan_date"
                 type="date"
+                max="9999-12-31"
                 :disabled="generating"
                 @input="clearFormErrors"
               />

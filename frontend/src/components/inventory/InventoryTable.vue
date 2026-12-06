@@ -2,7 +2,7 @@
 import QuantityText from '@/components/QuantityText.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import type { InventoryItem } from '@/types/api'
-import { compareDecimal } from '@/utils/decimal'
+import { isPositiveDecimal3 } from '@/utils/decimal'
 
 const props = defineProps<{
   items: InventoryItem[]
@@ -21,7 +21,7 @@ function isPending(item: InventoryItem): boolean {
   return Boolean(props.pendingIds?.has(item.id))
 }
 function isDepleted(item: InventoryItem): boolean {
-  return typeof item.quantity !== 'string' || compareDecimal(item.quantity, '0') <= 0
+  return !isPositiveDecimal3(item.quantity)
 }
 </script>
 

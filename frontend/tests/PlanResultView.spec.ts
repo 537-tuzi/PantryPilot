@@ -114,6 +114,7 @@ function makeRouter() {
       { path: '/', name: 'home', component: { render: () => null } },
       { path: '/planner', name: 'planner', component: { render: () => null } },
       { path: '/shopping', name: 'shopping', component: { render: () => null } },
+      { path: '/inventory/new', name: 'ingredient-form', component: { render: () => null } },
       { path: '/plans/:id', name: 'plan-result', component: PlanResultView },
     ],
   })
@@ -496,7 +497,7 @@ it('S1 竞态守卫：PLAN_A 确认与后台刷新在途切到 PLAN_B 时绝不�
   expect(w.text()).not.toContain('计划已确认')
 })
 
-it('409 STATE_CONFLICT 仍为草稿时轮换 Idempotency-Key 并展示 requestId；部分扣减展示缺口', async () => {
+it('409 STATE_CONFLICT 仍为草稿时轮换 Idempotency-Key 并隐藏内部 requestId；部分扣减展示缺口', async () => {
   vi.mocked(mealPlansApi.getDetail)
     .mockResolvedValueOnce(makePlan())
     .mockResolvedValueOnce(makePlan())
@@ -546,7 +547,7 @@ it('409 STATE_CONFLICT 仍为草稿时轮换 Idempotency-Key 并展示 requestId
   expect(w.text()).toContain('缺 1个')
 })
 
-it('非法数量阻止确认，401 静默不重复报错，导入失败展示 requestId，取消确认不发请求', async () => {
+it('非法数量阻止确认，401 静默不重复报错，导入失败隐藏内部 requestId，取消确认不发请求', async () => {
   vi.mocked(mealPlansApi.getDetail).mockResolvedValue(makePlan())
   const { w } = await mountPlan()
 
@@ -956,4 +957,91 @@ it('采购导入：created_count=0 用 info 级别提示；二次导入失败时
   expect(wOk.find('.import-section .el-alert--success').exists()).toBe(true)
   w.unmount()
   wOk.unmount()
+})
+
+it('全缺口计划（0 项关联库存）展示诚实阻塞说明与采购/入库入口；合并扣减弹窗仅列多行合并项；库存查询失败可单行重试', async () => {
+  // 1) 0 项匹配库存：给出诚实阻塞原因与「前往采购清单」「新增食材」直达按钮
+  vi.mocked(mealPlansApi.getDetail).mockResolvedValueOnce(
+    makePlan({
+      id: PLAN_A,
+      items: [
+        {
+          ...makePlan().items[0],
+          ingredients: [
+            { id: ING_1, inventory_item_id: null, display_name: '牛油果', required_quantity: '2.000', actual_quantity: null, unit: '个', is_missing: true },
+          ],
+        },
+      ],
+    }),
+  )
+  const { w: wZero, router: rZero } = await mountPlan(PLAN_A)
+  expect(wZero.text()).toContain('当前计划所有用料均未匹配现有库存')
+  expect(wZero.text()).toContain('当前计划无关联库存，可前往采购清单手动添加')
+  const addInvBtn = wZero.findAll('button').find((b) => b.text().trim() === '新增食材')
+  expect(addInvBtn).toBeDefined()
+  await addInvBtn!.trigger('click')
+  await flushPromises()
+  expect(rZero.currentRoute.value.name).toBe('ingredient-form')
+  wZero.unmount()
+
+  // 2) 合并扣减仅展示 rowCount > 1 的批次；库存查询失败时支持单行点击「重试」
+  vi.mocked(mealPlansApi.getDetail).mockResolvedValueOnce(
+    makePlan({
+      id: PLAN_B,
+      items: [
+        {
+          ...makePlan().items[0],
+          ingredients: [
+            { id: ING_1, inventory_item_id: INV_EGG, display_name: '鸡蛋A', required_quantity: '1.000', actual_quantity: null, unit: '个', is_missing: false },
+            { id: ING_2, inventory_item_id: INV_EGG, display_name: '鸡蛋B', required_quantity: '2.000', actual_quantity: null, unit: '个', is_missing: false },
+            { id: ING_3, inventory_item_id: INV_TOMATO, display_name: '独份番茄', required_quantity: '1.000', actual_quantity: null, unit: '个', is_missing: false },
+          ],
+        },
+      ],
+    }),
+  )
+  vi.mocked(inventoryApi.get)
+    .mockResolvedValueOnce(stockItem({ id: INV_EGG, display_name: '鸡蛋', quantity: '6.000', unit: '个' }))
+    .mockRejectedValueOnce({ code: 'NETWORK_ERROR', message: 'net', requestId: 'r', status: 0 })
+    .mockResolvedValueOnce(stockItem({ id: INV_TOMATO, display_name: '番茄', quantity: '3.000', unit: '个' }))
+
+  const { w } = await mountPlan(PLAN_B)
+  expect(w.text()).toContain('库存余量暂未加载')
+  const retryStockBtn = w.findAll('button').find((b) => b.text().trim() === '重试')
+  expect(retryStockBtn).toBeDefined()
+  await retryStockBtn!.trigger('click')
+  await flushPromises()
+  expect(w.text()).toContain('当前库存：3个')
+
+  await w.findAll('button').find((b) => b.text().includes('确认用量并扣减库存'))!.trigger('click')
+  await flushPromises()
+  const mergedSection = w.find('.confirm-merged')
+  expect(mergedSection.exists()).toBe(true)
+  expect(mergedSection.text()).toContain('鸡蛋A / 鸡蛋B')
+  expect(mergedSection.text()).not.toContain('独份番茄')
+
+  // 3) 单行库存重试若返回 404，自动取消勾选并展示记录已不存在提示
+  vi.mocked(mealPlansApi.getDetail).mockResolvedValueOnce(
+    makePlan({
+      id: PLAN_A,
+      items: [
+        {
+          ...makePlan().items[0],
+          ingredients: [
+            { id: ING_1, inventory_item_id: INV_TOMATO, display_name: '独份番茄', required_quantity: '1.000', actual_quantity: null, unit: '个', is_missing: false },
+          ],
+        },
+      ],
+    }),
+  )
+  vi.mocked(inventoryApi.get)
+    .mockRejectedValueOnce({ code: 'NETWORK_ERROR', message: 'net', requestId: 'r1', status: 0 })
+    .mockRejectedValueOnce({ code: 'RESOURCE_NOT_FOUND', message: 'gone', requestId: 'r2', status: 404 })
+  const { w: w404 } = await mountPlan(PLAN_A)
+  await w404.findAll('button').find((b) => b.text().trim() === '重试')!.trigger('click')
+  await flushPromises()
+  expect(w404.text()).toContain('库存记录已不存在，无法扣减')
+  expect(w404.text()).toContain('至少需要勾选 1 项关联库存的食材用量')
+  w404.unmount()
+  w.unmount()
 })

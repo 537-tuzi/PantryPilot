@@ -106,6 +106,15 @@ it('开始规划随 AI 开关联动：开启跳 planner，关闭禁用', async (
   const { w: wDisabled } = await mountHome()
   const btnDisabled = wDisabled.findAll('button').find((b) => b.text().includes('开始规划'))
   expect(btnDisabled!.attributes('disabled')).toBeDefined()
+  expect(wDisabled.text()).toContain('AI 已关闭，可在个人偏好中开启')
+})
+
+it('summary 失败但 expiring 返回过期项时仍渲染已过期兜底提醒', async () => {
+  vi.mocked(dash.summary).mockRejectedValue({ code: 'NETWORK_ERROR', message: 'net', requestId: '', status: 0 })
+  vi.mocked(inv.expiring).mockResolvedValue([item({ status: 'expired', display_name: '酸奶', expiry_date: '2026-11-20' })])
+  const { w } = await mountHome()
+  expect(w.text()).toContain('另有 1 项已过期')
+  w.unmount()
 })
 
 it('过期卡跳 expiry', async () => {

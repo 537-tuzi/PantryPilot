@@ -9,11 +9,13 @@ import QuantityText from '@/components/QuantityText.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import ConsumeDialog from '@/components/inventory/ConsumeDialog.vue'
 import { useAsyncState } from '@/composables/useAsyncState'
+import { useAiSettingsStore } from '@/stores/aiSettings'
 import type { InventoryItem } from '@/types/api'
 import { appToday, expiryDayLabel } from '@/utils/appToday'
-import { compareDecimal } from '@/utils/decimal'
+import { isPositiveDecimal3 } from '@/utils/decimal'
 
 const router = useRouter()
+const aiSettings = useAiSettingsStore()
 const { data, loading, error, execute, reset } = useAsyncState<InventoryItem[]>(() => inventoryApi.expiring())
 const today = ref(appToday())
 
@@ -31,20 +33,28 @@ const hiddenCount = computed(() => items.value.length - visibleItems.value.lengt
 const consumeVisible = ref(false)
 const consumeItem = ref<InventoryItem | null>(null)
 
-function syncToday(): void {
+function syncTodayOnly(): void {
   today.value = appToday()
+}
+
+function onWindowResume(): void {
+  const next = appToday()
+  if (next !== today.value) {
+    today.value = next
+    void execute()
+  }
 }
 
 function onVisibilityChange(): void {
   if (typeof document === 'undefined' || document.visibilityState === 'visible') {
-    syncToday()
+    onWindowResume()
   }
 }
 
 onMounted(() => {
-  syncToday()
+  syncTodayOnly()
   if (typeof window !== 'undefined') {
-    window.addEventListener('focus', syncToday)
+    window.addEventListener('focus', onWindowResume)
   }
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', onVisibilityChange)
@@ -54,7 +64,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   if (typeof window !== 'undefined') {
-    window.removeEventListener('focus', syncToday)
+    window.removeEventListener('focus', onWindowResume)
   }
   if (typeof document !== 'undefined') {
     document.removeEventListener('visibilitychange', onVisibilityChange)
@@ -66,7 +76,7 @@ function daysLabel(item: InventoryItem): string {
 }
 
 function isDepleted(item: InventoryItem): boolean {
-  return typeof item.quantity !== 'string' || compareDecimal(item.quantity, '0') <= 0
+  return !isPositiveDecimal3(item.quantity)
 }
 
 function viewInventory(item: InventoryItem): void {
@@ -77,9 +87,9 @@ function onConsume(item: InventoryItem): void {
   consumeVisible.value = true
 }
 function onConsumeConfirmed(updated: InventoryItem): void {
-  syncToday()
+  syncTodayOnly()
   if (data.value) {
-    if (compareDecimal(updated.quantity, '0') <= 0) {
+    if (!isPositiveDecimal3(updated.quantity)) {
       data.value = data.value.filter((i) => i.id !== updated.id)
     } else {
       data.value = data.value.map((i) => (i.id === updated.id ? updated : i))
@@ -87,15 +97,25 @@ function onConsumeConfirmed(updated: InventoryItem): void {
   }
   void execute()
 }
+function onConsumeSynced(fresh: InventoryItem): void {
+  syncTodayOnly()
+  if (data.value) {
+    if (!isPositiveDecimal3(fresh.quantity) || fresh.status === 'normal' || fresh.archived_at !== null) {
+      data.value = data.value.filter((i) => i.id !== fresh.id)
+    } else {
+      data.value = data.value.map((i) => (i.id === fresh.id ? fresh : i))
+    }
+  }
+}
 function onConsumeRemoved(id: string): void {
-  syncToday()
+  syncTodayOnly()
   if (data.value) {
     data.value = data.value.filter((i) => i.id !== id)
   }
   void execute()
 }
 function onRetry(): void {
-  syncToday()
+  syncTodayOnly()
   reset()
   void execute()
 }
@@ -115,8 +135,11 @@ function goPlanner(): void {
   <div>
     <PageHeader title="临期管理" description="及时处理即将到期与已过期的食材，减少浪费" page-id="UI-06">
       <template #actions>
-        <el-button @click="goPlanner">
-          去规划
+        <el-button
+          :title="aiSettings.aiEnabled ? undefined : 'AI 智能助手已关闭，点击查看开启方式'"
+          @click="goPlanner"
+        >
+          {{ aiSettings.aiEnabled ? '去规划' : '去规划（AI 已关闭）' }}
         </el-button>
       </template>
     </PageHeader>
@@ -168,6 +191,7 @@ function goPlanner(): void {
       v-model="consumeVisible"
       :item="consumeItem"
       @confirmed="onConsumeConfirmed"
+      @synced="onConsumeSynced"
       @removed="onConsumeRemoved"
     />
   </div>

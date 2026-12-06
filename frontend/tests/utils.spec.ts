@@ -9,10 +9,12 @@ it('compareDecimal 0.100 等于 0.1', () => {
   expect(compareDecimal('0.100', '0.1')).toBe(0)
 })
 
-it('compareDecimal 区分大小', () => {
+it('compareDecimal 区分大小，非法输入返回 NaN 而非误判相等', () => {
   expect(compareDecimal('1.5', '1.500')).toBe(0)
   expect(compareDecimal('2', '1.999')).toBe(1)
   expect(compareDecimal('0.1', '0.2')).toBe(-1)
+  expect(Number.isNaN(compareDecimal('abc', '999'))).toBe(true)
+  expect(Number.isNaN(toMilliunits('not-a-num'))).toBe(true)
 })
 
 it('toMilliunits 1.5 -> 1500', () => {

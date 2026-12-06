@@ -25,12 +25,13 @@ async function onSubmit(event?: Event): Promise<void> {
   }
   error.value = ''
   const name = form.display_name.trim()
+  const qty = form.quantity.trim()
   const unit = form.unit.trim()
   if (name.length < 1 || name.length > 200) {
     error.value = '名称需 1~200 字'
     return
   }
-  if (!isValidDecimal(form.quantity, 3, 9) || compareDecimal(form.quantity, '0') <= 0) {
+  if (!isValidDecimal(qty, 3, 9) || compareDecimal(qty, '0') <= 0) {
     error.value = '数量需大于 0 且最多 3 位小数'
     return
   }
@@ -40,7 +41,7 @@ async function onSubmit(event?: Event): Promise<void> {
   }
   submitting.value = true
   try {
-    await shoppingApi.create({ display_name: name, quantity: form.quantity, unit })
+    await shoppingApi.create({ display_name: name, quantity: qty, unit })
     if (unmounted) {
       return
     }

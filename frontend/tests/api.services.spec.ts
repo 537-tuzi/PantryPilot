@@ -7,11 +7,13 @@ import * as inventory from '@/api/inventory'
 import * as users from '@/api/users'
 import * as dashboard from '@/api/dashboard'
 import * as mealPlans from '@/api/mealPlans'
+import * as preferences from '@/api/preferences'
 import * as shopping from '@/api/shopping'
 import * as ai from '@/api/ai'
 import { useAiSettingsStore } from '@/stores/aiSettings'
 
 interface CapturedConfig {
+  method?: string
   url?: string
   data?: string
   timeout?: number
@@ -141,4 +143,70 @@ it('ai.createMealPlanDraft 使用 65s 超时并可选透传 Idempotency-Key；�
   } finally {
     setSpy.mockRestore()
   }
+})
+
+it('preferences / auth.register / inventory CRUD / shopping CRUD 与路径参数编码完整对齐', async () => {
+  const prefPayload = {
+    dietary_preferences: ['清淡'],
+    allergens: ['花生'],
+    disliked_ingredients: [],
+    default_servings: 2,
+    default_budget: '100.00',
+    default_cooking_minutes: 30,
+  }
+  client.defaults.adapter = captureAdapter(prefPayload)
+  await preferences.getPreferences()
+  expect(lastConfig.method?.toLowerCase()).toBe('get')
+  expect(lastConfig.url).toBe('/users/me/preferences')
+
+  await preferences.putPreferences(prefPayload)
+  expect(lastConfig.method?.toLowerCase()).toBe('put')
+  expect(lastConfig.url).toBe('/users/me/preferences')
+  expect(JSON.parse(lastConfig.data ?? '{}')).toEqual(prefPayload)
+
+  client.defaults.adapter = captureAdapter({})
+  await auth.register({ username: 'alice', email: 'a@b.com', password: 'Password1' })
+  expect(lastConfig.method?.toLowerCase()).toBe('post')
+  expect(lastConfig.url).toBe('/auth/register')
+
+  await inventory.create({ display_name: '番茄', quantity: '2.000', unit: '个' })
+  expect(lastConfig.method?.toLowerCase()).toBe('post')
+  expect(lastConfig.url).toBe('/inventory')
+
+  await inventory.get('../dashboard/summary')
+  expect(lastConfig.method?.toLowerCase()).toBe('get')
+  expect(lastConfig.url).toBe('/inventory/..%2Fdashboard%2Fsummary')
+
+  await inventory.update('a/b', { expected_version: 1, quantity: '1.000', reason: 'consume' })
+  expect(lastConfig.method?.toLowerCase()).toBe('patch')
+  expect(lastConfig.url).toBe('/inventory/a%2Fb')
+
+  await inventory.archive('a/b')
+  expect(lastConfig.method?.toLowerCase()).toBe('delete')
+  expect(lastConfig.url).toBe('/inventory/a%2Fb')
+
+  client.defaults.adapter = captureAdapter(['蔬菜'])
+  expect(await inventory.categories()).toEqual(['蔬菜'])
+  expect(lastConfig.url).toBe('/inventory/categories')
+
+  client.defaults.adapter = captureAdapter({})
+  await mealPlans.getDetail('../inventory/expiring')
+  expect(lastConfig.url).toBe('/meal-plans/..%2Finventory%2Fexpiring')
+
+  await shopping.list({ page: 1, status: 'pending' })
+  expect(lastConfig.method?.toLowerCase()).toBe('get')
+  expect(lastConfig.url).toBe('/shopping-items')
+  expect(lastConfig.params).toEqual({ page: 1, status: 'pending' })
+
+  await shopping.create({ display_name: '盐', quantity: '1', unit: '袋' })
+  expect(lastConfig.method?.toLowerCase()).toBe('post')
+  expect(lastConfig.url).toBe('/shopping-items')
+
+  await shopping.updateStatus('../x', 'purchased')
+  expect(lastConfig.method?.toLowerCase()).toBe('patch')
+  expect(lastConfig.url).toBe('/shopping-items/..%2Fx')
+
+  await shopping.remove('../x')
+  expect(lastConfig.method?.toLowerCase()).toBe('delete')
+  expect(lastConfig.url).toBe('/shopping-items/..%2Fx')
 })

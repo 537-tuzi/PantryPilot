@@ -10,7 +10,10 @@ import {
   normalizeInventoryFilters,
 } from '@/utils/inventoryQuery'
 
-const props = defineProps<{ modelValue: InventoryFilters }>()
+const props = withDefaults(
+  defineProps<{ modelValue: InventoryFilters; aiEnabled?: boolean }>(),
+  { aiEnabled: true },
+)
 const emit = defineEmits<{ change: [filters: InventoryFilters]; create: []; aiEntry: [] }>()
 
 const initial = normalizeInventoryFilters(props.modelValue)
@@ -106,6 +109,7 @@ function onArchived(value: string | number | boolean): void {
   <div class="toolbar">
     <el-input
       :model-value="nameDraft"
+      aria-label="搜索食材名称"
       placeholder="搜索名称"
       :maxlength="MAX_INVENTORY_NAME_QUERY"
       clearable
@@ -113,10 +117,24 @@ function onArchived(value: string | number | boolean): void {
       @input="onNameInput"
       @clear="onNameClear"
     />
-    <el-select :model-value="local.category" placeholder="分类" clearable class="toolbar-select" @change="onCategory">
+    <el-select
+      :model-value="local.category"
+      aria-label="按分类筛选"
+      placeholder="分类"
+      clearable
+      class="toolbar-select"
+      @change="onCategory"
+    >
       <el-option v-for="c in categoryOptions" :key="c" :label="c" :value="c" />
     </el-select>
-    <el-select :model-value="local.status" placeholder="状态" clearable class="toolbar-select" @change="onStatus">
+    <el-select
+      :model-value="local.status"
+      aria-label="按状态筛选"
+      placeholder="状态"
+      clearable
+      class="toolbar-select"
+      @change="onStatus"
+    >
       <el-option label="正常" value="normal" />
       <el-option label="临期" value="expiring" />
       <el-option label="过期" value="expired" />
@@ -128,8 +146,11 @@ function onArchived(value: string | number | boolean): void {
       <el-button type="primary" @click="emit('create')">
         新增食材
       </el-button>
-      <el-button @click="emit('aiEntry')">
-        AI 录入
+      <el-button
+        :title="aiEnabled ? undefined : 'AI 智能助手已关闭，点击查看开启方式'"
+        @click="emit('aiEntry')"
+      >
+        {{ aiEnabled ? 'AI 录入' : 'AI 录入（已关闭）' }}
       </el-button>
     </div>
   </div>

@@ -14,6 +14,7 @@ const props = defineProps<{ modelValue: boolean; item: InventoryItem | null }>()
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
   confirmed: [item: InventoryItem]
+  synced: [item: InventoryItem]
   removed: [id: string]
 }>()
 
@@ -60,9 +61,13 @@ watch(target, () => {
   }
 })
 
-const noChange = computed(
-  () => currentItem.value !== null && compareDecimal(target.value, currentItem.value.quantity) === 0,
-)
+const noChange = computed(() => {
+  if (currentItem.value === null) {
+    return false
+  }
+  const trimmed = target.value.trim()
+  return isValidDecimal(trimmed, 3, 9) && compareDecimal(trimmed, currentItem.value.quantity) === 0
+})
 
 function deplete(): void {
   if (submitting.value) {
@@ -91,11 +96,12 @@ async function onConfirm(): Promise<void> {
   if (!it || submitting.value) {
     return
   }
-  if (!isValidDecimal(target.value, 3, 9)) {
+  const trimmedTarget = target.value.trim()
+  if (!isValidDecimal(trimmedTarget, 3, 9)) {
     conflict.value = '数量格式不正确（最多 3 位小数）'
     return
   }
-  if (compareDecimal(target.value, it.quantity) > 0) {
+  if (!isValidDecimal(it.quantity.trim(), 3, 9) || compareDecimal(trimmedTarget, it.quantity) > 0) {
     conflict.value = '耗尽目标不得大于当前数量'
     return
   }
@@ -112,7 +118,7 @@ async function onConfirm(): Promise<void> {
   try {
     const updated = await inventoryApi.update(it.id, {
       expected_version: it.version,
-      quantity: target.value,
+      quantity: trimmedTarget,
       reason: 'consume',
     })
     if (unmounted || mySeq !== opSeq) {
@@ -135,7 +141,14 @@ async function onConfirm(): Promise<void> {
         if (unmounted || mySeq !== opSeq) {
           return
         }
+        if (fresh.archived_at !== null) {
+          ElMessage.info('该食材已被删除')
+          emit('removed', it.id)
+          emit('update:modelValue', false)
+          return
+        }
         currentItem.value = fresh
+        emit('synced', fresh)
         conflict.value = '该食材已被其他操作修改，请核对最新数量后重试'
       } catch (e2) {
         if (unmounted || mySeq !== opSeq) {
@@ -145,6 +158,7 @@ async function onConfirm(): Promise<void> {
         if (err2.code === 'UNAUTHENTICATED') {
           emit('update:modelValue', false)
         } else if (err2.code === 'RESOURCE_NOT_FOUND') {
+          ElMessage.info('该食材已被删除')
           emit('removed', it.id)
           emit('update:modelValue', false)
         } else {
@@ -152,6 +166,7 @@ async function onConfirm(): Promise<void> {
         }
       }
     } else if (err.code === 'RESOURCE_NOT_FOUND') {
+      ElMessage.info('该食材已被删除')
       emit('removed', it.id)
       emit('update:modelValue', false)
     } else {
@@ -181,8 +196,8 @@ async function onConfirm(): Promise<void> {
       </p>
       <p>当前数量：<QuantityText :quantity="currentItem.quantity" :unit="currentItem.unit" /></p>
       <p class="consume-target">
-        <span class="consume-label">目标数量：</span>
-        <DecimalInput v-model="target" :disabled="submitting" />
+        <label for="consume-target-input" class="consume-label">目标数量：</label>
+        <DecimalInput id="consume-target-input" v-model="target" :disabled="submitting" />
         <el-button size="small" :disabled="submitting" @click="deplete">
           一键耗尽
         </el-button>

@@ -91,6 +91,10 @@ const allIngredients = computed<MealPlanIngredientDetail[]>(() => {
   return plan.value.items.flatMap((it) => it.ingredients)
 })
 
+const hasBindableIngredient = computed<boolean>(() =>
+  allIngredients.value.some((ing) => Boolean(ing.inventory_item_id)),
+)
+
 const constraints = computed(() =>
   plan.value ? parseRequestConstraints(plan.value.request_constraints) : [],
 )
@@ -147,6 +151,37 @@ function hydrateDraftRows(detail: MealPlanDetail): void {
   userTouchedIds.value = new Set()
 }
 
+function toStockLookupErrorState(reason: unknown): StockLookupState {
+  const err = reason as NormalizedError | undefined
+  return err?.code === 'RESOURCE_NOT_FOUND' ? { status: 'not_found' } : { status: 'error' }
+}
+
+function applyStockUnavailability(detail: MealPlanDetail, targetIds?: ReadonlySet<string>): void {
+  // 初次水合阶段（用户未触碰的行）：把 404/单位不匹配/0 库存行自动取消勾选，同时更新基线不触发 dirty。
+  if (detail.status !== 'draft') {
+    return
+  }
+  for (const ing of detail.items.flatMap((it) => it.ingredients)) {
+    if (!ing.inventory_item_id || userTouchedIds.value.has(ing.id)) {
+      continue
+    }
+    if (targetIds && !targetIds.has(ing.inventory_item_id)) {
+      continue
+    }
+    const s = stockMap.value[ing.inventory_item_id]
+    const unavailable =
+      !hasValidPlanUnit(ing.unit) ||
+      s?.status === 'not_found' ||
+      (s?.status === 'ok' && (s.item.unit !== ing.unit || !isPositiveDecimal3(s.item.quantity)))
+    if (unavailable && draftRows.value[ing.id]) {
+      draftRows.value[ing.id].included = false
+      if (baselineRows.value[ing.id]) {
+        baselineRows.value[ing.id].included = false
+      }
+    }
+  }
+}
+
 async function fetchBoundStocks(detail: MealPlanDetail): Promise<void> {
   const uniqueIds = Array.from(
     new Set(
@@ -174,34 +209,34 @@ async function fetchBoundStocks(detail: MealPlanDetail): Promise<void> {
   const nextMap: Record<string, StockLookupState> = {}
   uniqueIds.forEach((id, idx) => {
     const res = settled[idx]
-    if (res.status === 'fulfilled') {
-      nextMap[id] = { status: 'ok', item: res.value }
-    } else {
-      const err = res.reason as NormalizedError | undefined
-      nextMap[id] = err?.code === 'RESOURCE_NOT_FOUND' ? { status: 'not_found' } : { status: 'error' }
-    }
+    nextMap[id] = res.status === 'fulfilled' ? { status: 'ok', item: res.value } : toStockLookupErrorState(res.reason)
   })
   stockMap.value = nextMap
+  applyStockUnavailability(detail)
+}
 
-  // 初次水合阶段（用户未触碰的行）：把 404/单位不匹配/0 库存行自动取消勾选，同时更新基线不触发 dirty。
-  if (detail.status === 'draft') {
-    for (const ing of detail.items.flatMap((it) => it.ingredients)) {
-      if (!ing.inventory_item_id || userTouchedIds.value.has(ing.id)) {
-        continue
-      }
-      const s = nextMap[ing.inventory_item_id]
-      const unavailable =
-        !hasValidPlanUnit(ing.unit) ||
-        s?.status === 'not_found' ||
-        (s?.status === 'ok' && (s.item.unit !== ing.unit || compareDecimal(s.item.quantity, '0') <= 0))
-      if (unavailable && draftRows.value[ing.id]) {
-        draftRows.value[ing.id].included = false
-        if (baselineRows.value[ing.id]) {
-          baselineRows.value[ing.id].included = false
-        }
-      }
-    }
+async function onRetryStock(inventoryItemId: string): Promise<void> {
+  if (!plan.value || plan.value.status !== 'draft') {
+    return
   }
+  if (stockMap.value[inventoryItemId]?.status === 'loading') {
+    return
+  }
+  const myViewSeq = viewSeq
+  const myStockSeq = stockSeq
+  stockMap.value = { ...stockMap.value, [inventoryItemId]: { status: 'loading' } }
+  let nextState: StockLookupState
+  try {
+    const item = await inventoryApi.get(inventoryItemId)
+    nextState = { status: 'ok', item }
+  } catch (e) {
+    nextState = toStockLookupErrorState(e)
+  }
+  if (myViewSeq !== viewSeq || myStockSeq !== stockSeq || !plan.value || plan.value.status !== 'draft') {
+    return
+  }
+  stockMap.value = { ...stockMap.value, [inventoryItemId]: nextState }
+  applyStockUnavailability(plan.value, new Set([inventoryItemId]))
 }
 
 function clearDraftWorkingState(planIdToClear?: string): void {
@@ -362,6 +397,9 @@ const blockReason = computed<string>(() => {
   }
   if (hasStockLoading.value) {
     return '正在核对关联库存余量，请稍候…'
+  }
+  if (!hasBindableIngredient.value) {
+    return '当前计划所有用料均未匹配现有库存，暂无法执行扣减确认；可前往采购清单手动添加或先补充库存。'
   }
   if (selectedEntries.value.length === 0) {
     return '至少需要勾选 1 项关联库存的食材用量，才能执行扣减。'
@@ -613,6 +651,9 @@ function goPlanner(): void {
 function goShopping(): void {
   void router?.push({ name: 'shopping' }).catch(() => {})
 }
+function goInventoryCreate(): void {
+  void router?.push({ name: 'ingredient-form' }).catch(() => {})
+}
 </script>
 
 <template>
@@ -716,8 +757,10 @@ function goShopping(): void {
           :draft-rows="draftRows"
           :stock-map="stockMap"
           :short-batch-ids="shortBatchIds"
+          :has-bindable-ingredients="hasBindableIngredient"
           :disabled="confirming"
           @update-row="onUpdateRow"
+          @retry-stock="onRetryStock"
         />
 
         <PlanConfirmSummary
@@ -730,6 +773,7 @@ function goShopping(): void {
           :confirm-result="confirmResult"
           :missing-gap-count="missingGapCount"
           :unquantified-missing-count="unquantifiedMissingCount"
+          :no-bindable-ingredients="!hasBindableIngredient"
           :importing="importing"
           :import-message="importMessage"
           :import-alert-type="importAlertType"
@@ -737,6 +781,7 @@ function goShopping(): void {
           @request-confirm="openConfirmDialog"
           @import-shopping="onImportShopping"
           @go-shopping="goShopping"
+          @go-inventory-create="goInventoryCreate"
         />
       </template>
     </FourState>
@@ -759,7 +804,7 @@ function goShopping(): void {
       <div v-if="aggregatedBatches.some((b) => b.rowCount > 1)" class="confirm-merged">
         <strong>同库存合并扣减：</strong>
         <ul class="confirm-items">
-          <li v-for="b in aggregatedBatches" :key="b.inventoryItemId">
+          <li v-for="b in aggregatedBatches.filter((batch) => batch.rowCount > 1)" :key="b.inventoryItemId">
             {{ b.names.join(' / ') }}：<QuantityText :quantity="b.totalQuantity" :unit="b.unit" />
           </li>
         </ul>

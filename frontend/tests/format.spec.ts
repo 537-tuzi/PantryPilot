@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { daysUntil, expiryStatus, formatQuantity } from '@/utils/format'
 
@@ -39,7 +39,13 @@ describe('expiryStatus', () => {
 })
 
 describe('daysUntil', () => {
-  it('按自然日计算差值', () => {
-    expect(daysUntil('2026-11-18', '2026-11-14')).toBe(4)
+  it('按自然日计算差值且不受负时区偏移影响', () => {
+    vi.stubEnv('TZ', 'America/Los_Angeles')
+    try {
+      expect(daysUntil('2026-11-18', '2026-11-14')).toBe(4)
+      expect(daysUntil('2026-11-18', new Date(2026, 10, 14))).toBe(4)
+    } finally {
+      vi.stubEnv('TZ', 'Asia/Shanghai')
+    }
   })
 })

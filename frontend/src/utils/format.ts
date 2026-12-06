@@ -8,12 +8,23 @@ export function formatQuantity(quantity?: string | number | null, unit?: string 
   return unit ? `${quantity}${unit}` : String(quantity)
 }
 
+const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/
+
+function toUtcMidnightMs(value: string | Date): number {
+  if (typeof value === 'string') {
+    const match = ISO_DATE_RE.exec(value.trim())
+    if (match) {
+      return Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+    }
+  }
+  const parsed = value instanceof Date ? value : new Date(value)
+  return Date.UTC(parsed.getFullYear(), parsed.getMonth(), parsed.getDate())
+}
+
 /** 距离今天的天数（按自然日计算）。 */
 export function daysUntil(target: string | Date, today: string | Date): number {
-  const targetDate = new Date(target)
-  const base = new Date(today)
-  const start = Date.UTC(base.getFullYear(), base.getMonth(), base.getDate())
-  const end = Date.UTC(targetDate.getFullYear(), targetDate.getMonth(), targetDate.getDate())
+  const start = toUtcMidnightMs(today)
+  const end = toUtcMidnightMs(target)
   return Math.round((end - start) / 86400000)
 }
 

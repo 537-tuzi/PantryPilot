@@ -8,7 +8,7 @@ import type {
   MealPlanItemDetail,
   MealPlanStatus,
 } from '@/types/api'
-import { compareDecimal, isPositiveDecimal3, isZeroDecimal3 } from '@/utils/decimal'
+import { isPositiveDecimal3, isZeroDecimal3 } from '@/utils/decimal'
 import { formatQuantityDisplay } from '@/utils/formatDisplay'
 import {
   calculateMissingGap,
@@ -31,13 +31,15 @@ const props = withDefaults(
     draftRows: Record<string, DraftIngredientRow>
     stockMap: Record<string, StockLookupState>
     shortBatchIds: ReadonlySet<string>
+    hasBindableIngredients?: boolean
     disabled?: boolean
   }>(),
-  { disabled: false },
+  { hasBindableIngredients: true, disabled: false },
 )
 
 const emit = defineEmits<{
   'update-row': [ingredientId: string, patch: Partial<DraftIngredientRow>]
+  'retry-stock': [inventoryItemId: string]
 }>()
 
 const snapshot = computed(() => parseRecipeSnapshot(props.item.recipe_snapshot))
@@ -101,7 +103,7 @@ function isHardBlocked(ing: MealPlanIngredientDetail): boolean {
 
 function isZeroStock(ing: MealPlanIngredientDetail): boolean {
   const s = stockOf(ing)
-  return s?.status === 'ok' && s.item.unit === ing.unit && compareDecimal(s.item.quantity, '0') <= 0
+  return s?.status === 'ok' && s.item.unit === ing.unit && !isPositiveDecimal3(s.item.quantity)
 }
 
 function rowValidationError(ing: MealPlanIngredientDetail): string {
@@ -180,7 +182,9 @@ function onQuantityChange(ing: MealPlanIngredientDetail, value: string): void {
                   ? '库存暂无（未定量，需手动补充采购）'
                   : isInvalidRequiredQuantity(ing)
                     ? '库存暂无（需求用量格式异常）'
-                    : '库存暂无（确认后可加入采购清单）'
+                    : hasBindableIngredients
+                      ? '库存暂无（确认后可加入采购清单）'
+                      : '库存暂无（当前计划无关联库存，可前往采购清单手动添加）'
               }}
             </span>
           </div>
@@ -205,12 +209,24 @@ function onQuantityChange(ing: MealPlanIngredientDetail, value: string): void {
               <span v-else-if="stockOf(ing)?.status === 'ok'" class="stock-ok">
                 当前库存：{{ stockDisplay(ing) }}
               </span>
-              <span v-else-if="stockOf(ing)?.status === 'error'" class="muted">库存余量暂未加载</span>
+              <span v-else-if="stockOf(ing)?.status === 'error'" class="stock-error-inline muted">
+                库存余量暂未加载
+                <el-button
+                  link
+                  type="primary"
+                  size="small"
+                  :disabled="disabled"
+                  @click="emit('retry-stock', ing.inventory_item_id!)"
+                >
+                  重试
+                </el-button>
+              </span>
             </div>
 
             <div class="ing-edit-bar">
               <el-checkbox
                 :model-value="rowOf(ing).included"
+                :aria-label="`扣减 ${ing.display_name}`"
                 :disabled="disabled || (isHardBlocked(ing) && !rowOf(ing).included)"
                 @change="onToggle(ing, Boolean($event))"
               >
@@ -218,6 +234,7 @@ function onQuantityChange(ing: MealPlanIngredientDetail, value: string): void {
               </el-checkbox>
               <DecimalInput
                 :model-value="rowOf(ing).actualQuantity"
+                :aria-label="`${ing.display_name} 实际用量`"
                 :disabled="disabled || isHardBlocked(ing) || !rowOf(ing).included"
                 placeholder="实际用量"
                 class="ing-qty-input"
@@ -278,6 +295,8 @@ function onQuantityChange(ing: MealPlanIngredientDetail, value: string): void {
 .dish-name {
   font-size: 16px;
   color: var(--pp-ink);
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 .dish-meta {
   display: flex;
@@ -322,6 +341,13 @@ function onQuantityChange(ing: MealPlanIngredientDetail, value: string): void {
 }
 .ing-name {
   font-weight: 600;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.stock-error-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 .ing-req {
   font-size: 13px;

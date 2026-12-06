@@ -6,6 +6,7 @@ import { ElMessage } from 'element-plus'
 
 import { useAuthStore } from '@/stores/auth'
 import { clearAppError } from '@/utils/appError'
+import { clearAllPlanDraftNotices } from '@/utils/mealPlanSnapshot'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -36,12 +37,19 @@ onMounted(() => {
   }
 })
 
+function onDropdownVisibleChange(visible: boolean): void {
+  if (visible && auth.token && !auth.user) {
+    void auth.fetchMe().catch(() => {})
+  }
+}
+
 function onCommand(command: string): void {
   if (command === 'preferences') {
     void router.push({ name: 'preferences' }).catch(() => {})
   } else if (command === 'logout') {
     auth.logout()
     clearAppError()
+    clearAllPlanDraftNotices()
     void router.replace({ name: 'login' }).catch(() => {})
     ElMessage.success('已退出登录')
   }
@@ -52,7 +60,7 @@ function onCommand(command: string): void {
   <div class="layout">
     <header class="header">
       <span class="brand">食刻管家 PantryPilot</span>
-      <el-dropdown @command="onCommand">
+      <el-dropdown @command="onCommand" @visible-change="onDropdownVisibleChange">
         <button type="button" class="user-trigger" :aria-label="`${auth.user?.username ?? '我的账号'}（账号菜单）`">
           {{ auth.user?.username ?? '我的账号' }}
           <el-icon><ArrowDown /></el-icon>

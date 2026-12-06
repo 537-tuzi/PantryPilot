@@ -23,11 +23,11 @@ export function create(payload: ShoppingItemCreateRequest): Promise<ShoppingItem
 }
 
 export function updateStatus(id: string, status: ShoppingStatus): Promise<ShoppingItem> {
-  return client.patch<ShoppingItem>(`/shopping-items/${id}`, { status }).then((r) => r.data)
+  return client.patch<ShoppingItem>(`/shopping-items/${encodeURIComponent(id)}`, { status }).then((r) => r.data)
 }
 
 export function remove(id: string): Promise<void> {
-  return client.delete(`/shopping-items/${id}`).then(() => undefined)
+  return client.delete(`/shopping-items/${encodeURIComponent(id)}`).then(() => undefined)
 }
 
 export function importFromMealPlan(mealPlanId: string): Promise<ShoppingImportResult> {

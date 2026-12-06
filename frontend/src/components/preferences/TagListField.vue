@@ -12,6 +12,8 @@ const props = withDefaults(
 )
 const emit = defineEmits<{ 'update:modelValue': [value: string[]] }>()
 
+const TAG_DELIMITER_RE = /[,，、]+/
+
 function onChange(tags: string[]): void {
   if (!Array.isArray(tags)) {
     emit('update:modelValue', [])
@@ -22,12 +24,15 @@ function onChange(tags: string[]): void {
     if (typeof raw !== 'string') {
       continue
     }
-    const s = [...raw.trim()].slice(0, props.itemMaxLength).join('')
-    if (s && !cleaned.includes(s)) {
-      cleaned.push(s)
-    }
-    if (cleaned.length >= props.maxItems) {
-      break
+    for (const part of raw.split(TAG_DELIMITER_RE)) {
+      const s = [...part.trim()].slice(0, props.itemMaxLength).join('')
+      if (s && !cleaned.includes(s)) {
+        cleaned.push(s)
+        if (cleaned.length >= props.maxItems) {
+          emit('update:modelValue', cleaned)
+          return
+        }
+      }
     }
   }
   emit('update:modelValue', cleaned)
@@ -39,6 +44,9 @@ function onChange(tags: string[]): void {
     :model-value="modelValue"
     :placeholder="placeholder"
     :disabled="disabled"
+    :save-on-blur="true"
+    :max="maxItems"
+    :delimiter="/[,，、]/"
     @update:model-value="onChange"
   />
 </template>

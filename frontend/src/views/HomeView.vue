@@ -25,6 +25,10 @@ const expiringCards = computed(() =>
   (expiringState.data.value ?? []).filter((i) => i.status === 'expiring').slice(0, 6),
 )
 
+const expiredFallbackCount = computed(() =>
+  summary.value?.expired_count ?? (expiringState.data.value ?? []).filter((i) => i.status === 'expired').length,
+)
+
 onMounted(() => {
   void summaryState.execute()
   void expiringState.execute()
@@ -86,11 +90,14 @@ function goTo(name: string): void {
       </el-button>
       <el-tooltip v-else content="已在个人偏好中关闭 AI 功能" placement="top">
         <span>
-          <el-button disabled>
+          <el-button disabled aria-describedby="home-ai-disabled-hint">
             开始规划
           </el-button>
         </span>
       </el-tooltip>
+      <span v-if="!aiSettings.aiEnabled" id="home-ai-disabled-hint" class="ai-disabled-hint">
+        （AI 已关闭，可在个人偏好中开启）
+      </span>
     </div>
 
     <section class="expiring-section">
@@ -98,16 +105,16 @@ function goTo(name: string): void {
       <div v-if="expiringState.loading.value" class="muted">
         加载中…
       </div>
-      <div v-else-if="expiringState.error.value" class="muted">
-        加载失败
+      <div v-else-if="expiringState.error.value" role="alert" class="muted expiring-error">
+        <span>{{ mapErrorMessage(expiringState.error.value) }}</span>
         <el-button size="small" @click="expiringState.execute()">
           重试
         </el-button>
       </div>
       <div v-else-if="expiringCards.length === 0" class="muted expiring-empty">
         <span>暂无临期食材</span>
-        <template v-if="(summary?.expired_count ?? 0) > 0">
-          <span>（另有 {{ summary!.expired_count }} 项已过期）</span>
+        <template v-if="expiredFallbackCount > 0">
+          <span>（另有 {{ expiredFallbackCount }} 项已过期）</span>
           <el-button link type="primary" size="small" @click="goTo('expiry')">
             前往临期管理处理
           </el-button>
@@ -179,8 +186,19 @@ function goTo(name: string): void {
 .quick-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
   margin-bottom: 24px;
+}
+.ai-disabled-hint {
+  color: var(--pp-muted);
+  font-size: 12px;
+}
+.expiring-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 .quick-actions :deep(.el-button + .el-button) {
   margin-left: 0;
@@ -206,6 +224,8 @@ function goTo(name: string): void {
 }
 .expiring-name {
   font-weight: 600;
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 .muted {
   color: var(--pp-muted);

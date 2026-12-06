@@ -31,18 +31,20 @@ withDefaults(
     confirmResult: MealPlanConfirmResult | null
     missingGapCount: number
     unquantifiedMissingCount?: number
+    noBindableIngredients?: boolean
     importing: boolean
     importMessage: string
     importAlertType?: 'success' | 'info'
     importError: InlineErrorInfo | null
   }>(),
-  { unquantifiedMissingCount: 0, importAlertType: 'success' },
+  { unquantifiedMissingCount: 0, noBindableIngredients: false, importAlertType: 'success' },
 )
 
 const emit = defineEmits<{
   'request-confirm': []
   'import-shopping': []
   'go-shopping': []
+  'go-inventory-create': []
 }>()
 </script>
 
@@ -100,6 +102,14 @@ const emit = defineEmits<{
         >
           确认用量并扣减库存（{{ selectedCount }} 项）
         </el-button>
+        <template v-if="noBindableIngredients">
+          <el-button @click="emit('go-shopping')">
+            前往采购清单
+          </el-button>
+          <el-button @click="emit('go-inventory-create')">
+            新增食材
+          </el-button>
+        </template>
       </div>
     </template>
 
@@ -181,6 +191,10 @@ const emit = defineEmits<{
 .batch-row--exceed {
   border-color: #d93025;
   background: #fff8f8;
+}
+.batch-name {
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 .batch-shared {
   font-size: 12px;
