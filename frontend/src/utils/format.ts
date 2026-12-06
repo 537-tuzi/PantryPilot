@@ -1,4 +1,5 @@
 /** 展示层格式化工具。归属：A 组。 */
+import { daysUntilDatePart } from '@/utils/appToday'
 
 /** 数量与单位必须同时展示（文档/03 §4）。 */
 export function formatQuantity(quantity?: string | number | null, unit?: string | null): string {
@@ -31,7 +32,7 @@ export function daysUntil(target: string | Date, today: string | Date): number {
 /** 临期状态。规则见 文档/02 §7：到期日早于今天为过期；今天至今天+3 天（含）为临期。 */
 export function expiryStatus(
   expiryDate: string | null | undefined,
-  today: string | Date,
+  today: string,
   thresholdDays = 3,
 ): { status: 'normal' | 'expiring' | 'expired'; label: string; daysLeft: number | null } {
   if (!expiryDate) {

@@ -321,8 +321,22 @@ async function onGenerate(event?: Event): Promise<void> {
     ) {
       cachedIdempotency = null
     }
+    // 可重试的失败（超时 / 上游不可用 / 网络断）**不能靠幂等键防重复**：
+    // 服务端只在 `POST /meal-plans/{id}/confirm` 兑现 `Idempotency-Key`，
+    // `POST /ai/meal-plans` 根本不读它。一次超时的请求可能已经建了草稿，
+    // 重试会再建一份 —— 这里如实告知，而不是让用户以为「重试是安全的」。
+    const retryable =
+      err.status === 502 ||
+      err.status === 503 ||
+      err.status === 504 ||
+      err.code === 'AI_PROVIDER_ERROR' ||
+      err.code === 'AI_TIMEOUT' ||
+      err.code === 'NETWORK_ERROR' ||
+      err.status === 0
     generateError.value = {
-      message: mapAiErrorMessage(err),
+      message: retryable
+        ? `${mapAiErrorMessage(err)}。上一次请求可能已经生成了一份计划，重试会再生成一份（当前服务端不支持幂等去重）；重复的只是草稿，不会重复扣减库存。`
+        : mapAiErrorMessage(err),
       requestId: err.requestId || undefined,
     }
   } finally {

@@ -1,0 +1,216 @@
+import { beforeEach, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { createPinia, setActivePinia } from 'pinia'
+
+vi.mock('@/api/mealPlans', () => ({ getDetail: vi.fn(), confirm: vi.fn() }))
+vi.mock('@/api/inventory', () => ({ get: vi.fn() }))
+vi.mock('@/api/shopping', () => ({ importFromMealPlan: vi.fn() }))
+vi.mock('@/api/preferences', () => ({ getPreferences: vi.fn() }))
+
+import * as inventoryApi from '@/api/inventory'
+import * as mealPlansApi from '@/api/mealPlans'
+import * as preferencesApi from '@/api/preferences'
+import PlanConstraintAlert from '@/components/mealPlan/PlanConstraintAlert.vue'
+import type { MealPlanDetail, MealPlanItemDetail, UserPreferences } from '@/types/api'
+import { scanConstraintConflicts } from '@/utils/constraintScan'
+import PlanResultView from '@/views/PlanResultView.vue'
+
+/**
+ * 过敏原兜底扫描的前端回归用例（对应台账 BUG-004 的前端部分）。
+ *
+ * 背景：服务端**没有**做「禁忌冲突 → 拒绝」的业务规则校验 ——
+ * 实测用户把「花生」设为过敏原后，含「花生」的菜品照样建草稿、照样确认扣减。
+ * 前端这一层负责：把冲突摆到确认按钮之前，并要求用户**知情确认**。
+ */
+
+const PLAN_A = '11111111-1111-4111-8111-111111111111'
+const ING_1 = '33333333-3333-4333-8333-333333333331'
+const INV_EGG = '44444444-4444-4444-8444-444444444441'
+
+function prefs(over: Partial<UserPreferences> = {}): UserPreferences {
+  return {
+    dietary_preferences: [],
+    allergens: [],
+    disliked_ingredients: [],
+    default_servings: 2,
+    default_budget: '50.00',
+    default_cooking_minutes: 30,
+    ...over,
+  }
+}
+
+function item(over: Partial<MealPlanItemDetail> = {}): MealPlanItemDetail {
+  return {
+    id: 'item-1',
+    recipe_id: null,
+    recipe_snapshot: { name: '家常小炒', servings: 2, estimated_minutes: 20 },
+    sort_order: 0,
+    recipe: null,
+    ingredients: [
+      {
+        id: ING_1,
+        inventory_item_id: INV_EGG,
+        display_name: '鸡蛋',
+        required_quantity: '2.000',
+        actual_quantity: null,
+        unit: '个',
+        is_missing: false,
+      },
+    ],
+    ...over,
+  }
+}
+
+function plan(items: MealPlanItemDetail[]): MealPlanDetail {
+  return {
+    id: PLAN_A,
+    plan_date: '2026-12-06',
+    title: '本周家常晚餐',
+    request_constraints: {},
+    status: 'draft',
+    ai_provider: 'openai-compatible',
+    confirmed_at: null,
+    created_at: '2026-12-06T00:00:00Z',
+    updated_at: '2026-12-06T00:00:00Z',
+    items,
+  }
+}
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.clearAllMocks()
+})
+
+describe('PlanConstraintAlert', () => {
+  it('过敏原冲突用 error 提示，并点名菜名与关键词', () => {
+    const conflicts = scanConstraintConflicts(
+      plan([item({ recipe_snapshot: { name: '花生拌黄瓜' } })]),
+      prefs({ allergens: ['花生'] }),
+    )
+    const w = mount(PlanConstraintAlert, { props: { conflicts } })
+    const text = w.text()
+    expect(text).toContain('过敏原')
+    expect(text).toContain('花生')
+    expect(text).toContain('花生拌黄瓜')
+    expect(w.find('.el-alert--error').exists()).toBe(true)
+  })
+
+  it('过敏原冲突必须勾选「我已核对」才能继续', async () => {
+    const conflicts = scanConstraintConflicts(
+      plan([item({ recipe_snapshot: { name: '花生拌黄瓜' } })]),
+      prefs({ allergens: ['花生'] }),
+    )
+    const w = mount(PlanConstraintAlert, { props: { conflicts } })
+    const checkbox = w.find('.el-checkbox')
+    expect(checkbox.exists()).toBe(true)
+    await checkbox.find('input').setValue(true)
+    expect(w.emitted('update:acknowledged')).toBeTruthy()
+    expect(w.emitted('update:acknowledged')?.[0]).toEqual([true])
+  })
+
+  it('只有忌口命中时用 warning 提示，不要求确认勾选', () => {
+    const conflicts = scanConstraintConflicts(
+      plan([item({ recipe_snapshot: { name: '香菜拌豆腐' } })]),
+      prefs({ disliked_ingredients: ['香菜'] }),
+    )
+    const w = mount(PlanConstraintAlert, { props: { conflicts } })
+    expect(w.find('.el-alert--warning').exists()).toBe(true)
+    expect(w.find('.el-alert--error').exists()).toBe(false)
+    expect(w.find('.el-checkbox').exists()).toBe(false)
+    expect(w.text()).toContain('忌口')
+  })
+
+  it('没有冲突时不渲染任何提示', () => {
+    const w = mount(PlanConstraintAlert, { props: { conflicts: [] } })
+    expect(w.find('.el-alert').exists()).toBe(false)
+  })
+
+  it('文案不断言成分，只请用户核对', () => {
+    const conflicts = scanConstraintConflicts(
+      plan([item({ recipe_snapshot: { name: '花生拌黄瓜' } })]),
+      prefs({ allergens: ['花生'] }),
+    )
+    const w = mount(PlanConstraintAlert, { props: { conflicts } })
+    expect(w.text()).toContain('不能替你判断真实成分')
+  })
+})
+
+describe('PlanResultView 的过敏原兜底', () => {
+  async function mountView(detail: MealPlanDetail = plan([item()])) {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/plans/:id', name: 'plan-result', component: PlanResultView },
+        { path: '/', name: 'home', component: { template: '<div/>' } },
+        { path: '/planner', name: 'planner', component: { template: '<div/>' } },
+        { path: '/shopping', name: 'shopping', component: { template: '<div/>' } },
+      ],
+    })
+    await router.push({ name: 'plan-result', params: { id: PLAN_A } })
+    await router.isReady()
+    vi.mocked(mealPlansApi.getDetail).mockResolvedValue(detail)
+    vi.mocked(inventoryApi.get).mockResolvedValue({
+      id: INV_EGG,
+      ingredient_id: null,
+      display_name: '鸡蛋',
+      quantity: '6.000',
+      unit: '个',
+      purchase_date: null,
+      expiry_date: null,
+      storage_location: '冷藏',
+      status: 'normal',
+      version: 1,
+      archived_at: null,
+      created_at: '2026-12-01T00:00:00Z',
+      updated_at: '2026-12-01T00:00:00Z',
+    })
+    const w = mount(PlanResultView, { global: { plugins: [router] } })
+    await flushPromises()
+    return { w }
+  }
+
+  it('存在过敏原冲突时，确认按钮被拦住并说明原因', async () => {
+    vi.mocked(preferencesApi.getPreferences).mockResolvedValue(prefs({ allergens: ['花生'] }))
+    const { w } = await mountView(plan([item({ recipe_snapshot: { name: '花生拌黄瓜' } })]))
+    await flushPromises()
+    expect(w.text()).toContain('过敏原')
+    expect(w.text()).toContain('请先核对成分并勾选确认')
+  })
+
+  it('勾选确认后阻断原因消失', async () => {
+    vi.mocked(preferencesApi.getPreferences).mockResolvedValue(prefs({ allergens: ['花生'] }))
+    const { w } = await mountView(plan([item({ recipe_snapshot: { name: '花生拌黄瓜' } })]))
+    await flushPromises()
+    const checkbox = w.find('.el-checkbox input')
+    expect(checkbox.exists()).toBe(true)
+    await checkbox.setValue(true)
+    await flushPromises()
+    expect(w.text()).not.toContain('请先核对成分并勾选确认')
+  })
+
+  it('偏好读不到（非首设态）时如实说明「没有做过敏原核对」', async () => {
+    vi.mocked(preferencesApi.getPreferences).mockRejectedValue({
+      code: 'INTERNAL_ERROR',
+      message: 'boom',
+      requestId: 'r-1',
+      status: 500,
+    })
+    const { w } = await mountView()
+    await flushPromises()
+    expect(w.text()).toContain('没有做过敏原核对')
+  })
+
+  it('偏好未设置（首设态 404）不算错误，不显示告警', async () => {
+    vi.mocked(preferencesApi.getPreferences).mockRejectedValue({
+      code: 'RESOURCE_NOT_FOUND',
+      message: 'not found',
+      requestId: '',
+      status: 404,
+    })
+    const { w } = await mountView()
+    await flushPromises()
+    expect(w.text()).not.toContain('没有做过敏原核对')
+    expect(w.text()).not.toContain('过敏原')
+  })
+})

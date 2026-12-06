@@ -6,9 +6,12 @@ import { createPinia, setActivePinia } from 'pinia'
 vi.mock('@/api/mealPlans', () => ({ getDetail: vi.fn(), confirm: vi.fn() }))
 vi.mock('@/api/inventory', () => ({ get: vi.fn() }))
 vi.mock('@/api/shopping', () => ({ importFromMealPlan: vi.fn() }))
+// 计划详情页会读用户偏好做过敏原兜底扫描（BUG-004）；不 mock 会真的发网络请求。
+vi.mock('@/api/preferences', () => ({ getPreferences: vi.fn() }))
 
 import * as inventoryApi from '@/api/inventory'
 import * as mealPlansApi from '@/api/mealPlans'
+import * as preferencesApi from '@/api/preferences'
 import * as shoppingApi from '@/api/shopping'
 import ShoppingItemRow from '@/components/shopping/ShoppingItemRow.vue'
 import type { InventoryItem, MealPlanConfirmResult, MealPlanDetail, ShoppingItem } from '@/types/api'
@@ -134,6 +137,13 @@ beforeEach(() => {
   setActivePinia(createPinia())
   vi.clearAllMocks()
   vi.mocked(inventoryApi.get).mockResolvedValue(stockItem())
+  // 默认「首设态」：偏好未设置 = 没有过敏原约束
+  vi.mocked(preferencesApi.getPreferences).mockRejectedValue({
+    code: 'RESOURCE_NOT_FOUND',
+    message: 'not found',
+    requestId: '',
+    status: 404,
+  })
 })
 
 it('工具函数：安全解析快照与约束、1:1 幂等指纹、4 种导入文案', () => {

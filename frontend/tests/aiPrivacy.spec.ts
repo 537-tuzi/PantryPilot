@@ -1,6 +1,16 @@
-import { beforeEach, expect, it } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
+
+// 计划详情页会读用户偏好做过敏原兜底扫描；不 mock 会真的发网络请求。
+vi.mock('@/api/preferences', () => ({
+  getPreferences: vi.fn().mockRejectedValue({
+    code: 'RESOURCE_NOT_FOUND',
+    message: 'not found',
+    requestId: '',
+    status: 404,
+  }),
+}))
 
 import AiPrivacyNotice from '@/components/AiPrivacyNotice.vue'
 import { AI_ENABLED_STORAGE_KEY, isAiEnabled, useAiSettingsStore } from '@/stores/aiSettings'

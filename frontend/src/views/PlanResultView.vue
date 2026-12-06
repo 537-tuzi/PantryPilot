@@ -1,17 +1,19 @@
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteUpdate, routeLocationKey, routerKey } from 'vue-router'
 import { ElMessage } from 'element-plus'
 
 import type { NormalizedError } from '@/api/client'
 import * as inventoryApi from '@/api/inventory'
 import * as mealPlansApi from '@/api/mealPlans'
+import * as preferencesApi from '@/api/preferences'
 import * as shoppingApi from '@/api/shopping'
 import AiPrivacyNotice from '@/components/AiPrivacyNotice.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import FourState from '@/components/FourState.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import QuantityText from '@/components/QuantityText.vue'
+import PlanConstraintAlert from '@/components/mealPlan/PlanConstraintAlert.vue'
 import PlanConfirmSummary from '@/components/mealPlan/PlanConfirmSummary.vue'
 import type { AggregatedBatch, InlineErrorInfo } from '@/components/mealPlan/PlanConfirmSummary.vue'
 import PlanDishCard from '@/components/mealPlan/PlanDishCard.vue'
@@ -24,8 +26,10 @@ import type {
   MealPlanConfirmResult,
   MealPlanDetail,
   MealPlanIngredientDetail,
+  UserPreferences,
 } from '@/types/api'
 import { compareDecimal, isPositiveDecimal3, sumDecimals } from '@/utils/decimal'
+import { hasAllergenConflict, scanConstraintConflicts } from '@/utils/constraintScan'
 import { mapErrorMessage } from '@/utils/errorMap'
 import {
   buildConfirmFingerprint,
@@ -55,6 +59,31 @@ const hasValidPlanId = computed(() => isValidUuid(planId.value))
 
 const detailState = useAsyncState<MealPlanDetail>(() => mealPlansApi.getDetail(planId.value))
 const plan = computed(() => detailState.data.value)
+
+// ── 用户偏好（过敏原 / 忌口）────────────────────────────────────────────
+// 服务端**没有**做「禁忌冲突 → 拒绝」的业务规则校验（台账 BUG-004）：
+// 模型返回含过敏原的菜品时，服务端照常建草稿、照常确认扣减。
+// 这里读用户偏好做前端兜底扫描，把冲突摆到确认按钮之前，
+// 让「用户确认」变成*知情的*确认。
+const prefs = ref<UserPreferences | null>(null)
+const prefsUnavailable = ref(false)
+const constraintAcknowledged = ref(false)
+
+async function loadPreferences(): Promise<void> {
+  prefsUnavailable.value = false
+  try {
+    prefs.value = await preferencesApi.getPreferences()
+  } catch (e) {
+    const err = e as NormalizedError
+    // 首设态（404）不是错误：没有偏好就没有约束。
+    // 其他错误要如实告知「没能核对」，不能静默当作无冲突。
+    prefs.value = null
+    prefsUnavailable.value = err.code !== 'RESOURCE_NOT_FOUND'
+  }
+}
+
+const constraintConflicts = computed(() => scanConstraintConflicts(plan.value, prefs.value))
+const hasAllergen = computed(() => hasAllergenConflict(constraintConflicts.value))
 
 const draftRows = ref<Record<string, DraftIngredientRow>>({})
 const baselineRows = ref<Record<string, DraftIngredientRow>>({})
@@ -265,6 +294,7 @@ function resetAllState(): void {
   importAlertType.value = 'success'
   importError.value = null
   cachedIdempotency = null
+  constraintAcknowledged.value = false
 }
 
 async function loadPlan(): Promise<void> {
@@ -295,6 +325,11 @@ watch(
   },
   { immediate: true },
 )
+
+// 偏好与计划无关，取一次即可；失败时如实提示「没能核对过敏原」。
+onMounted(() => {
+  void loadPreferences()
+})
 
 function onUpdateRow(ingredientId: string, patch: Partial<DraftIngredientRow>): void {
   const current = draftRows.value[ingredientId]
@@ -394,6 +429,10 @@ const blockReason = computed<string>(() => {
   }
   if (!plan.value.ai_provider || !plan.value.ai_provider.trim()) {
     return '该计划信息不完整，暂无法确认扣减，请重新生成计划。'
+  }
+  // 过敏原冲突是安全项：必须先在上方核对成分并勾选确认，才能继续扣减。
+  if (hasAllergen.value && !constraintAcknowledged.value) {
+    return '计划中出现了你设置的过敏原，请先核对成分并勾选确认后再执行扣减。'
   }
   if (hasStockLoading.value) {
     return '正在核对关联库存余量，请稍候…'
@@ -748,6 +787,21 @@ function goInventoryCreate(): void {
             {{ c.label }}：{{ c.value }}
           </span>
         </div>
+
+        <el-alert
+          v-if="prefsUnavailable && plan.status === 'draft'"
+          type="warning"
+          :closable="false"
+          title="未能读取你的个人偏好，本次没有做过敏原核对，请自行确认菜品成分。"
+          class="plan-banner"
+        />
+
+        <PlanConstraintAlert
+          v-if="plan.status === 'draft'"
+          :conflicts="constraintConflicts"
+          :acknowledged="constraintAcknowledged"
+          @update:acknowledged="constraintAcknowledged = $event"
+        />
 
         <PlanDishCard
           v-for="item in plan.items"
