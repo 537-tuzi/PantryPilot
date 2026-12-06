@@ -162,45 +162,13 @@ export interface MealPlanDraftResponse {
   id: string
   plan_date: string
   title: string
-  status: MealPlanStatus
+  /** 恒为 'draft'（后端 schemas/ai.py 的 Literal["draft"]）—— 该端点只建草稿。 */
+  status: 'draft'
   ai_provider: string
   warnings: string[]
   constraint_notes: string[]
   requires_confirmation: boolean
   expires_at: string | null
-}
-
-/** AI 缺失食材（ai/contracts.py:55-60）。 */
-export interface AiMissingIngredient {
-  name: string
-  quantity: string | null
-  unit: string | null
-}
-
-/** AI 候选菜谱用料（ai/contracts.py:36-42）。 */
-export interface AiRecipeIngredient {
-  name: string
-  quantity: string | null
-  unit: string | null
-  optional: boolean
-}
-
-/** AI 候选菜谱（ai/contracts.py:45-52）。 */
-export interface AiRecipeCandidate {
-  name: string
-  servings: number
-  estimated_minutes: number
-  ingredients: AiRecipeIngredient[]
-  steps: string[]
-}
-
-/** AI 膳食计划草稿（ai/contracts.py:63-70）。无 id。 */
-export interface AiMealPlanDraft {
-  title: string
-  recipes: AiRecipeCandidate[]
-  missing_items: AiMissingIngredient[]
-  constraint_notes: string[]
-  warnings: string[]
 }
 
 /** 持久化菜谱（RecipeResponse，schemas/meal_plan.py:88-99）。无 steps/ingredients。 */
