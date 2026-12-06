@@ -32,7 +32,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 库存 PATCH 必带 `expected_version`（乐观锁，409→refetch 保留输入不自动重发）；任何有效变更必带方向正确的 `reason`（add>0/consume<0/adjust）；编辑**按值 diff 省略未改键**；unit 创建后不可改。耗尽=PATCH quantity 0（条目保留）vs 删除=DELETE 软归档（隐藏、幂等）。
 - `/inventory/expiring` 是**裸数组无分页**，含过期项、排除 archived+qty0。`/dashboard/summary` 只给计数（过滤 qty>0），与 `/inventory` 列表 total（不过滤 qty）口径不同（FR-010 跳转须修正）。
 - 偏好 GET 404=首次设置态（非错误）；PUT 全量替换 upsert（首次也 200），**漏传列表=静默清空 → 永远六字段整表提交**。
-- 采购 DELETE 是**硬删除非幂等**（vs 库存软归档幂等）；status 含 `cancelled`；勾选只改状态不自动入库/下单。
+- 采购 DELETE 是**软删除**（置 `status='cancelled'`）**且幂等**（已取消再删直接返回、不报错）；status 含 `cancelled`；勾选只改状态不自动入库/下单。**采购条目一旦取消就再也删不掉**，`seed.py` 也不清采购数据 → 演示/测试账号会累积「已取消」行，录制前需手工清。
 - confirm（Sprint 3）需头 `Idempotency-Key`(UUID) + 行级 `meal_plan_ingredient_id`（ADR-0002，05 §7 示例缺此字段是 P0 文档错误）。
 
 ## 5. 运行与协作
@@ -131,7 +131,7 @@ FastAPI 路由 (app/api/v1/endpoints/*.py)     —— 薄：取 current_user.id�
 - 客户端 PATCH 必须回传 `expected_version`（`ge=1`，必填）。
 - 更新用一条条件 UPDATE：`UPDATE ... SET version = expected_version + 1 WHERE id=? AND user_id=? AND version = expected_version`；`rowcount == 0` → **409 `STATE_CONFLICT`**。前端的 `version` 预检查只是快路径，**rowcount 才是权威判定**。
 - 计划确认扣减走 `SELECT ... FOR UPDATE` 行锁；**多个批次按 `inventory_item_id` 升序依次加锁**（`sorted(totals, key=str)`）——这是防死锁约定，别改顺序。
-- 删除库存是**软删除**（置 `archived_at`），**流水必须保留**；重复归档幂等且保留首次时间戳。采购清单则是**硬删除**。
+- 删除库存是**软删除**（置 `archived_at`），**流水必须保留**；重复归档幂等且保留首次时间戳。采购清单的删除也是**软删除**（置 `status='cancelled'`），同样幂等 —— 且**没有硬删除路径**，取消后不可再删。
 
 ### 幂等（`POST /api/v1/meal-plans/{id}/confirm`）
 
