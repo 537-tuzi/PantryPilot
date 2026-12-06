@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { daysUntil, expiryStatus, formatQuantity } from '@/utils/format'
 
@@ -39,14 +39,8 @@ describe('expiryStatus', () => {
 })
 
 describe('daysUntil', () => {
-  it('按自然日计算差值且不受负时区偏移影响', () => {
-    vi.stubEnv('TZ', 'America/Los_Angeles')
-    try {
-      expect(daysUntil('2026-11-18', '2026-11-14')).toBe(4)
-      expect(daysUntil('2026-11-18', new Date(2026, 10, 14))).toBe(4)
-    } finally {
-      vi.stubEnv('TZ', 'Asia/Shanghai')
-    }
+  it('按自然日计算差值', () => {
+    expect(daysUntil('2026-11-18', '2026-11-14')).toBe(4)
   })
 })
 
@@ -74,7 +68,6 @@ describe('daysUntil 的时区无关性（ADR-0001）', () => {
       expect(expiryStatus('2026-11-18', '2026-11-14').status, `TZ=${tz}`).toBe('normal')
     }
   })
-})
 
   it('只按字面日历日相减，不做任何时区换算', () => {
     // 2026-02-28 与 2026-03-01 跨月；2028 是闰年，2028-03-01 减 2028-02-29 = 1 天。
@@ -82,3 +75,4 @@ describe('daysUntil 的时区无关性（ADR-0001）', () => {
     expect(daysUntil('2028-03-01', '2028-02-29')).toBe(1)
     expect(daysUntil('2026-12-31', '2026-01-01')).toBe(364)
   })
+})

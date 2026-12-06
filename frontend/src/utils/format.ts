@@ -9,24 +9,22 @@ export function formatQuantity(quantity?: string | number | null, unit?: string 
   return unit ? `${quantity}${unit}` : String(quantity)
 }
 
-const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/
-
-function toUtcMidnightMs(value: string | Date): number {
-  if (typeof value === 'string') {
-    const match = ISO_DATE_RE.exec(value.trim())
-    if (match) {
-      return Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
-    }
-  }
-  const parsed = value instanceof Date ? value : new Date(value)
-  return Date.UTC(parsed.getFullYear(), parsed.getMonth(), parsed.getDate())
-}
-
-/** 距离今天的天数（按自然日计算）。 */
-export function daysUntil(target: string | Date, today: string | Date): number {
-  const start = toUtcMidnightMs(today)
-  const end = toUtcMidnightMs(target)
-  return Math.round((end - start) / 86400000)
+/**
+ * 距离今天的天数（按自然日计算）。
+ *
+ * 只接受**日历日期字符串**（"YYYY-MM-DD"），委托给 `appToday.daysUntilDatePart`
+ * —— 纯日期部件差值，与浏览器时区无关。
+ *
+ * ⚠️ 刻意**不接受 `Date` 对象**：Date 的「日历日」取决于时区，
+ * 而 `new Date()` 又是浏览器本地时钟 —— 正是 ADR-0001 禁止的形态
+ * （`getFullYear()/getMonth()/getDate()` 在负时区会退到前一天）。
+ * 「今天」应当由 `appToday()`（应用时区 Asia/Shanghai）给出。
+ *
+ * 本文件当前只被 `tests/format.spec.ts` 引用；活跃代码请直接用
+ * `appToday.ts` 的 `daysUntilDatePart` / `expiryDayLabel`。
+ */
+export function daysUntil(target: string, today: string): number {
+  return daysUntilDatePart(target, today)
 }
 
 /** 临期状态。规则见 文档/02 §7：到期日早于今天为过期；今天至今天+3 天（含）为临期。 */
