@@ -100,4 +100,9 @@ defineExpose({ form, onSubmit, error })
 .shopping-add-error {
   width: 100%;
 }
+@media (max-width: 640px) {
+  .shopping-add :deep(.el-form-item) {
+    flex: 1 1 100%;
+  }
+}
 </style>

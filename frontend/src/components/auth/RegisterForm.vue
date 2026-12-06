@@ -140,7 +140,7 @@ defineExpose({ form, onSubmit, validationError })
   flex-wrap: wrap;
   gap: 8px;
   font-size: 12px;
-  color: #64748b;
+  color: var(--pp-muted);
 }
 .pwd-checklist li.ok {
   color: #1e6f30;

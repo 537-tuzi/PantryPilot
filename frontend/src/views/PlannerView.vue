@@ -562,7 +562,7 @@ function goCreatedPlan(): void {
   margin-bottom: 12px;
 }
 .muted {
-  color: #64748b;
+  color: var(--pp-muted);
   font-size: 12px;
 }
 @media (max-width: 960px) {

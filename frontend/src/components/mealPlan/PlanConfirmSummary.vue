@@ -200,7 +200,7 @@ const emit = defineEmits<{
 .deducted-note {
   margin-bottom: 12px;
   font-size: 13px;
-  color: #2b8a3e;
+  color: #1e6f30;
 }
 .summary-alert {
   margin-top: 12px;
@@ -212,8 +212,11 @@ const emit = defineEmits<{
   gap: 8px;
   margin-top: 12px;
 }
+.summary-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
 .muted {
-  color: #64748b;
+  color: var(--pp-muted);
   font-size: 13px;
 }
 </style>

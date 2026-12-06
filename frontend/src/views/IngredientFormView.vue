@@ -58,6 +58,7 @@ const dirty = ref(false)
 
 let loadSeq = 0
 let submitSeq = 0
+let confirmSeq = 0
 let unmounted = false
 let syncingForm = false
 
@@ -65,6 +66,7 @@ onBeforeUnmount(() => {
   unmounted = true
   loadSeq += 1
   submitSeq += 1
+  confirmSeq += 1
 })
 
 useUnsavedGuard(dirty)
@@ -115,7 +117,9 @@ async function syncFormFromItem(it: InventoryItem | null, expectedLoadSeq?: numb
 async function loadItem(): Promise<void> {
   const mySeq = ++loadSeq
   submitSeq += 1
+  confirmSeq += 1
   submitting.value = false
+  confirmingDate.value = false
   loadError.value = null
   conflict.value = ''
   conflictServerItem.value = null
@@ -302,14 +306,17 @@ async function onSubmit(event?: Event): Promise<void> {
 
   const loadSeqAtStart = loadSeq
   if (form.purchase_date && form.expiry_date && form.expiry_date < form.purchase_date) {
+    const myConfirmSeq = ++confirmSeq
     confirmingDate.value = true
     let ok = false
     try {
       ok = await useConfirm({ title: '日期确认', message: '到期日早于购买日，确认保存？', type: 'warning' })
     } finally {
-      confirmingDate.value = false
+      if (!unmounted && myConfirmSeq === confirmSeq) {
+        confirmingDate.value = false
+      }
     }
-    if (!ok || unmounted || loadSeqAtStart !== loadSeq) {
+    if (!ok || unmounted || loadSeqAtStart !== loadSeq || myConfirmSeq !== confirmSeq) {
       return
     }
   }
@@ -333,7 +340,7 @@ async function onSubmit(event?: Event): Promise<void> {
       ElMessage.success('已保存')
       dirty.value = false
       goInventory()
-    } else {
+    } else if (!editMode) {
       await inventoryApi.create({
         display_name: name,
         quantity: form.quantity,
@@ -498,7 +505,7 @@ defineExpose({ form, onSubmit, dirty, validationError, loadItem, conflict, apply
   color: var(--pp-navy);
 }
 .hint {
-  color: #64748b;
+  color: var(--pp-muted);
   font-size: 12px;
   margin-left: 8px;
 }
@@ -520,6 +527,10 @@ defineExpose({ form, onSubmit, dirty, validationError, loadItem, conflict, apply
 }
 .form-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
+}
+.form-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 </style>

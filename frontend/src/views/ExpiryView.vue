@@ -65,6 +65,10 @@ function daysLabel(item: InventoryItem): string {
   return expiryDayLabel(item.expiry_date, today.value)
 }
 
+function isDepleted(item: InventoryItem): boolean {
+  return typeof item.quantity !== 'string' || compareDecimal(item.quantity, '0') <= 0
+}
+
 function viewInventory(item: InventoryItem): void {
   void router.push({ name: 'inventory', query: { name: item.display_name } }).catch(() => {})
 }
@@ -150,7 +154,7 @@ function goPlanner(): void {
           <span>{{ daysLabel(item) }}</span>
           <StatusTag :status="item.status" />
           <span class="expiry-actions">
-            <el-button size="small" :disabled="loading || compareDecimal(item.quantity, '0') <= 0" @click="onConsume(item)">
+            <el-button size="small" :disabled="loading || isDepleted(item)" @click="onConsume(item)">
               耗尽
             </el-button>
             <el-button size="small" @click="viewInventory(item)">
@@ -172,7 +176,7 @@ function goPlanner(): void {
 <style scoped>
 .expiry-summary {
   margin-bottom: 12px;
-  color: #64748b;
+  color: var(--pp-muted);
   font-size: 13px;
 }
 .expiry-truncated {
@@ -182,6 +186,9 @@ function goPlanner(): void {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+.truncated-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 .expiry-list {
   display: flex;
@@ -208,11 +215,19 @@ function goPlanner(): void {
 }
 .expiry-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
+}
+.expiry-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 @media (max-width: 960px) {
   .expiry-row {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .expiry-row > :not(.expiry-name):not(.expiry-actions) {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .expiry-actions {
     grid-column: 1 / -1;

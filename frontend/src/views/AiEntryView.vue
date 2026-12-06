@@ -623,6 +623,9 @@ function goPreferences(): void {
   gap: 8px;
   margin-bottom: 12px;
 }
+.example-row :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
 .input-actions,
 .fallback-actions,
 .batch-actions,
@@ -631,6 +634,12 @@ function goPreferences(): void {
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 8px;
+}
+.input-actions :deep(.el-button + .el-button),
+.fallback-actions :deep(.el-button + .el-button),
+.batch-actions :deep(.el-button + .el-button),
+.empty-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 .section-alert {
   margin-top: 12px;
@@ -658,7 +667,7 @@ function goPreferences(): void {
   font-size: 12px;
 }
 .muted {
-  color: #64748b;
+  color: var(--pp-muted);
   font-size: 12px;
 }
 </style>

@@ -248,4 +248,7 @@ function onRetry(): void {
   justify-content: center;
   gap: 8px;
 }
+.empty-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
 </style>

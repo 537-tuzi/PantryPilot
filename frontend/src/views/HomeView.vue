@@ -33,6 +33,10 @@ onMounted(() => {
 function daysLabel(item: InventoryItem): string {
   return expiryDayLabel(item.expiry_date, today.value)
 }
+
+function goTo(name: string): void {
+  void router.push({ name }).catch(() => {})
+}
 </script>
 
 <template>
@@ -42,6 +46,7 @@ function daysLabel(item: InventoryItem): string {
     <el-alert
       v-if="summaryState.error.value"
       type="error"
+      role="alert"
       :title="mapErrorMessage(summaryState.error.value)"
       :closable="false"
       class="summary-error"
@@ -51,32 +56,32 @@ function daysLabel(item: InventoryItem): string {
       </el-button>
     </el-alert>
     <div class="stat-cards">
-      <div class="stat-card" @click="router.push({ name: 'inventory' })">
+      <button type="button" class="stat-card" @click="goTo('inventory')">
         <span class="stat-label">当前在库</span>
         <strong class="stat-value">{{ summary?.inventory_count ?? '—' }}</strong>
         <span class="stat-hint">不含已用完的食材</span>
-      </div>
-      <div class="stat-card" @click="router.push({ name: 'expiry' })">
+      </button>
+      <button type="button" class="stat-card" @click="goTo('expiry')">
         <span class="stat-label">临期</span>
         <strong class="stat-value">{{ summary?.expiring_count ?? '—' }}</strong>
-      </div>
-      <div class="stat-card" @click="router.push({ name: 'expiry' })">
+      </button>
+      <button type="button" class="stat-card" @click="goTo('expiry')">
         <span class="stat-label">过期</span>
         <strong class="stat-value">{{ summary?.expired_count ?? '—' }}</strong>
-      </div>
+      </button>
     </div>
     <p v-if="summary" class="stat-date">
       统计日期 {{ summary.statistics_date }}
     </p>
 
     <div class="quick-actions">
-      <el-button type="primary" @click="router.push({ name: 'ingredient-form' })">
+      <el-button type="primary" @click="goTo('ingredient-form')">
         新增食材
       </el-button>
-      <el-button @click="router.push({ name: 'expiry' })">
+      <el-button @click="goTo('expiry')">
         查看临期
       </el-button>
-      <el-button v-if="aiSettings.aiEnabled" @click="router.push({ name: 'planner' })">
+      <el-button v-if="aiSettings.aiEnabled" @click="goTo('planner')">
         开始规划
       </el-button>
       <el-tooltip v-else content="已在个人偏好中关闭 AI 功能" placement="top">
@@ -103,7 +108,7 @@ function daysLabel(item: InventoryItem): string {
         <span>暂无临期食材</span>
         <template v-if="(summary?.expired_count ?? 0) > 0">
           <span>（另有 {{ summary!.expired_count }} 项已过期）</span>
-          <el-button link type="primary" size="small" @click="router.push({ name: 'expiry' })">
+          <el-button link type="primary" size="small" @click="goTo('expiry')">
             前往临期管理处理
           </el-button>
         </template>
@@ -117,7 +122,7 @@ function daysLabel(item: InventoryItem): string {
             <StatusTag :status="item.status" />
           </div>
         </div>
-        <el-button size="small" @click="router.push({ name: 'expiry' })">
+        <el-button size="small" @click="goTo('expiry')">
           查看全部
         </el-button>
       </div>
@@ -146,9 +151,16 @@ function daysLabel(item: InventoryItem): string {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+}
+.stat-card:hover {
+  border-color: var(--pp-navy);
 }
 .stat-label {
-  color: #64748b;
+  color: var(--pp-muted);
   font-size: 13px;
 }
 .stat-value {
@@ -156,11 +168,11 @@ function daysLabel(item: InventoryItem): string {
   color: var(--pp-navy);
 }
 .stat-hint {
-  color: #94a3b8;
+  color: var(--pp-muted);
   font-size: 11px;
 }
 .stat-date {
-  color: #64748b;
+  color: var(--pp-muted);
   font-size: 12px;
   margin: 0 0 16px;
 }
@@ -170,13 +182,16 @@ function daysLabel(item: InventoryItem): string {
   gap: 8px;
   margin-bottom: 24px;
 }
+.quick-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
 .expiring-section h2 {
   font-size: 16px;
   color: var(--pp-ink);
 }
 .expiring-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
   gap: 12px;
   margin-bottom: 12px;
 }
@@ -193,7 +208,7 @@ function daysLabel(item: InventoryItem): string {
   font-weight: 600;
 }
 .muted {
-  color: #64748b;
+  color: var(--pp-muted);
 }
 .expiring-empty {
   display: flex;

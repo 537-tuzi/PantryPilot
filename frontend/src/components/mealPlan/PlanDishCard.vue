@@ -294,7 +294,7 @@ function onQuantityChange(ing: MealPlanIngredientDetail, value: string): void {
 .dish-desc {
   margin: 6px 0 0;
   font-size: 13px;
-  color: #64748b;
+  color: var(--pp-muted);
 }
 .ing-list {
   display: flex;
@@ -373,7 +373,7 @@ function onQuantityChange(ing: MealPlanIngredientDetail, value: string): void {
 }
 .tag--muted {
   background: #f1f5f9;
-  color: #64748b;
+  color: var(--pp-muted);
 }
 .tag--warn {
   background: #fff1d8;
@@ -401,7 +401,7 @@ function onQuantityChange(ing: MealPlanIngredientDetail, value: string): void {
   color: #334155;
 }
 .muted {
-  color: #64748b;
+  color: var(--pp-muted);
   font-size: 12px;
 }
 </style>

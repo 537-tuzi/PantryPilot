@@ -148,10 +148,26 @@ function onArchived(value: string | number | boolean): void {
   gap: 8px;
   flex-wrap: nowrap;
 }
+.toolbar-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
 .toolbar-search {
   width: 200px;
 }
 .toolbar-select {
   width: 130px;
+}
+@media (max-width: 640px) {
+  .toolbar-search {
+    width: 100%;
+  }
+  .toolbar-select {
+    flex: 1 1 calc(50% - 4px);
+    width: auto;
+  }
+  .toolbar-actions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
 }
 </style>

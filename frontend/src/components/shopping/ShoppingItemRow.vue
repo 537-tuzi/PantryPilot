@@ -105,7 +105,7 @@ function goSourcePlan(): void {
 }
 .shop-name.done {
   text-decoration: line-through;
-  color: #94a3b8;
+  color: var(--pp-muted);
 }
 .shop-source {
   font-size: 12px;
@@ -148,11 +148,11 @@ function goSourcePlan(): void {
 }
 .shop-status--purchased {
   background: #e8f5e9;
-  color: #2b8a3e;
+  color: #1e6f30;
 }
 .shop-status--cancelled {
   background: #f1f5f9;
-  color: #64748b;
+  color: var(--pp-muted);
 }
 .shop-actions {
   display: flex;

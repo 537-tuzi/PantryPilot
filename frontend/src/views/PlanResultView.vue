@@ -826,7 +826,7 @@ function goShopping(): void {
 }
 .plan-status--confirmed {
   background: #e8f5e9;
-  color: #2b8a3e;
+  color: #1e6f30;
 }
 .constraint-chips {
   display: flex;

@@ -118,3 +118,25 @@ it('过期卡跳 expiry', async () => {
   await flushPromises()
   expect(router.currentRoute.value.name).toBe('expiry')
 })
+
+it('首页统计卡使用语义化 button（键盘可达）且各卡跳转正确路由', async () => {
+  vi.mocked(dash.summary).mockResolvedValue(summary)
+  vi.mocked(inv.expiring).mockResolvedValue([])
+  const { w, router } = await mountHome()
+
+  const cards = w.findAll('.stat-card')
+  expect(cards).toHaveLength(3)
+  for (const c of cards) {
+    expect(c.element.tagName).toBe('BUTTON')
+    expect(c.attributes('type')).toBe('button')
+  }
+
+  await cards[0].trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.name).toBe('inventory')
+
+  await cards[1].trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.name).toBe('expiry')
+  w.unmount()
+})

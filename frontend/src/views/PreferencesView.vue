@@ -215,6 +215,9 @@ async function onSave(event?: Event): Promise<void> {
     baseline.value = resp
     firstRun.value = false
     await applyFormValues(() => applyBaseline(resp), loadSeqAtStart)
+    if (unmounted || loadSeqAtStart !== loadSeq) {
+      return
+    }
     ElMessage.success('偏好已保存')
   } catch (e) {
     if (unmounted || loadSeqAtStart !== loadSeq) {
@@ -363,7 +366,7 @@ defineExpose({ form, onSave, onReset, load, firstRun, baseline, dirty, saveError
 .ai-switch-desc {
   margin: 4px 0 0;
   font-size: 12px;
-  color: #64748b;
+  color: var(--pp-muted);
   line-height: 1.6;
 }
 .pref-form {
@@ -375,6 +378,10 @@ defineExpose({ form, onSave, onReset, load, firstRun, baseline, dirty, saveError
 }
 .pref-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
+}
+.pref-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 </style>

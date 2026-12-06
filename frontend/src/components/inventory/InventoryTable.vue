@@ -64,7 +64,7 @@ function isDepleted(item: InventoryItem): boolean {
 }
 .inv-row--archived {
   background: #f8fafc;
-  color: #64748b;
+  color: var(--pp-muted);
 }
 .archived-badge {
   display: inline-block;
@@ -95,11 +95,19 @@ function isDepleted(item: InventoryItem): boolean {
 }
 .inv-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
+}
+.inv-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 @media (max-width: 960px) {
   .inv-row {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .inv-qty {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .inv-actions {
     grid-column: 1 / -1;
