@@ -115,14 +115,16 @@ it('跨标签页 StorageEvent 清空/切换 TOKEN_KEY 时同步状态并通知�
   window.dispatchEvent(new StorageEvent('storage', { key: TOKEN_KEY, oldValue: 'tok-1', newValue: null }))
   expect(store.token).toBe('')
   expect(store.user).toBeNull()
-  expect(onExternal).toHaveBeenCalledWith(true)
+  // 登出：loggedOut=true，userChanged=true（页面要回到登录态）
+  expect(onExternal).toHaveBeenCalledWith(true, true)
 
   // 2) 他标签切换为另一账户令牌
   vi.mocked(usersApi.getMe).mockResolvedValueOnce({ id: 'u2', username: 'u2', email: 'u2@x.com', is_active: true })
   localStorage.setItem(TOKEN_KEY, 'tok-2')
   window.dispatchEvent(new StorageEvent('storage', { key: TOKEN_KEY, oldValue: null, newValue: 'tok-2' }))
   await vi.waitFor(() => expect(store.user?.id).toBe('u2'))
-  expect(onExternal).toHaveBeenLastCalledWith(false)
+  // 换成了另一个账号（u1 → u2）→ userChanged=true，页面需要刷新
+  expect(onExternal).toHaveBeenLastCalledWith(false, true)
 
   // 3) 隐私模式 localStorage.setItem 抛错时不崩溃，内存令牌仍可读写
   const setSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {

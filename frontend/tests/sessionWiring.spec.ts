@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { createPinia, setActivePinia } from 'pinia'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
 vi.mock('@/api/users', () => ({ getMe: vi.fn() }))
 
@@ -124,17 +124,94 @@ it('setupSessionHandlers：跨标签 StorageEvent 登出跳 login；在 login �
   expect(router.currentRoute.value.name).toBe('preferences')
   expect(reloadSpy).not.toHaveBeenCalled()
 
-  // 3) 已在业务页时另一标签切换为其它账号 token -> 清理草稿提示并 reloadPage 重置表单状态
+  // 3) 已在业务页时另一标签切换为**其它账号** token -> 清理草稿提示，
+  //    并在确认后 reloadPage 重置表单状态（不确认则不刷新，避免静默丢掉未保存的输入）
+  vi.mocked(usersApi.getMe).mockResolvedValue({
+    id: 'u3',
+    username: 'carol',
+    email: 'c@x.com',
+    is_active: true,
+  })
   stashPlanDraftNotices('11111111-1111-4111-8111-111111111111', { warnings: ['old-user-warn'] })
   window.dispatchEvent(new StorageEvent('storage', { key: 'pantrypilot.token', oldValue: 'tok-tab2-pref', newValue: 'tok-user-b' }))
   await flushPromises()
   expect(readPlanDraftNotices('11111111-1111-4111-8111-111111111111')).toBeNull()
+  expect(ElMessageBox.confirm).toHaveBeenCalled()
   expect(reloadSpy).toHaveBeenCalledTimes(1)
 
   // 4) 已在业务页时另一标签退出登录 -> 跳回 /login
   window.dispatchEvent(new StorageEvent('storage', { key: 'pantrypilot.token', oldValue: 'tok-user-b', newValue: null }))
   await flushPromises()
   expect(router.currentRoute.value.name).toBe('login')
+})
+
+it('同一账号在别的标签页重新登录：数据没变 → 不刷新、不确认（不静默丢掉未保存的输入）', async () => {
+  // 回归：原来这里无条件 reloadPage()，别的标签页一登录就把当前页没保存的输入冲掉，
+  // 而且没有任何提示。现在只有**换了账号**才需要刷新，且刷新前要先确认。
+  const auth = useAuthStore()
+  const reloadSpy = vi.fn()
+  const router = makeTestRouter()
+  await router.push('/inventory')
+  await router.isReady()
+  setupSessionHandlers(router, reloadSpy)
+
+  vi.mocked(usersApi.getMe).mockResolvedValue({
+    id: 'u2',
+    username: 'bob',
+    email: 'b@x.com',
+    is_active: true,
+  })
+  // 先建立登录态（u2）
+  window.dispatchEvent(
+    new StorageEvent('storage', { key: 'pantrypilot.token', oldValue: null, newValue: 'tok-1' }),
+  )
+  await flushPromises()
+  expect(auth.user?.id).toBe('u2')
+
+  // 同一个账号（仍是 u2）在别的标签页重新登录 → 换了 token 但没换人
+  window.dispatchEvent(
+    new StorageEvent('storage', { key: 'pantrypilot.token', oldValue: 'tok-1', newValue: 'tok-2' }),
+  )
+  await flushPromises()
+
+  expect(reloadSpy).not.toHaveBeenCalled()
+  expect(ElMessageBox.confirm).not.toHaveBeenCalled()
+  expect(auth.user?.id).toBe('u2')
+})
+
+it('换了账号但用户取消确认：保持当前页面，不刷新（不静默吞掉未保存内容）', async () => {
+  const reloadSpy = vi.fn()
+  const router = makeTestRouter()
+  await router.push('/inventory')
+  await router.isReady()
+  setupSessionHandlers(router, reloadSpy)
+
+  vi.mocked(usersApi.getMe).mockResolvedValue({
+    id: 'u2',
+    username: 'bob',
+    email: 'b@x.com',
+    is_active: true,
+  })
+  window.dispatchEvent(
+    new StorageEvent('storage', { key: 'pantrypilot.token', oldValue: null, newValue: 'tok-1' }),
+  )
+  await flushPromises()
+
+  // 换成另一个账号，但用户点了「暂不刷新」
+  vi.mocked(usersApi.getMe).mockResolvedValue({
+    id: 'u9',
+    username: 'dave',
+    email: 'd@x.com',
+    is_active: true,
+  })
+  vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce(new Error('cancel'))
+  window.dispatchEvent(
+    new StorageEvent('storage', { key: 'pantrypilot.token', oldValue: 'tok-1', newValue: 'tok-9' }),
+  )
+  await flushPromises()
+
+  expect(ElMessageBox.confirm).toHaveBeenCalled()
+  expect(reloadSpy).not.toHaveBeenCalled()
 })
 
 it('生产 router 表具备全部 UI-01~UI-10 命名路由且 catch-all 置最后', () => {
