@@ -4,7 +4,10 @@ import StatusTag from '@/components/StatusTag.vue'
 import type { InventoryItem } from '@/types/api'
 import { compareDecimal } from '@/utils/decimal'
 
-defineProps<{ items: InventoryItem[] }>()
+const props = defineProps<{
+  items: InventoryItem[]
+  pendingIds?: ReadonlySet<string>
+}>()
 const emit = defineEmits<{
   edit: [item: InventoryItem]
   consume: [item: InventoryItem]
@@ -13,6 +16,9 @@ const emit = defineEmits<{
 
 function isArchived(item: InventoryItem): boolean {
   return Boolean(item.archived_at)
+}
+function isPending(item: InventoryItem): boolean {
+  return Boolean(props.pendingIds?.has(item.id))
 }
 function isDepleted(item: InventoryItem): boolean {
   return typeof item.quantity !== 'string' || compareDecimal(item.quantity, '0') <= 0
@@ -30,11 +36,11 @@ function isDepleted(item: InventoryItem): boolean {
       <span class="inv-status"><StatusTag :status="item.status" /></span>
       <span class="inv-date">{{ item.expiry_date ?? '—' }}</span>
       <span class="inv-actions">
-        <el-button size="small" :disabled="isArchived(item)" @click="emit('edit', item)">编辑</el-button>
-        <el-button size="small" :disabled="isArchived(item) || isDepleted(item)" @click="emit('consume', item)">
+        <el-button size="small" :disabled="isArchived(item) || isPending(item)" @click="emit('edit', item)">编辑</el-button>
+        <el-button size="small" :disabled="isArchived(item) || isPending(item) || isDepleted(item)" @click="emit('consume', item)">
           耗尽
         </el-button>
-        <el-button size="small" type="danger" :disabled="isArchived(item)" @click="emit('archive', item)">删除</el-button>
+        <el-button size="small" type="danger" :disabled="isArchived(item) || isPending(item)" @click="emit('archive', item)">删除</el-button>
       </span>
     </div>
   </div>

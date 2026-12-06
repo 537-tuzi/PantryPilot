@@ -94,7 +94,14 @@ it('QuotaExceededError 时 setAiEnabled(true) 通过 removeItem 与 storageWrite
   try {
     store.setAiEnabled(true)
     expect(store.aiEnabled).toBe(true)
+    expect(store.storageWriteFailed).toBe(true)
     expect(isAiEnabled()).toBe(true)
+
+    // 场景 C：在上一实例仍处于 storageWriteFailed=true 时，新建 Pinia 实例不继承该失败态
+    setActivePinia(createPinia())
+    const freshStore = useAiSettingsStore()
+    expect(freshStore.storageWriteFailed).toBe(false)
+    expect(isAiEnabled()).toBe(false)
   } finally {
     setSpy2.mockRestore()
     removeSpy2.mockRestore()

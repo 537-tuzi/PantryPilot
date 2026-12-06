@@ -489,6 +489,26 @@ function goCreatedPlan(): void {
         </el-form>
 
         <el-alert
+          v-if="generateError"
+          type="warning"
+          :title="generateError.message"
+          :closable="false"
+          class="section-alert"
+        >
+          <div class="fallback-actions">
+            <el-button v-if="!lastCreatedPlanId" size="small" :disabled="!canSubmit" @click="onGenerate()">
+              重试生成
+            </el-button>
+            <el-button size="small" type="primary" @click="goInventory">
+              查看食材库存
+            </el-button>
+            <el-button size="small" @click="goExpiry">
+              查看临期食材
+            </el-button>
+          </div>
+        </el-alert>
+
+        <el-alert
           v-if="lastCreatedPlanId"
           type="success"
           :closable="false"
@@ -498,26 +518,6 @@ function goCreatedPlan(): void {
           <div class="fallback-actions">
             <el-button size="small" type="primary" @click="goCreatedPlan">
               查看已生成计划
-            </el-button>
-          </div>
-        </el-alert>
-
-        <el-alert
-          v-if="generateError"
-          type="warning"
-          :title="generateError.message"
-          :closable="false"
-          class="section-alert"
-        >
-          <div class="fallback-actions">
-            <el-button size="small" :disabled="!canSubmit" @click="onGenerate()">
-              重试生成
-            </el-button>
-            <el-button size="small" type="primary" @click="goInventory">
-              查看食材库存
-            </el-button>
-            <el-button size="small" @click="goExpiry">
-              查看临期食材
             </el-button>
           </div>
         </el-alert>

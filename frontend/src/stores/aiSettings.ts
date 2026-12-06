@@ -4,8 +4,6 @@ import { defineStore, getActivePinia } from 'pinia'
 
 export const AI_ENABLED_STORAGE_KEY = 'pantrypilot_ai_enabled'
 
-let storageWriteFailedValue: boolean | null = null
-
 /** 从 localStorage 读取开关状态；缺失或读取异常时默认开启（true）。 */
 export function readStoredAiEnabled(): boolean {
   try {
@@ -37,15 +35,16 @@ let storageSyncBound = false
 
 export const useAiSettingsStore = defineStore('aiSettings', () => {
   const aiEnabled = ref<boolean>(readStoredAiEnabled())
+  const storageWriteFailed = ref<boolean>(false)
 
   function syncFromStorage(enabled: boolean): void {
-    storageWriteFailedValue = null
+    storageWriteFailed.value = false
     aiEnabled.value = enabled
   }
 
   function setAiEnabled(enabled: boolean): void {
     aiEnabled.value = enabled
-    storageWriteFailedValue = writeStoredAiEnabled(enabled) ? null : enabled
+    storageWriteFailed.value = !writeStoredAiEnabled(enabled)
   }
 
   if (typeof window !== 'undefined' && !storageSyncBound) {
@@ -62,14 +61,14 @@ export const useAiSettingsStore = defineStore('aiSettings', () => {
     })
   }
 
-  return { aiEnabled, setAiEnabled, syncFromStorage }
+  return { aiEnabled, storageWriteFailed, setAiEnabled, syncFromStorage }
 })
 
 /** 权威开关判定：兼顾隐私/只读降级写入与跨标签页关闭 AI。 */
 export function isAiEnabled(): boolean {
   if (getActivePinia()) {
     const store = useAiSettingsStore()
-    if (storageWriteFailedValue !== null) {
+    if (store.storageWriteFailed) {
       return store.aiEnabled
     }
     const stored = readStoredAiEnabled()

@@ -895,3 +895,65 @@ it('AI 草稿提示与约束说明：LRU 20 条/大小写 UUID 归一、切页�
   expect(readPlanDraftNotices(PLAN_B)).toBeNull()
   expect(wConfirmed.text()).not.toContain('不应在已确认计划出现')
 })
+
+it('采购导入：created_count=0 用 info 级别提示；二次导入失败时清除上次成功条', async () => {
+  vi.mocked(mealPlansApi.getDetail).mockResolvedValueOnce(
+    makePlan({
+      id: PLAN_A,
+      status: 'confirmed',
+      confirmed_at: '2026-12-04T08:00:00Z',
+      items: [
+        {
+          ...makePlan().items[0],
+          ingredients: [
+            { id: ING_1, inventory_item_id: null, display_name: '鸡蛋', required_quantity: '2.000', actual_quantity: null, unit: '个', is_missing: true },
+          ],
+        },
+      ],
+    }),
+  )
+  vi.mocked(shoppingApi.importFromMealPlan)
+    .mockResolvedValueOnce({ meal_plan_id: PLAN_A, created_count: 0, skipped_count: 1 })
+    .mockRejectedValueOnce({ code: 'INTERNAL_SERVER_ERROR', message: 'boom', requestId: 'r2', status: 500 })
+
+  const { w } = await mountPlan(PLAN_A)
+  const importBtn = () => w.findAll('button').find((b) => b.text().includes('将缺失食材加入采购清单'))!
+
+  // 1) created_count === 0 -> 渲染 info 级提示而非 success
+  await importBtn().trigger('click')
+  await flushPromises()
+  expect(w.find('.import-section .el-alert--info').exists()).toBe(true)
+  expect(w.find('.import-section .el-alert--success').exists()).toBe(false)
+
+  // 2) 重试失败 -> 清掉旧的 importMessage，不同时展示绿+红横幅
+  await importBtn().trigger('click')
+  await flushPromises()
+  expect(w.find('.import-section .el-alert--info').exists()).toBe(false)
+  expect(w.find('.import-section .el-alert--success').exists()).toBe(false)
+  expect(w.find('.import-section .el-alert--error').exists()).toBe(true)
+  expect(w.text()).toContain('系统繁忙')
+
+  // 3) created_count > 0 -> 渲染 success 级提示
+  vi.mocked(mealPlansApi.getDetail).mockResolvedValueOnce(
+    makePlan({
+      id: PLAN_B,
+      status: 'confirmed',
+      confirmed_at: '2026-12-04T08:05:00Z',
+      items: [
+        {
+          ...makePlan().items[0],
+          ingredients: [
+            { id: ING_1, inventory_item_id: null, display_name: '牛奶', required_quantity: '1.000', actual_quantity: null, unit: '盒', is_missing: true },
+          ],
+        },
+      ],
+    }),
+  )
+  vi.mocked(shoppingApi.importFromMealPlan).mockResolvedValueOnce({ meal_plan_id: PLAN_B, created_count: 1, skipped_count: 0 })
+  const { w: wOk } = await mountPlan(PLAN_B)
+  await wOk.findAll('button').find((b) => b.text().includes('将缺失食材加入采购清单'))!.trigger('click')
+  await flushPromises()
+  expect(wOk.find('.import-section .el-alert--success').exists()).toBe(true)
+  w.unmount()
+  wOk.unmount()
+})

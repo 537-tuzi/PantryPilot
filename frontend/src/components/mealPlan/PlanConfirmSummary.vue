@@ -33,9 +33,10 @@ withDefaults(
     unquantifiedMissingCount?: number
     importing: boolean
     importMessage: string
+    importAlertType?: 'success' | 'info'
     importError: InlineErrorInfo | null
   }>(),
-  { unquantifiedMissingCount: 0 },
+  { unquantifiedMissingCount: 0, importAlertType: 'success' },
 )
 
 const emit = defineEmits<{
@@ -135,7 +136,7 @@ const emit = defineEmits<{
 
         <el-alert
           v-if="importMessage"
-          type="success"
+          :type="importAlertType"
           :title="importMessage"
           :closable="false"
           class="summary-alert"

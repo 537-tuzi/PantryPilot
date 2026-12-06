@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 
 import type { NormalizedError } from '@/api/client'
@@ -14,7 +14,14 @@ import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import type { InventoryItem, InventoryUpdateRequest } from '@/types/api'
 import { compareDecimal, isValidDecimal } from '@/utils/decimal'
 import { mapErrorMessage, showErrorToast } from '@/utils/errorMap'
+import { formatQuantityDisplay } from '@/utils/formatDisplay'
 import { parseInventoryQuery, serializeInventoryQuery } from '@/utils/inventoryQuery'
+
+interface ConflictDiffRow {
+  label: string
+  serverValue: string
+  localValue: string
+}
 
 const route = useRoute()
 const router = useRouter()
@@ -25,9 +32,9 @@ const inventoryQuery = computed(() => serializeInventoryQuery(parseInventoryQuer
 function goInventory(): void {
   const q = inventoryQuery.value
   if (Object.keys(q).length > 0) {
-    router.push({ name: 'inventory', query: q })
+    void router.push({ name: 'inventory', query: q }).catch(() => {})
   } else {
-    router.push({ name: 'inventory' })
+    void router.push({ name: 'inventory' }).catch(() => {})
   }
 }
 
@@ -42,42 +49,182 @@ const form = reactive({
 const snapshot = ref<InventoryItem | null>(null)
 const loading = ref(false)
 const submitting = ref(false)
+const confirmingDate = ref(false)
 const loadError = ref<NormalizedError | null>(null)
 const conflict = ref('')
+const conflictServerItem = ref<InventoryItem | null>(null)
 const validationError = ref('')
 const dirty = ref(false)
 
+let loadSeq = 0
+let submitSeq = 0
+let unmounted = false
+let syncingForm = false
+
+onBeforeUnmount(() => {
+  unmounted = true
+  loadSeq += 1
+  submitSeq += 1
+})
+
 useUnsavedGuard(dirty)
+onBeforeRouteUpdate(async (to, from) => {
+  if ((to.name !== from.name || to.params.id !== from.params.id) && dirty.value && to.name !== 'login') {
+    return await useConfirm({
+      title: '放弃修改？',
+      message: '有未保存的修改，确定离开？',
+      type: 'warning',
+    })
+  }
+  return true
+})
+
 watch(form, () => {
-  if (!loading.value) {
+  if (!loading.value && !syncingForm) {
     dirty.value = true
   }
 })
 
-async function loadItem(): Promise<void> {
-  if (isEdit.value && id.value) {
-    loading.value = true
-    loadError.value = null
-    try {
-      const it = await inventoryApi.get(id.value)
-      snapshot.value = it
+async function syncFormFromItem(it: InventoryItem | null, expectedLoadSeq?: number): Promise<void> {
+  syncingForm = true
+  try {
+    if (it) {
       form.display_name = it.display_name
       form.quantity = it.quantity
       form.unit = it.unit
       form.purchase_date = it.purchase_date ?? ''
       form.expiry_date = it.expiry_date ?? ''
       form.storage_location = it.storage_location ?? ''
-      await nextTick()
+    } else {
+      form.display_name = ''
+      form.quantity = ''
+      form.unit = ''
+      form.purchase_date = ''
+      form.expiry_date = ''
+      form.storage_location = ''
+    }
+    await nextTick()
+    if (!unmounted && (expectedLoadSeq === undefined || expectedLoadSeq === loadSeq)) {
       dirty.value = false
-    } catch (e) {
-      loadError.value = e as NormalizedError
-    } finally {
+    }
+  } finally {
+    syncingForm = false
+  }
+}
+
+async function loadItem(): Promise<void> {
+  const mySeq = ++loadSeq
+  submitSeq += 1
+  submitting.value = false
+  loadError.value = null
+  conflict.value = ''
+  conflictServerItem.value = null
+  validationError.value = ''
+  snapshot.value = null
+
+  if (!isEdit.value || !id.value) {
+    loading.value = false
+    await syncFormFromItem(null, mySeq)
+    return
+  }
+
+  const targetId = id.value
+  loading.value = true
+  try {
+    const it = await inventoryApi.get(targetId)
+    if (unmounted || mySeq !== loadSeq) {
+      return
+    }
+    snapshot.value = it
+    await syncFormFromItem(it, mySeq)
+  } catch (e) {
+    if (unmounted || mySeq !== loadSeq) {
+      return
+    }
+    loadError.value = e as NormalizedError
+  } finally {
+    if (!unmounted && mySeq === loadSeq) {
       loading.value = false
     }
   }
 }
 
 onMounted(loadItem)
+watch(
+  () => [route.name, id.value] as const,
+  ([routeName]) => {
+    if (routeName !== 'ingredient-form' && routeName !== 'ingredient-edit') {
+      return
+    }
+    void loadItem()
+  },
+)
+
+const conflictDiffs = computed<ConflictDiffRow[]>(() => {
+  const server = conflictServerItem.value
+  if (!server) {
+    return []
+  }
+  const rows: ConflictDiffRow[] = []
+  const localName = form.display_name.trim()
+  if (localName !== server.display_name) {
+    rows.push({
+      label: '名称',
+      serverValue: server.display_name,
+      localValue: localName || '未填写',
+    })
+  }
+  const qtyValid = isValidDecimal(form.quantity, 3, 9)
+  if (!qtyValid || compareDecimal(form.quantity, server.quantity) !== 0) {
+    const localQtyDisplay = !form.quantity.trim()
+      ? '未填写'
+      : qtyValid
+        ? formatQuantityDisplay(form.quantity, server.unit)
+        : form.quantity
+    rows.push({
+      label: '数量',
+      serverValue: formatQuantityDisplay(server.quantity, server.unit),
+      localValue: localQtyDisplay,
+    })
+  }
+  const localPurchase = form.purchase_date || null
+  if (localPurchase !== server.purchase_date) {
+    rows.push({
+      label: '购买日期',
+      serverValue: server.purchase_date ?? '未填写',
+      localValue: localPurchase ?? '未填写',
+    })
+  }
+  const localExpiry = form.expiry_date || null
+  if (localExpiry !== server.expiry_date) {
+    rows.push({
+      label: '到期日期',
+      serverValue: server.expiry_date ?? '未填写',
+      localValue: localExpiry ?? '未填写',
+    })
+  }
+  const localLocation = form.storage_location.trim() || null
+  if (localLocation !== server.storage_location) {
+    rows.push({
+      label: '存储位置',
+      serverValue: server.storage_location ?? '未填写',
+      localValue: localLocation ?? '未填写',
+    })
+  }
+  return rows
+})
+
+async function applyServerLatest(): Promise<void> {
+  const latest = conflictServerItem.value
+  if (!latest) {
+    return
+  }
+  snapshot.value = latest
+  conflict.value = ''
+  conflictServerItem.value = null
+  validationError.value = ''
+  await syncFormFromItem(latest)
+}
 
 /** 编辑按值 diff：仅发送变更字段，省略未改键（避免 phantom version+流水）。 */
 function buildDiff(): InventoryUpdateRequest {
@@ -98,8 +245,9 @@ function buildDiff(): InventoryUpdateRequest {
   if ((form.expiry_date || null) !== s.expiry_date) {
     body.expiry_date = form.expiry_date || null
   }
-  if ((form.storage_location || null) !== s.storage_location) {
-    body.storage_location = form.storage_location || null
+  const location = form.storage_location.trim() || null
+  if (location !== s.storage_location) {
+    body.storage_location = location
   }
   const metadataChanged =
     body.display_name !== undefined ||
@@ -114,10 +262,14 @@ function buildDiff(): InventoryUpdateRequest {
 
 async function onSubmit(event?: Event): Promise<void> {
   event?.preventDefault()
-  if (submitting.value) {
+  if (submitting.value || confirmingDate.value || loading.value) {
+    return
+  }
+  if (isEdit.value && (!snapshot.value || !id.value)) {
     return
   }
   conflict.value = ''
+  conflictServerItem.value = null
   validationError.value = ''
   const name = form.display_name.trim()
   const nameMax = isEdit.value ? 200 : 80
@@ -125,8 +277,13 @@ async function onSubmit(event?: Event): Promise<void> {
     validationError.value = `名称需 1~${nameMax} 字`
     return
   }
-  if (!isEdit.value && !form.unit.trim()) {
+  const unit = form.unit.trim()
+  if (!isEdit.value && !unit) {
     validationError.value = '请填写单位'
+    return
+  }
+  if (!isEdit.value && unit.length > 32) {
+    validationError.value = '单位最多 32 字'
     return
   }
   if (!isValidDecimal(form.quantity, 3, 9)) {
@@ -137,22 +294,42 @@ async function onSubmit(event?: Event): Promise<void> {
     validationError.value = '数量需大于 0'
     return
   }
+  const locationTrimmed = form.storage_location.trim()
+  if (locationTrimmed.length > 100) {
+    validationError.value = '存储位置最多 100 字'
+    return
+  }
+
+  const loadSeqAtStart = loadSeq
   if (form.purchase_date && form.expiry_date && form.expiry_date < form.purchase_date) {
-    const ok = await useConfirm({ title: '日期确认', message: '到期日早于购买日，确认保存？', type: 'warning' })
-    if (!ok) {
+    confirmingDate.value = true
+    let ok = false
+    try {
+      ok = await useConfirm({ title: '日期确认', message: '到期日早于购买日，确认保存？', type: 'warning' })
+    } finally {
+      confirmingDate.value = false
+    }
+    if (!ok || unmounted || loadSeqAtStart !== loadSeq) {
       return
     }
   }
+
+  const editMode = isEdit.value
+  const targetId = id.value
+  const mySubmitSeq = ++submitSeq
   submitting.value = true
   try {
-    if (isEdit.value && snapshot.value && id.value) {
+    if (editMode && snapshot.value && targetId) {
       const body = buildDiff()
       if (Object.keys(body).length === 1) {
         dirty.value = false
         goInventory()
         return
       }
-      await inventoryApi.update(id.value, body)
+      await inventoryApi.update(targetId, body)
+      if (unmounted || loadSeqAtStart !== loadSeq || mySubmitSeq !== submitSeq) {
+        return
+      }
       ElMessage.success('已保存')
       dirty.value = false
       goInventory()
@@ -160,24 +337,43 @@ async function onSubmit(event?: Event): Promise<void> {
       await inventoryApi.create({
         display_name: name,
         quantity: form.quantity,
-        unit: form.unit.trim(),
+        unit,
         purchase_date: form.purchase_date || null,
         expiry_date: form.expiry_date || null,
-        storage_location: form.storage_location || null,
+        storage_location: locationTrimmed || null,
       })
+      if (unmounted || loadSeqAtStart !== loadSeq || mySubmitSeq !== submitSeq) {
+        return
+      }
       ElMessage.success('已新增')
       dirty.value = false
       goInventory()
     }
   } catch (e) {
+    if (unmounted || loadSeqAtStart !== loadSeq || mySubmitSeq !== submitSeq) {
+      return
+    }
     const err = e as NormalizedError
-    if (err.code === 'STATE_CONFLICT' && id.value) {
+    if (err.code === 'UNAUTHENTICATED') {
+      return
+    }
+    if (err.code === 'STATE_CONFLICT' && editMode && targetId) {
       try {
-        const fresh = await inventoryApi.get(id.value)
+        const fresh = await inventoryApi.get(targetId)
+        if (unmounted || loadSeqAtStart !== loadSeq || mySubmitSeq !== submitSeq) {
+          return
+        }
         snapshot.value = fresh
+        conflictServerItem.value = fresh
         conflict.value = '该食材已被其他操作修改，请核对最新值后重试'
       } catch (e2) {
+        if (unmounted || loadSeqAtStart !== loadSeq || mySubmitSeq !== submitSeq) {
+          return
+        }
         const err2 = e2 as NormalizedError
+        if (err2.code === 'UNAUTHENTICATED') {
+          return
+        }
         if (err2.code === 'RESOURCE_NOT_FOUND') {
           dirty.value = false
           ElMessage.info('该食材已被删除')
@@ -194,7 +390,9 @@ async function onSubmit(event?: Event): Promise<void> {
       showErrorToast(err)
     }
   } finally {
-    submitting.value = false
+    if (!unmounted && mySubmitSeq === submitSeq) {
+      submitting.value = false
+    }
   }
 }
 
@@ -202,7 +400,7 @@ function onCancel(): void {
   goInventory()
 }
 
-defineExpose({ form, onSubmit, dirty, validationError, loadItem })
+defineExpose({ form, onSubmit, dirty, validationError, loadItem, conflict, applyServerLatest })
 </script>
 
 <template>
@@ -241,13 +439,32 @@ defineExpose({ form, onSubmit, dirty, validationError, loadItem })
         <el-form-item label="存储位置">
           <el-input v-model="form.storage_location" maxlength="100" placeholder="冷藏/冷冻/常温/自定义" />
         </el-form-item>
-        <el-alert v-if="validationError" type="error" :title="validationError" :closable="false" />
-        <el-alert v-if="conflict" type="warning" :title="conflict" :closable="false" />
+        <el-alert v-if="validationError" type="error" :title="validationError" :closable="false" class="form-alert" />
+        <el-alert v-if="conflict" type="warning" :title="conflict" :closable="false" class="form-alert">
+          <div v-if="conflictServerItem" class="conflict-panel">
+            <ul v-if="conflictDiffs.length > 0" class="conflict-diff">
+              <li v-for="d in conflictDiffs" :key="d.label">
+                {{ d.label }}：服务端最新「{{ d.serverValue }}」 / 当前填写「{{ d.localValue }}」
+              </li>
+            </ul>
+            <p v-else class="conflict-same">
+              当前填写值与服务端最新版本一致，可点击下方按钮同步最新状态。
+            </p>
+            <el-button size="small" type="primary" @click="applyServerLatest">
+              采用服务端最新值
+            </el-button>
+          </div>
+        </el-alert>
         <div class="form-actions">
           <el-button @click="onCancel">
             取消
           </el-button>
-          <el-button type="primary" native-type="submit" :loading="submitting" :disabled="submitting">
+          <el-button
+            type="primary"
+            native-type="submit"
+            :loading="submitting"
+            :disabled="submitting || confirmingDate || loading"
+          >
             保存
           </el-button>
         </div>
@@ -284,6 +501,22 @@ defineExpose({ form, onSubmit, dirty, validationError, loadItem })
   color: #64748b;
   font-size: 12px;
   margin-left: 8px;
+}
+.form-alert {
+  margin-bottom: 12px;
+}
+.conflict-panel {
+  margin-top: 6px;
+}
+.conflict-diff {
+  margin: 0 0 8px;
+  padding-left: 18px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.conflict-same {
+  margin: 0 0 8px;
+  font-size: 12px;
 }
 .form-actions {
   display: flex;

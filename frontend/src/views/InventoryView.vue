@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 
@@ -37,6 +37,12 @@ const { items, total, page, pageSize, loading, error, load, setPage, setPageSize
 
 const consumeVisible = ref(false)
 const consumeItem = ref<InventoryItem | null>(null)
+const archivingIds = ref<Set<string>>(new Set())
+let unmounted = false
+
+onBeforeUnmount(() => {
+  unmounted = true
+})
 
 onMounted(() => {
   // 深链里带了非法/超长的筛选值时，parseInventoryQuery 会把它们丢弃
@@ -102,19 +108,23 @@ function onClearFilters(): void {
 function onCreate(): void {
   const q = serializeInventoryQuery(filters.value)
   if (Object.keys(q).length > 0) {
-    router.push({ name: 'ingredient-form', query: q })
+    void router.push({ name: 'ingredient-form', query: q }).catch(() => {})
   } else {
-    router.push({ name: 'ingredient-form' })
+    void router.push({ name: 'ingredient-form' }).catch(() => {})
   }
 }
 
 function onEdit(item: InventoryItem): void {
   const q = serializeInventoryQuery(filters.value)
   if (Object.keys(q).length > 0) {
-    router.push({ name: 'ingredient-edit', params: { id: item.id }, query: q })
+    void router.push({ name: 'ingredient-edit', params: { id: item.id }, query: q }).catch(() => {})
   } else {
-    router.push({ name: 'ingredient-edit', params: { id: item.id } })
+    void router.push({ name: 'ingredient-edit', params: { id: item.id } }).catch(() => {})
   }
+}
+
+function goAiEntry(): void {
+  void router.push({ name: 'ai-entry' }).catch(() => {})
 }
 
 function onConsume(item: InventoryItem): void {
@@ -123,23 +133,41 @@ function onConsume(item: InventoryItem): void {
 }
 
 async function onArchive(item: InventoryItem): Promise<void> {
-  const ok = await useConfirm({
-    title: '删除食材',
-    message: `确认删除「${item.display_name}（${formatQuantityDisplay(item.quantity, item.unit)}）」？删除后将从当前库存列表移除。`,
-    type: 'warning',
-  })
-  if (!ok) {
+  if (archivingIds.value.has(item.id)) {
     return
   }
+  archivingIds.value.add(item.id)
   try {
+    const ok = await useConfirm({
+      title: '删除食材',
+      message: `确认删除「${item.display_name}（${formatQuantityDisplay(item.quantity, item.unit)}）」？删除后将从当前库存列表移除。`,
+      type: 'warning',
+    })
+    if (!ok || unmounted) {
+      return
+    }
     await inventoryApi.archive(item.id)
+    if (unmounted) {
+      return
+    }
     ElMessage.success('已删除')
     await refresh()
-    if (items.value.length === 0 && page.value > 1) {
-      setPage(page.value - 1)
-    }
   } catch (e) {
-    showErrorToast(e as NormalizedError)
+    if (unmounted) {
+      return
+    }
+    const err = e as NormalizedError
+    if (err.code === 'UNAUTHENTICATED') {
+      return
+    }
+    if (err.code === 'RESOURCE_NOT_FOUND') {
+      ElMessage.info('该食材已被删除')
+      await refresh()
+      return
+    }
+    showErrorToast(err)
+  } finally {
+    archivingIds.value.delete(item.id)
   }
 }
 
@@ -157,9 +185,6 @@ async function onRemoved(id: string): Promise<void> {
     return
   }
   await refresh()
-  if (!error.value && items.value.length === 0 && page.value > 1) {
-    setPage(page.value - 1)
-  }
 }
 
 function onRetry(): void {
@@ -175,7 +200,7 @@ function onRetry(): void {
       :model-value="filters"
       @change="onFilterChange"
       @create="onCreate"
-      @ai-entry="router.push({ name: 'ai-entry' })"
+      @ai-entry="goAiEntry"
     />
     <FourState
       :loading="loading && items.length === 0"
@@ -192,12 +217,18 @@ function onRetry(): void {
           <el-button type="primary" @click="onCreate">
             新增食材
           </el-button>
-          <el-button @click="router.push({ name: 'ai-entry' })">
+          <el-button @click="goAiEntry">
             AI 智能录入
           </el-button>
         </div>
       </template>
-      <InventoryTable :items="items" @edit="onEdit" @consume="onConsume" @archive="onArchive" />
+      <InventoryTable
+        :items="items"
+        :pending-ids="archivingIds"
+        @edit="onEdit"
+        @consume="onConsume"
+        @archive="onArchive"
+      />
       <InventoryPagination
         :page="page"
         :page-size="pageSize"

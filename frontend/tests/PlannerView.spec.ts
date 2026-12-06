@@ -473,43 +473,49 @@ it('包裹在 RouterView 中时跳转卸载组件仍触发 ElMessage.success；N
   vi.mocked(prefApi.getPreferences).mockResolvedValueOnce(makePrefs())
   vi.mocked(aiApi.createMealPlanDraft).mockResolvedValueOnce(makeDraftResp())
   const successSpy = vi.spyOn(ElMessage, 'success').mockImplementation(() => ({ close: vi.fn() }) as never)
-  const router1 = makeRouter()
-  await router1.push({ name: 'planner' })
-  await router1.isReady()
-  const host = mount({ render: () => h(RouterView) }, { global: { plugins: [router1] } })
   try {
-    await flushPromises()
-    await host.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
-    await flushPromises()
-    expect(router1.currentRoute.value.name).toBe('plan-result')
-    expect(successSpy).toHaveBeenCalledTimes(1)
-  } finally {
-    host.unmount()
-    successSpy.mockClear()
-  }
+    const router1 = makeRouter()
+    await router1.push({ name: 'planner' })
+    await router1.isReady()
+    const host = mount({ render: () => h(RouterView) }, { global: { plugins: [router1] } })
+    try {
+      await flushPromises()
+      await host.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
+      await flushPromises()
+      expect(router1.currentRoute.value.name).toBe('plan-result')
+      expect(successSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      host.unmount()
+      successSpy.mockClear()
+    }
 
-  // 2) NavigationFailure（导航守卫返回 false）触发恢复提示且不弹出 ElMessage.success
-  vi.mocked(prefApi.getPreferences).mockResolvedValueOnce(makePrefs())
-  vi.mocked(aiApi.createMealPlanDraft).mockResolvedValueOnce(makeDraftResp())
-  const { w, router: router2 } = await mountPlanner()
-  const removeGuard = router2.beforeEach((to) => (to.name === 'plan-result' ? false : true))
-  try {
-    await w.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
-    await flushPromises()
-    expect(successSpy).not.toHaveBeenCalled()
-    expect(w.text()).toContain('膳食计划已生成，但页面跳转未完成')
-    expect(w.text()).toContain('最新生成的膳食计划已保存')
-    expect(w.findAll('button').find((b) => b.text().includes('查看已生成计划'))).toBeDefined()
+    // 2) NavigationFailure（导航守卫返回 false）触发恢复提示、不弹 success，隐藏「重试生成」且查看入口位于下方
+    vi.mocked(prefApi.getPreferences).mockResolvedValueOnce(makePrefs())
+    vi.mocked(aiApi.createMealPlanDraft).mockResolvedValueOnce(makeDraftResp())
+    const { w, router: router2 } = await mountPlanner()
+    const removeGuard = router2.beforeEach((to) => (to.name === 'plan-result' ? false : true))
+    try {
+      await w.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
+      await flushPromises()
+      expect(successSpy).not.toHaveBeenCalled()
+      const text = w.text()
+      expect(text).toContain('膳食计划已生成，但页面跳转未完成')
+      expect(text).toContain('最新生成的膳食计划已保存')
+      expect(text.indexOf('膳食计划已生成，但页面跳转未完成')).toBeLessThan(text.indexOf('最新生成的膳食计划已保存'))
+      expect(w.findAll('button').find((b) => b.text().trim() === '重试生成')).toBeUndefined()
+      expect(w.findAll('button').find((b) => b.text().includes('查看已生成计划'))).toBeDefined()
 
-    // 3) 编辑表单输入清除 generateError，同时保留 lastCreatedPlanId「查看已生成计划」横幅
-    await w.find('textarea').setValue('少油清淡')
-    await flushPromises()
-    expect(w.text()).not.toContain('膳食计划已生成，但页面跳转未完成')
-    expect(w.text()).toContain('最新生成的膳食计划已保存')
-    expect(w.findAll('button').find((b) => b.text().includes('查看已生成计划'))).toBeDefined()
+      // 3) 编辑表单输入清除 generateError，同时保留 lastCreatedPlanId「查看已生成计划」横幅
+      await w.find('textarea').setValue('少油清淡')
+      await flushPromises()
+      expect(w.text()).not.toContain('膳食计划已生成，但页面跳转未完成')
+      expect(w.text()).toContain('最新生成的膳食计划已保存')
+      expect(w.findAll('button').find((b) => b.text().includes('查看已生成计划'))).toBeDefined()
+    } finally {
+      removeGuard()
+      w.unmount()
+    }
   } finally {
-    removeGuard()
     successSpy.mockRestore()
-    w.unmount()
   }
 })

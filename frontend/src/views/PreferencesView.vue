@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 
 import type { NormalizedError } from '@/api/client'
@@ -20,9 +20,19 @@ const loading = ref(false)
 const loadError = ref<NormalizedError | null>(null)
 const firstRun = ref(false)
 const saving = ref(false)
+const confirmingAllergens = ref(false)
 const saveError = ref('')
 const baseline = ref<UserPreferences | null>(null)
 const dirty = ref(false)
+
+let loadSeq = 0
+let unmounted = false
+let syncingForm = false
+
+onBeforeUnmount(() => {
+  unmounted = true
+  loadSeq += 1
+})
 
 const form = reactive({
   dietary_preferences: [] as string[],
@@ -37,19 +47,33 @@ useUnsavedGuard(dirty)
 watch(
   form,
   () => {
-    if (!loading.value) {
+    if (!loading.value && !syncingForm) {
       dirty.value = true
     }
   },
   { deep: true },
 )
 
+async function applyFormValues(fn: () => void, expectedSeq?: number): Promise<void> {
+  syncingForm = true
+  try {
+    fn()
+    await nextTick()
+    if (!unmounted && (expectedSeq === undefined || expectedSeq === loadSeq)) {
+      dirty.value = false
+    }
+  } finally {
+    syncingForm = false
+  }
+}
+
 function applyBaseline(p: UserPreferences): void {
   form.dietary_preferences = [...p.dietary_preferences]
   form.allergens = [...p.allergens]
   form.disliked_ingredients = [...p.disliked_ingredients]
   form.default_servings = p.default_servings
-  form.default_budget = Number(p.default_budget)
+  const parsedBudget = Number(p.default_budget)
+  form.default_budget = Number.isFinite(parsedBudget) ? parsedBudget : 0
   form.default_cooking_minutes = p.default_cooking_minutes
 }
 
@@ -63,104 +87,160 @@ function applyDefaults(): void {
 }
 
 async function load(): Promise<void> {
+  const mySeq = ++loadSeq
   loading.value = true
   loadError.value = null
+  saveError.value = ''
   try {
     const p = await preferencesApi.getPreferences()
+    if (unmounted || mySeq !== loadSeq) {
+      return
+    }
     baseline.value = p
     firstRun.value = false
-    applyBaseline(p)
-    await nextTick()
-    dirty.value = false
+    await applyFormValues(() => applyBaseline(p), mySeq)
   } catch (e) {
+    if (unmounted || mySeq !== loadSeq) {
+      return
+    }
     const err = e as NormalizedError
     if (err.code === 'RESOURCE_NOT_FOUND') {
       // 首设态：非错误，UI 默认值 + info 提示
       firstRun.value = true
       baseline.value = null
-      applyDefaults()
-      await nextTick()
-      dirty.value = false
+      await applyFormValues(() => applyDefaults(), mySeq)
     } else {
       loadError.value = err
     }
   } finally {
-    loading.value = false
+    if (!unmounted && mySeq === loadSeq) {
+      loading.value = false
+    }
   }
 }
 onMounted(load)
 
-function budgetDecimalsOk(): boolean {
-  if (form.default_budget === null) {
-    return false
+function isValidBudget(val: unknown): val is number {
+  return (
+    typeof val === 'number' &&
+    Number.isFinite(val) &&
+    val >= 0 &&
+    val <= 99999999.99 &&
+    Number(val.toFixed(2)) === val
+  )
+}
+
+function sanitizeTags(tags: string[]): string[] {
+  const cleaned: string[] = []
+  for (const raw of tags) {
+    if (typeof raw !== 'string') {
+      continue
+    }
+    const trimmed = raw.trim()
+    if (trimmed && !cleaned.includes(trimmed)) {
+      cleaned.push(trimmed)
+    }
   }
-  const parts = String(form.default_budget).split('.')
-  return (parts[1]?.length ?? 0) <= 2
+  return cleaned
 }
 
 async function onSave(event?: Event): Promise<void> {
   // el-form 组件 fallthrough 会丢失 .prevent 修饰符，显式阻止默认提交（防页面 reload/凭据进 URL）
   event?.preventDefault()
-  if (saving.value) {
+  if (saving.value || confirmingAllergens.value || loading.value) {
     return
   }
   saveError.value = ''
-  if (form.default_servings < 1 || form.default_servings > 100) {
-    saveError.value = '默认人数需 1~100'
+  if (
+    typeof form.default_servings !== 'number' ||
+    !Number.isInteger(form.default_servings) ||
+    form.default_servings < 1 ||
+    form.default_servings > 100
+  ) {
+    saveError.value = '默认人数需为 1~100 的整数'
     return
   }
-  if (form.default_cooking_minutes < 1 || form.default_cooking_minutes > 1440) {
-    saveError.value = '烹饪时间需 1~1440 分钟'
+  if (
+    typeof form.default_cooking_minutes !== 'number' ||
+    !Number.isInteger(form.default_cooking_minutes) ||
+    form.default_cooking_minutes < 1 ||
+    form.default_cooking_minutes > 1440
+  ) {
+    saveError.value = '烹饪时间需为 1~1440 的整数分钟'
     return
   }
-  if (form.default_budget === null || form.default_budget < 0 || form.default_budget > 99999999.99 || !budgetDecimalsOk()) {
+  if (!isValidBudget(form.default_budget)) {
     saveError.value = '预算需在 0~99999999.99 且最多 2 位小数'
     return
   }
+
+  const sanitizedDietary = sanitizeTags(form.dietary_preferences)
+  const sanitizedAllergens = sanitizeTags(form.allergens)
+  const sanitizedDisliked = sanitizeTags(form.disliked_ingredients)
+  const loadSeqAtStart = loadSeq
+
   // 清空原本非空的过敏原 = 移除硬约束，二次确认
-  if (baseline.value && baseline.value.allergens.length > 0 && form.allergens.length === 0) {
-    const ok = await useConfirm({
-      title: '清空过敏原',
-      message: '清空后，膳食规划将不再自动为您避开相关过敏原，确认保存？',
-      type: 'warning',
-    })
-    if (!ok) {
+  if (baseline.value && baseline.value.allergens.length > 0 && sanitizedAllergens.length === 0) {
+    confirmingAllergens.value = true
+    let ok = false
+    try {
+      ok = await useConfirm({
+        title: '清空过敏原',
+        message: '清空后，膳食规划将不再自动为您避开相关过敏原，确认保存？',
+        type: 'warning',
+      })
+    } finally {
+      confirmingAllergens.value = false
+    }
+    if (!ok || unmounted || loadSeqAtStart !== loadSeq) {
       return
     }
   }
+
+  const normalizedBudget = form.default_budget === 0 ? 0 : form.default_budget
   const payload: UserPreferences = {
-    dietary_preferences: form.dietary_preferences,
-    allergens: form.allergens,
-    disliked_ingredients: form.disliked_ingredients,
+    dietary_preferences: sanitizedDietary,
+    allergens: sanitizedAllergens,
+    disliked_ingredients: sanitizedDisliked,
     default_servings: form.default_servings,
-    default_budget: form.default_budget.toFixed(2),
+    default_budget: normalizedBudget.toFixed(2),
     default_cooking_minutes: form.default_cooking_minutes,
   }
   saving.value = true
   try {
     const resp = await preferencesApi.putPreferences(payload)
+    if (unmounted || loadSeqAtStart !== loadSeq) {
+      return
+    }
     baseline.value = resp
-    applyBaseline(resp)
     firstRun.value = false
-    await nextTick()
-    dirty.value = false
+    await applyFormValues(() => applyBaseline(resp), loadSeqAtStart)
     ElMessage.success('偏好已保存')
   } catch (e) {
-    saveError.value = mapErrorMessage(e as NormalizedError)
+    if (unmounted || loadSeqAtStart !== loadSeq) {
+      return
+    }
+    const err = e as NormalizedError
+    if (err.code === 'UNAUTHENTICATED') {
+      return
+    }
+    saveError.value = mapErrorMessage(err)
   } finally {
-    saving.value = false
+    if (!unmounted && loadSeqAtStart === loadSeq) {
+      saving.value = false
+    }
   }
 }
 
 async function onReset(): Promise<void> {
-  if (baseline.value) {
-    applyBaseline(baseline.value)
-  } else {
-    applyDefaults()
-  }
-  // 表单更新触发的深度 watcher 是 pre-flush 异步的，需等其 flush 后再清 dirty
-  await nextTick()
-  dirty.value = false
+  saveError.value = ''
+  await applyFormValues(() => {
+    if (baseline.value) {
+      applyBaseline(baseline.value)
+    } else {
+      applyDefaults()
+    }
+  })
 }
 
 defineExpose({ form, onSave, onReset, load, firstRun, baseline, dirty, saveError })
@@ -195,30 +275,68 @@ defineExpose({ form, onSave, onReset, load, firstRun, baseline, dirty, saveError
       />
       <el-form label-position="top" novalidate class="pref-form" @submit.prevent="onSave">
         <el-form-item label="过敏原">
-          <TagListField v-model="form.allergens" placeholder="如 花生、海鲜，回车添加" />
+          <TagListField
+            v-model="form.allergens"
+            :disabled="saving || confirmingAllergens"
+            placeholder="如 花生、海鲜，回车添加"
+          />
         </el-form-item>
         <el-form-item label="忌口食材">
-          <TagListField v-model="form.disliked_ingredients" placeholder="如 香菜、内脏，回车添加" />
+          <TagListField
+            v-model="form.disliked_ingredients"
+            :disabled="saving || confirmingAllergens"
+            placeholder="如 香菜、内脏，回车添加"
+          />
         </el-form-item>
         <ConstraintNotice />
         <el-form-item label="饮食偏好">
-          <TagListField v-model="form.dietary_preferences" placeholder="如 素食、低糖，回车添加" />
+          <TagListField
+            v-model="form.dietary_preferences"
+            :disabled="saving || confirmingAllergens"
+            placeholder="如 素食、低糖，回车添加"
+          />
         </el-form-item>
         <el-form-item label="默认人数">
-          <el-input-number v-model="form.default_servings" :min="1" :max="100" :step="1" :precision="0" />
+          <el-input-number
+            v-model="form.default_servings"
+            :min="1"
+            :max="100"
+            :step="1"
+            :precision="0"
+            :disabled="saving || confirmingAllergens"
+          />
         </el-form-item>
         <el-form-item label="默认预算">
-          <el-input-number v-model="form.default_budget" :min="0" :max="99999999.99" :step="0.01" :precision="2" />
+          <el-input-number
+            v-model="form.default_budget"
+            :min="0"
+            :max="99999999.99"
+            :step="0.01"
+            :precision="2"
+            :disabled="saving || confirmingAllergens"
+          />
         </el-form-item>
         <el-form-item label="默认烹饪时间（分钟）">
-          <el-input-number v-model="form.default_cooking_minutes" :min="1" :max="1440" :step="1" :precision="0" />
+          <el-input-number
+            v-model="form.default_cooking_minutes"
+            :min="1"
+            :max="1440"
+            :step="1"
+            :precision="0"
+            :disabled="saving || confirmingAllergens"
+          />
         </el-form-item>
         <el-alert v-if="saveError" type="error" :title="saveError" :closable="false" class="pref-save-error" />
         <div class="pref-actions">
-          <el-button :disabled="!dirty" @click="onReset">
+          <el-button :disabled="!dirty || saving || confirmingAllergens" @click="onReset">
             重置
           </el-button>
-          <el-button type="primary" native-type="submit" :loading="saving" :disabled="saving">
+          <el-button
+            type="primary"
+            native-type="submit"
+            :loading="saving"
+            :disabled="saving || confirmingAllergens"
+          >
             保存
           </el-button>
         </div>

@@ -208,3 +208,105 @@ it('编辑 409 后 refetch 404 与直接 404 均清 dirty，不被 RouterView �
   expect(router2.currentRoute.value.name).toBe('inventory')
   expect(router2.currentRoute.value.query).toEqual({ status: 'expiring' })
 })
+
+it('同组件复用：edit(i1)->edit(i2)->new 正确重载/重置并拦截脏离开，过期加载响应不覆盖新表单', async () => {
+  vi.mocked(api.get).mockResolvedValueOnce(item({ id: 'i1', display_name: '牛奶' }))
+  const router = makeRouter()
+  await router.push({ name: 'ingredient-edit', params: { id: 'i1' } })
+  await router.isReady()
+  const w = mount({ components: { RouterView }, template: '<RouterView />' }, { global: { plugins: [router] } })
+  await flushPromises()
+  const vm = w.findComponent(IngredientFormView).vm as unknown as Exposed & { dirty: boolean }
+  expect(vm.form.display_name).toBe('牛奶')
+
+  // 1) 表单脏时切到 i2 取消确认 → 留在 i1 且不触发新 GET
+  vm.form.display_name = '改一半的牛奶'
+  await flushPromises()
+  vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel')
+  await router.push({ name: 'ingredient-edit', params: { id: 'i2' } })
+  await flushPromises()
+  expect(router.currentRoute.value.params.id).toBe('i1')
+  expect(vm.form.display_name).toBe('改一半的牛奶')
+
+  // 2) 确认切换 → 重载 i2 且清空 dirty
+  vi.mocked(ElMessageBox.confirm).mockResolvedValueOnce('confirm' as never)
+  vi.mocked(api.get).mockResolvedValueOnce(item({ id: 'i2', display_name: '番茄', quantity: '3.000', unit: '个', version: 2 }))
+  await router.push({ name: 'ingredient-edit', params: { id: 'i2' } })
+  await flushPromises()
+  expect(router.currentRoute.value.params.id).toBe('i2')
+  expect(vm.form.display_name).toBe('番茄')
+  expect(vm.dirty).toBe(false)
+
+  // 3) 切到 i3 慢请求在途时再切回 /inventory/new → 清空表单；迟到的 i3 响应被丢弃
+  let resolveSlow!: (v: InventoryItem) => void
+  vi.mocked(api.get).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolveSlow = resolve
+      }),
+  )
+  await router.push({ name: 'ingredient-edit', params: { id: 'i3' } })
+  await flushPromises()
+  await router.push({ name: 'ingredient-form' })
+  await flushPromises()
+  expect(vm.form.display_name).toBe('')
+  expect(vm.dirty).toBe(false)
+
+  resolveSlow(item({ id: 'i3', display_name: '迟到草莓' }))
+  await flushPromises()
+  expect(vm.form.display_name).toBe('')
+  w.unmount()
+})
+
+it('编辑加载失败时不落入新增；纯空格存储位置归一；409 展示字段对比并支持采用服务端最新值', async () => {
+  // 1) 编辑态加载失败（snapshot=null）提交绝不误调 create
+  vi.mocked(api.get).mockRejectedValueOnce({ code: 'NETWORK_ERROR', message: 'net', requestId: 'r1', status: 0 })
+  const { vm: errVm, w: errW } = await mountForm('ingredient-edit', { id: 'i1' })
+  errVm.form.display_name = '牛奶'
+  errVm.form.quantity = '1'
+  errVm.form.unit = '盒'
+  await errVm.onSubmit()
+  expect(api.create).not.toHaveBeenCalled()
+  expect(api.update).not.toHaveBeenCalled()
+  errW.unmount()
+
+  // 2) storage_location 仅填空格视为未变更，不发幽灵 PATCH
+  vi.mocked(api.get).mockResolvedValueOnce(
+    item({ display_name: '牛奶', quantity: '1.000', storage_location: null, version: 1 }),
+  )
+  const { w: noopW, vm: noopVm } = await mountForm('ingredient-edit', { id: 'i1' })
+  noopVm.form.storage_location = '   '
+  await noopVm.onSubmit()
+  expect(api.update).not.toHaveBeenCalled()
+  noopW.unmount()
+
+  // 3) 409 后展示字段对比差异且支持一键同步服务端最新值
+  vi.mocked(api.get)
+    .mockResolvedValueOnce(item({ display_name: '牛奶', quantity: '1.000', storage_location: null, version: 1 }))
+    .mockResolvedValueOnce(item({ display_name: '他人牛奶', quantity: '0.500', storage_location: '冷冻', version: 9 }))
+  vi.mocked(api.update).mockRejectedValueOnce({ code: 'STATE_CONFLICT', message: 'conflict', requestId: 'r409', status: 409 })
+
+  const { w, vm } = await mountForm('ingredient-edit', { id: 'i1' })
+  const typedVm = vm as Exposed & { dirty: boolean; conflict: string }
+
+  vm.form.display_name = '我的牛奶'
+  vm.form.quantity = '2.000'
+  await flushPromises()
+  await vm.onSubmit()
+  await flushPromises()
+
+  expect(w.text()).toContain('该食材已被其他操作修改')
+  expect(w.text()).toContain('他人牛奶')
+  expect(w.text()).toContain('我的牛奶')
+  const applyBtn = w.findAll('button').find((b) => b.text().includes('采用服务端最新值'))
+  expect(applyBtn).toBeDefined()
+  await applyBtn!.trigger('click')
+  await flushPromises()
+
+  expect(vm.form.display_name).toBe('他人牛奶')
+  expect(vm.form.quantity).toBe('0.500')
+  expect(vm.form.storage_location).toBe('冷冻')
+  expect(typedVm.dirty).toBe(false)
+  expect(typedVm.conflict).toBe('')
+  w.unmount()
+})

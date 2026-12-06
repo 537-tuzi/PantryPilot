@@ -78,6 +78,7 @@ const draftNotices = ref<PlanDraftNotices | null>(null)
 
 const importing = ref(false)
 const importMessage = ref('')
+const importAlertType = ref<'success' | 'info'>('success')
 const importError = ref<InlineErrorInfo | null>(null)
 
 // 幂等键缓存：同内容重试复用同 Key；内容变化或非已确认 409 时轮换新 Key。
@@ -226,6 +227,7 @@ function resetAllState(): void {
   refreshWarning.value = ''
   importing.value = false
   importMessage.value = ''
+  importAlertType.value = 'success'
   importError.value = null
   cachedIdempotency = null
 }
@@ -576,11 +578,13 @@ async function onImportShopping(): Promise<void> {
   const targetPlanId = plan.value.id
   importing.value = true
   importError.value = null
+  importMessage.value = ''
   try {
     const res = await shoppingApi.importFromMealPlan(targetPlanId)
     if (opSeq !== viewSeq) {
       return
     }
+    importAlertType.value = res.created_count > 0 ? 'success' : 'info'
     importMessage.value = formatShoppingImportMessage(res, {
       hasUnquantifiedMissing: unquantifiedMissingCount.value > 0,
     })
@@ -601,13 +605,13 @@ async function onImportShopping(): Promise<void> {
 }
 
 function goHome(): void {
-  router?.push({ name: 'home' })
+  void router?.push({ name: 'home' }).catch(() => {})
 }
 function goPlanner(): void {
-  router?.push({ name: 'planner' })
+  void router?.push({ name: 'planner' }).catch(() => {})
 }
 function goShopping(): void {
-  router?.push({ name: 'shopping' })
+  void router?.push({ name: 'shopping' }).catch(() => {})
 }
 </script>
 
@@ -728,6 +732,7 @@ function goShopping(): void {
           :unquantified-missing-count="unquantifiedMissingCount"
           :importing="importing"
           :import-message="importMessage"
+          :import-alert-type="importAlertType"
           :import-error="importError"
           @request-confirm="openConfirmDialog"
           @import-shopping="onImportShopping"
