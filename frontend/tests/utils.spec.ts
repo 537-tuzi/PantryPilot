@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { canonicalDecimal3, compareDecimal, isValidDecimal, subtractDecimal, sumDecimals, toMilliunits } from '@/utils/decimal'
+import { canonicalDecimal3, compareDecimal, isPositiveDecimal3, isValidDecimal, isZeroDecimal3, subtractDecimal, sumDecimals, toMilliunits } from '@/utils/decimal'
 import { formatQuantityDisplay } from '@/utils/formatDisplay'
 import { daysUntilDatePart, formatAppDateTime } from '@/utils/appToday'
 import { mapErrorMessage } from '@/utils/errorMap'
@@ -27,6 +27,29 @@ it('isValidDecimal 拒绝 4 位小数', () => {
   expect(isValidDecimal('0', 3, 9)).toBe(true)
   expect(isValidDecimal('-1', 3, 9)).toBe(false)
   expect(isValidDecimal('1234567890', 3, 9)).toBe(false)
+})
+
+it('isPositiveDecimal3 与 isZeroDecimal3 精确区分正数、零值与畸形字符串', () => {
+  expect(isPositiveDecimal3('0.001')).toBe(true)
+  expect(isPositiveDecimal3('10')).toBe(true)
+  expect(isPositiveDecimal3(' 2.5 ')).toBe(true)
+  expect(isPositiveDecimal3('0')).toBe(false)
+  expect(isPositiveDecimal3('0.000')).toBe(false)
+  expect(isPositiveDecimal3('-1')).toBe(false)
+  expect(isPositiveDecimal3('1.2345')).toBe(false)
+  expect(isPositiveDecimal3('abc')).toBe(false)
+  expect(isPositiveDecimal3('')).toBe(false)
+  expect(isPositiveDecimal3(null)).toBe(false)
+  expect(isPositiveDecimal3(undefined)).toBe(false)
+
+  expect(isZeroDecimal3('0')).toBe(true)
+  expect(isZeroDecimal3('0.000')).toBe(true)
+  expect(isZeroDecimal3(' 0.0 ')).toBe(true)
+  expect(isZeroDecimal3('0.001')).toBe(false)
+  expect(isZeroDecimal3('-0')).toBe(false)
+  expect(isZeroDecimal3('abc')).toBe(false)
+  expect(isZeroDecimal3(null)).toBe(false)
+  expect(isZeroDecimal3(undefined)).toBe(false)
 })
 
 it('formatQuantityDisplay 去尾零', () => {

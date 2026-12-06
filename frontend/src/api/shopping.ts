@@ -1,4 +1,4 @@
-/** 采购清单接口封装。勾选仅 PATCH status；DELETE 硬删除非幂等；import 需 confirmed 计划。 */
+/** 采购清单接口封装。PATCH status 为单向状态机（pending→purchased、pending/purchased→cancelled，同状态幂等，禁止回退）；DELETE 为幂等软删除（置 cancelled 并返回 204）；import 需 confirmed 计划。 */
 import client from '@/api/client'
 import type {
   PageResult,

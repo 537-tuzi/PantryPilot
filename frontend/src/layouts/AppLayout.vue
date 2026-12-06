@@ -5,6 +5,7 @@ import { ArrowDown } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 
 import { useAuthStore } from '@/stores/auth'
+import { clearAppError } from '@/utils/appError'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -37,10 +38,11 @@ onMounted(() => {
 
 function onCommand(command: string): void {
   if (command === 'preferences') {
-    router.push({ name: 'preferences' })
+    void router.push({ name: 'preferences' }).catch(() => {})
   } else if (command === 'logout') {
     auth.logout()
-    router.push({ name: 'login' })
+    clearAppError()
+    void router.replace({ name: 'login' }).catch(() => {})
     ElMessage.success('已退出登录')
   }
 }
@@ -51,10 +53,10 @@ function onCommand(command: string): void {
     <header class="header">
       <span class="brand">食刻管家 PantryPilot</span>
       <el-dropdown @command="onCommand">
-        <span class="user-trigger">
+        <button type="button" class="user-trigger" :aria-label="`${auth.user?.username ?? '我的账号'}（账号菜单）`">
           {{ auth.user?.username ?? '我的账号' }}
           <el-icon><ArrowDown /></el-icon>
-        </span>
+        </button>
         <template #dropdown>
           <el-dropdown-menu>
             <el-dropdown-item command="preferences">
@@ -68,17 +70,18 @@ function onCommand(command: string): void {
       </el-dropdown>
     </header>
     <div class="body">
-      <aside class="sidebar">
+      <nav class="sidebar" aria-label="主导航">
         <RouterLink
           v-for="item in navItems"
           :key="item.name"
           :to="{ name: item.name }"
           class="nav"
           :class="{ 'nav-active': isNavActive(item.name) }"
+          :aria-current="isNavActive(item.name) ? 'page' : undefined"
         >
           {{ item.label }}
         </RouterLink>
-      </aside>
+      </nav>
       <main class="main">
         <RouterView />
       </main>
@@ -114,6 +117,11 @@ function onCommand(command: string): void {
   cursor: pointer;
   color: var(--pp-ink);
   font-size: 14px;
+  background: transparent;
+  border: none;
+  padding: 4px 6px;
+  border-radius: 6px;
+  font-family: inherit;
 }
 .body {
   display: grid;
@@ -176,6 +184,11 @@ function onCommand(command: string): void {
   }
   .main {
     padding: 16px;
+  }
+}
+@media (max-width: 420px) {
+  .sidebar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 </style>

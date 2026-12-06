@@ -149,7 +149,7 @@ function hasBudget(budget: string): boolean {
 .prefs-err-detail {
   margin: 4px 0 8px;
   font-size: 12px;
-  color: #64748b;
+  color: var(--pp-muted);
 }
 .prefs-cta {
   margin-top: 8px;
@@ -158,7 +158,7 @@ function hasBudget(budget: string): boolean {
   margin-top: 6px;
 }
 .muted {
-  color: #64748b;
+  color: var(--pp-muted);
   font-size: 12px;
 }
 </style>

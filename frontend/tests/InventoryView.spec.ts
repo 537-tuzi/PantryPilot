@@ -125,3 +125,135 @@ it('ConsumeDialog 提交中禁用输入与按钮并阻止关闭，401 静默关�
   expect(w.emitted('update:modelValue')?.[0]).toEqual([false])
   expect(w.text()).not.toContain('登录已过期')
 })
+
+it('ConsumeDialog：409 同步到 0 后再确认触发 confirmed；改目标/一键耗尽清错；卸载丢弃迟到成功弹窗', async () => {
+  const { ElMessage } = await import('element-plus')
+
+  // 1) 409 refetch 同步到 quantity=0(version=2)，再点确认直接 emit confirmed(fresh) 且不重复 PATCH
+  vi.mocked(api.update).mockRejectedValueOnce({ code: 'STATE_CONFLICT', message: 'conflict', requestId: 'r', status: 409 })
+  vi.mocked(api.get).mockResolvedValueOnce(item({ version: 2, quantity: '0.000' }))
+  const w = mount(ConsumeDialog, { props: { modelValue: true, item: item({ version: 1, quantity: '1.000' }) } })
+  await flushPromises()
+  await w.findAll('button').find((b) => b.text().includes('确认耗尽'))!.trigger('click')
+  await flushPromises()
+  expect(w.text()).toContain('已被其他操作修改')
+
+  // 一键耗尽应清除上面产生的 conflict 提示
+  await w.findAll('button').find((b) => b.text().includes('一键耗尽'))!.trigger('click')
+  await flushPromises()
+  expect(w.text()).not.toContain('已被其他操作修改')
+
+  // 再次确认：noChange 为真但 version 已更新为 2，应通知父组件 confirmed(fresh)
+  await w.findAll('button').find((b) => b.text().includes('确认耗尽'))!.trigger('click')
+  await flushPromises()
+  expect(api.update).toHaveBeenCalledTimes(1)
+  expect(w.emitted('confirmed')?.[0]?.[0]).toMatchObject({ id: 'i1', version: 2, quantity: '0.000' })
+  w.unmount()
+
+  // 2) 编辑目标数量清除非法格式告警
+  const wErr = mount(ConsumeDialog, { props: { modelValue: true, item: item() } })
+  await flushPromises()
+  await wErr.find('input').setValue('abc')
+  await wErr.findAll('button').find((b) => b.text().includes('确认耗尽'))!.trigger('click')
+  await flushPromises()
+  expect(wErr.text()).toContain('数量格式不正确')
+  await wErr.find('input').setValue('0.5')
+  await flushPromises()
+  expect(wErr.text()).not.toContain('数量格式不正确')
+  wErr.unmount()
+
+  // 3) 提交在途期间组件卸载，迟到成功不弹 ElMessage.success
+  vi.mocked(ElMessage.success).mockClear()
+  let resolveUpd!: (v: InventoryItem) => void
+  vi.mocked(api.update).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolveUpd = resolve
+      }),
+  )
+  const wUnmount = mount(ConsumeDialog, { props: { modelValue: true, item: item() } })
+  await flushPromises()
+  await wUnmount.findAll('button').find((b) => b.text().includes('确认耗尽'))!.trigger('click')
+  await flushPromises()
+  wUnmount.unmount()
+  resolveUpd(item({ quantity: '0.000', version: 2 }))
+  await flushPromises()
+  expect(ElMessage.success).not.toHaveBeenCalled()
+})
+
+it('InventoryView：多页删除一步钳位回首页、在途并发锁与 404/刷新失败处理', async () => {
+  const { ElMessage, ElMessageBox } = await import('element-plus')
+  const { createMemoryHistory, createRouter } = await import('vue-router')
+  const { default: InventoryView } = await import('@/views/InventoryView.vue')
+
+  const p1 = Array.from({ length: 20 }, (_, i) => item({ id: `p1-${i}`, display_name: `首页食材-${i}` }))
+  const p3Last = item({ id: 'p3-last', display_name: '第三页最后一项' })
+  vi.mocked(api.categories).mockResolvedValue([])
+
+  vi.mocked(api.list)
+    .mockResolvedValueOnce({ items: p1, total: 41, page: 1, page_size: 20 })
+    .mockResolvedValueOnce({ items: [p3Last], total: 41, page: 3, page_size: 20 })
+    // 删除后 total 降至 5，page=3 返回空 -> usePagination 一步钳位回 page=1
+    .mockResolvedValueOnce({ items: [], total: 5, page: 3, page_size: 20 })
+    .mockResolvedValueOnce({ items: p1.slice(0, 5), total: 5, page: 1, page_size: 20 })
+    // 第 1 页再删遇 404 后刷新
+    .mockResolvedValueOnce({ items: p1.slice(0, 4), total: 4, page: 1, page_size: 20 })
+
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/inventory', name: 'inventory', component: InventoryView },
+      { path: '/inventory/new', name: 'ingredient-form', component: { render: () => null } },
+      { path: '/inventory/:id/edit', name: 'ingredient-edit', component: { render: () => null } },
+      { path: '/ai-entry', name: 'ai-entry', component: { render: () => null } },
+    ],
+  })
+  await router.push({ name: 'inventory' })
+  await router.isReady()
+
+  const w = mount(InventoryView, { global: { plugins: [router] } })
+  await flushPromises()
+
+  // 翻到第 3 页并删除唯一项
+  w.findComponent({ name: 'ElPagination' }).vm.$emit('update:current-page', 3)
+  await flushPromises()
+  expect(w.text()).toContain('第三页最后一项')
+
+  let resolveArchive!: () => void
+  vi.mocked(api.archive).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolveArchive = () => resolve(undefined)
+      }),
+  )
+  const delBtn = w.findAll('button').find((b) => b.text().trim() === '删除')!
+  await delBtn.trigger('click')
+  await flushPromises()
+  // 在途期间行按钮已禁用且重复触发忽略
+  expect(delBtn.attributes('disabled')).toBeDefined()
+  w.findComponent(InventoryTable).vm.$emit('archive', p3Last)
+  await flushPromises()
+  expect(ElMessageBox.confirm).toHaveBeenCalledTimes(1)
+  expect(api.archive).toHaveBeenCalledTimes(1)
+
+  resolveArchive()
+  await flushPromises()
+  expect(api.list).toHaveBeenLastCalledWith({ page: 1, page_size: 20 })
+  expect(w.text()).toContain('首页食材-0')
+
+  // archive 返回 404 时给出 info 提示并刷新
+  vi.mocked(api.archive).mockRejectedValueOnce({ code: 'RESOURCE_NOT_FOUND', message: 'gone', requestId: 'r404', status: 404 })
+  await w.findAll('button').find((b) => b.text().trim() === '删除')!.trigger('click')
+  await flushPromises()
+  expect(ElMessage.info).toHaveBeenCalledWith('该食材已被删除')
+  expect(api.list).toHaveBeenCalledTimes(5)
+
+  // 删除后刷新网络失败：停留当前页不再额外误递减页码
+  vi.mocked(api.archive).mockResolvedValueOnce(undefined)
+  vi.mocked(api.list).mockRejectedValueOnce({ code: 'NETWORK_ERROR', message: 'net', requestId: 'rnet', status: 0 })
+  await w.findAll('button').find((b) => b.text().trim() === '删除')!.trigger('click')
+  await flushPromises()
+  expect(api.list).toHaveBeenCalledTimes(6)
+  expect(w.text()).toContain('网络连接异常')
+  w.unmount()
+})

@@ -13,6 +13,7 @@ import { useAiSettingsStore } from '@/stores/aiSettings'
 import type { MealPlanDraftRequest, UserPreferences } from '@/types/api'
 import { appToday } from '@/utils/appToday'
 import { mapAiErrorMessage, mapErrorMessage } from '@/utils/errorMap'
+import { stashPlanDraftNotices } from '@/utils/mealPlanSnapshot'
 import { generateUuidV4, isValidUuid } from '@/utils/uuid'
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
@@ -59,6 +60,7 @@ const minutesEdited = ref(false)
 const validationError = ref('')
 const generating = ref(false)
 const generateError = ref<{ message: string; requestId?: string } | null>(null)
+const lastCreatedPlanId = ref<string | null>(null)
 
 let prefsSeq = 0
 let genSeq = 0
@@ -168,6 +170,7 @@ watch(
       prefsLoading.value = false
       generating.value = false
       generateError.value = null
+      lastCreatedPlanId.value = null
       cachedIdempotency = null
       return
     }
@@ -246,6 +249,7 @@ async function onGenerate(event?: Event): Promise<void> {
   }
   validationError.value = ''
   generateError.value = null
+  lastCreatedPlanId.value = null
 
   if (!aiSettings.aiEnabled) {
     generateError.value = { message: mapAiErrorMessage({ code: 'AI_DISABLED', message: '' }) }
@@ -278,8 +282,28 @@ async function onGenerate(event?: Event): Promise<void> {
       return
     }
     cachedIdempotency = null
-    ElMessage.success('膳食计划已生成，请核对用量后确认')
-    router?.push({ name: 'plan-result', params: { id: res.id } })
+    stashPlanDraftNotices(res.id, {
+      warnings: res.warnings,
+      constraintNotes: res.constraint_notes,
+    })
+    if (router) {
+      try {
+        const failure = await router.push({ name: 'plan-result', params: { id: res.id } })
+        if (!failure) {
+          ElMessage.success('膳食计划已生成，请核对用量后确认')
+        } else if (!unmounted) {
+          lastCreatedPlanId.value = res.id
+          generateError.value = { message: '膳食计划已生成，但页面跳转未完成，请点击下方按钮前往查看' }
+        }
+      } catch {
+        if (!unmounted) {
+          lastCreatedPlanId.value = res.id
+          generateError.value = { message: '膳食计划已生成，但页面跳转失败，请点击下方按钮前往查看' }
+        }
+      }
+    } else {
+      ElMessage.success('膳食计划已生成，请核对用量后确认')
+    }
   } catch (e) {
     if (unmounted || mySeq !== genSeq || !aiSettings.aiEnabled) {
       return
@@ -309,13 +333,18 @@ async function onGenerate(event?: Event): Promise<void> {
 }
 
 function goPreferences(): void {
-  router?.push({ name: 'preferences' })
+  void router?.push({ name: 'preferences' }).catch(() => {})
 }
 function goInventory(): void {
-  router?.push({ name: 'inventory' })
+  void router?.push({ name: 'inventory' }).catch(() => {})
 }
 function goExpiry(): void {
-  router?.push({ name: 'expiry' })
+  void router?.push({ name: 'expiry' }).catch(() => {})
+}
+function goCreatedPlan(): void {
+  if (lastCreatedPlanId.value) {
+    void router?.push({ name: 'plan-result', params: { id: lastCreatedPlanId.value } }).catch(() => {})
+  }
 }
 </script>
 
@@ -467,7 +496,7 @@ function goExpiry(): void {
           class="section-alert"
         >
           <div class="fallback-actions">
-            <el-button size="small" :disabled="!canSubmit" @click="onGenerate()">
+            <el-button v-if="!lastCreatedPlanId" size="small" :disabled="!canSubmit" @click="onGenerate()">
               重试生成
             </el-button>
             <el-button size="small" type="primary" @click="goInventory">
@@ -475,6 +504,20 @@ function goExpiry(): void {
             </el-button>
             <el-button size="small" @click="goExpiry">
               查看临期食材
+            </el-button>
+          </div>
+        </el-alert>
+
+        <el-alert
+          v-if="lastCreatedPlanId"
+          type="success"
+          :closable="false"
+          title="最新生成的膳食计划已保存，可直接前往核对确认"
+          class="section-alert"
+        >
+          <div class="fallback-actions">
+            <el-button size="small" type="primary" @click="goCreatedPlan">
+              查看已生成计划
             </el-button>
           </div>
         </el-alert>
@@ -519,7 +562,7 @@ function goExpiry(): void {
   margin-bottom: 12px;
 }
 .muted {
-  color: #64748b;
+  color: var(--pp-muted);
   font-size: 12px;
 }
 @media (max-width: 960px) {

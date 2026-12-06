@@ -11,6 +11,7 @@ import { appError, clearAppError } from '@/utils/appError'
     <el-alert
       v-if="appError"
       type="error"
+      role="alert"
       :title="appError.message"
       :closable="true"
       class="app-error-banner"

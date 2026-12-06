@@ -145,3 +145,35 @@ it('快捷耗尽 404 移除后立即剔除并刷新，错误态重试清空旧�
   await flushPromises()
   expect(w.text()).toContain('暂无临期或过期食材')
 })
+
+it('跨午夜后重渲染动态读取当天日期；截断提示含已过期时提供「查看已过期」入口', async () => {
+  // 1) Asia/Shanghai (UTC+8): 2026-11-24T15:59:00Z 为 23:59 -> expiry_date=2026-11-25 显示「1 天后到期」
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2026-11-24T15:59:00Z'))
+  vi.mocked(api.expiring).mockResolvedValueOnce([item({ expiry_date: '2026-11-25', status: 'expiring' })])
+  const { w } = await mountExpiry()
+  expect(w.text()).toContain('1 天后')
+
+  // 跨过午夜到 2026-11-25 00:01 -> focus/visibility 更新当天日期后立即显示「今天到期」
+  vi.setSystemTime(new Date('2026-11-24T16:01:00Z'))
+  window.dispatchEvent(new Event('focus'))
+  await flushPromises()
+  expect(w.text()).toContain('今天到期')
+  vi.useRealTimers()
+  w.unmount()
+
+  // 2) 超过 100 条且存在 expired 条目时提供「查看已过期」跳转 status=expired
+  const many = [
+    item({ id: 'exp-1', status: 'expired', expiry_date: '2026-11-20' }),
+    ...Array.from({ length: 105 }, (_, i) => item({ id: `soon-${i}`, status: 'expiring' })),
+  ]
+  vi.mocked(api.expiring).mockResolvedValueOnce(many)
+  const { w: w2, router } = await mountExpiry()
+  const expiredBtn = w2.findAll('button').find((b) => b.text().includes('查看已过期'))
+  expect(expiredBtn).toBeDefined()
+  await expiredBtn!.trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.name).toBe('inventory')
+  expect(router.currentRoute.value.query.status).toBe('expired')
+  w2.unmount()
+})

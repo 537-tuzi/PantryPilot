@@ -6,10 +6,12 @@ import type { NormalizedError } from '@/api/client'
 import LoginForm from '@/components/auth/LoginForm.vue'
 import RegisterForm from '@/components/auth/RegisterForm.vue'
 import { sanitizeRedirect } from '@/router/guards'
+import { useAuthStore } from '@/stores/auth'
 import { mapErrorMessage } from '@/utils/errorMap'
 
 const route = useRoute()
 const router = useRouter()
+const auth = useAuthStore()
 const mode = ref<'login' | 'register'>('login')
 const apiError = ref<NormalizedError | null>(null)
 
@@ -33,7 +35,7 @@ const errorText = computed(() => {
 
 function onSuccess(): void {
   apiError.value = null
-  router.push(sanitizeRedirect(route.query.redirect))
+  void router.replace(sanitizeRedirect(route.query.redirect)).catch(() => {})
 }
 
 function onError(err: NormalizedError): void {
@@ -41,6 +43,7 @@ function onError(err: NormalizedError): void {
 }
 
 function onTabChange(): void {
+  auth.cancelPendingAuth()
   apiError.value = null
 }
 </script>

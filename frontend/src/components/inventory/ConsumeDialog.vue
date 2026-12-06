@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 
 import type { NormalizedError } from '@/api/client'
@@ -21,10 +21,19 @@ const target = ref('0')
 const submitting = ref(false)
 const conflict = ref('')
 const currentItem = ref<InventoryItem | null>(null)
+let unmounted = false
+let opSeq = 0
+
+onBeforeUnmount(() => {
+  unmounted = true
+  opSeq += 1
+})
 
 watch(
   () => props.item,
   (it) => {
+    opSeq += 1
+    submitting.value = false
     currentItem.value = it
     target.value = '0'
     conflict.value = ''
@@ -37,11 +46,19 @@ watch(
   () => props.modelValue,
   (open) => {
     if (open) {
+      opSeq += 1
+      submitting.value = false
       target.value = '0'
       conflict.value = ''
     }
   },
 )
+
+watch(target, () => {
+  if (conflict.value) {
+    conflict.value = ''
+  }
+})
 
 const noChange = computed(
   () => currentItem.value !== null && compareDecimal(target.value, currentItem.value.quantity) === 0,
@@ -52,6 +69,7 @@ function deplete(): void {
     return
   }
   target.value = '0'
+  conflict.value = ''
 }
 
 function onUpdateVisible(value: boolean): void {
@@ -82,9 +100,13 @@ async function onConfirm(): Promise<void> {
     return
   }
   if (noChange.value) {
+    if (props.item && it.version !== props.item.version) {
+      emit('confirmed', it)
+    }
     emit('update:modelValue', false)
     return
   }
+  const mySeq = ++opSeq
   submitting.value = true
   conflict.value = ''
   try {
@@ -93,20 +115,32 @@ async function onConfirm(): Promise<void> {
       quantity: target.value,
       reason: 'consume',
     })
+    if (unmounted || mySeq !== opSeq) {
+      return
+    }
     currentItem.value = updated
     ElMessage.success('已更新库存')
     emit('confirmed', updated)
     emit('update:modelValue', false)
   } catch (e) {
+    if (unmounted || mySeq !== opSeq) {
+      return
+    }
     const err = e as NormalizedError
     if (err.code === 'UNAUTHENTICATED') {
       emit('update:modelValue', false)
     } else if (err.code === 'STATE_CONFLICT') {
       try {
         const fresh = await inventoryApi.get(it.id)
+        if (unmounted || mySeq !== opSeq) {
+          return
+        }
         currentItem.value = fresh
         conflict.value = '该食材已被其他操作修改，请核对最新数量后重试'
       } catch (e2) {
+        if (unmounted || mySeq !== opSeq) {
+          return
+        }
         const err2 = e2 as NormalizedError
         if (err2.code === 'UNAUTHENTICATED') {
           emit('update:modelValue', false)
@@ -124,7 +158,9 @@ async function onConfirm(): Promise<void> {
       conflict.value = mapErrorMessage(err)
     }
   } finally {
-    submitting.value = false
+    if (!unmounted && mySeq === opSeq) {
+      submitting.value = false
+    }
   }
 }
 </script>

@@ -29,7 +29,7 @@ export function usePagination<T>(
   const error = ref<NormalizedError | null>(null)
   let seq = 0
 
-  async function load(): Promise<void> {
+  async function runLoad(allowClamp: boolean): Promise<void> {
     const current = ++seq
     loading.value = true
     error.value = null
@@ -37,6 +37,14 @@ export function usePagination<T>(
       const result = await fetcher({ page: page.value, page_size: pageSize.value })
       if (current !== seq) {
         return
+      }
+      if (allowClamp && result.items.length === 0 && page.value > 1) {
+        const maxPage = result.total > 0 ? Math.max(1, Math.ceil(result.total / pageSize.value)) : 1
+        if (maxPage < page.value) {
+          page.value = maxPage
+          await runLoad(false)
+          return
+        }
       }
       items.value = result.items
       total.value = result.total
@@ -52,19 +60,23 @@ export function usePagination<T>(
     }
   }
 
+  async function load(): Promise<void> {
+    await runLoad(true)
+  }
+
   function setPage(p: number): void {
-    page.value = p
-    void load()
+    page.value = Number.isFinite(p) ? Math.max(1, Math.floor(p)) : 1
+    void runLoad(true)
   }
 
   function setPageSize(s: number): void {
-    pageSize.value = s
+    pageSize.value = Number.isFinite(s) ? Math.max(1, Math.floor(s)) : pageSize.value
     page.value = 1
-    void load()
+    void runLoad(true)
   }
 
   async function refresh(): Promise<void> {
-    await load()
+    await runLoad(true)
   }
 
   return { items, total, page, pageSize, loading, error, load, setPage, setPageSize, refresh }

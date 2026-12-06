@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { onBeforeUnmount, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 
 import type { NormalizedError } from '@/api/client'
@@ -12,6 +12,11 @@ const emit = defineEmits<{ created: [] }>()
 const form = reactive({ display_name: '', quantity: '', unit: '' })
 const submitting = ref(false)
 const error = ref('')
+let unmounted = false
+
+onBeforeUnmount(() => {
+  unmounted = true
+})
 
 async function onSubmit(event?: Event): Promise<void> {
   event?.preventDefault()
@@ -36,15 +41,27 @@ async function onSubmit(event?: Event): Promise<void> {
   submitting.value = true
   try {
     await shoppingApi.create({ display_name: name, quantity: form.quantity, unit })
+    if (unmounted) {
+      return
+    }
     ElMessage.success('已新增')
     form.display_name = ''
     form.quantity = ''
     form.unit = ''
     emit('created')
   } catch (e) {
-    error.value = mapErrorMessage(e as NormalizedError)
+    if (unmounted) {
+      return
+    }
+    const err = e as NormalizedError
+    if (err.code === 'UNAUTHENTICATED') {
+      return
+    }
+    error.value = mapErrorMessage(err)
   } finally {
-    submitting.value = false
+    if (!unmounted) {
+      submitting.value = false
+    }
   }
 }
 
@@ -82,5 +99,10 @@ defineExpose({ form, onSubmit, error })
 }
 .shopping-add-error {
   width: 100%;
+}
+@media (max-width: 640px) {
+  .shopping-add :deep(.el-form-item) {
+    flex: 1 1 100%;
+  }
 }
 </style>

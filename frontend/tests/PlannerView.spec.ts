@@ -10,6 +10,7 @@ import * as aiApi from '@/api/ai'
 import * as prefApi from '@/api/preferences'
 import { useAiSettingsStore } from '@/stores/aiSettings'
 import type { MealPlanDraftResponse, UserPreferences } from '@/types/api'
+import { clearAllPlanDraftNotices, readPlanDraftNotices } from '@/utils/mealPlanSnapshot'
 import PlannerView from '@/views/PlannerView.vue'
 
 const VALID_PLAN_ID = '11111111-1111-4111-8111-111111111111'
@@ -50,6 +51,7 @@ async function mountPlanner() {
 
 beforeEach(() => {
   localStorage.clear()
+  clearAllPlanDraftNotices()
   setActivePinia(createPinia())
   vi.clearAllMocks()
 })
@@ -374,4 +376,146 @@ it('409 冲突轮换幂等键；仅首尾空格变化复用幂等键；编辑人
   await flushPromises()
   const key3 = vi.mocked(aiApi.createMealPlanDraft).mock.calls[2][1]
   expect(key3).not.toBe(key2)
+})
+
+it('生成计划返回 warnings/constraint_notes 与 expires_at=null 时暂存并在空列表时清理', async () => {
+  vi.mocked(prefApi.getPreferences).mockResolvedValue(makePrefs())
+  vi.mocked(aiApi.createMealPlanDraft)
+    .mockResolvedValueOnce({
+      id: VALID_PLAN_ID,
+      plan_date: '2026-12-04',
+      title: '清淡减脂餐',
+      status: 'draft',
+      ai_provider: 'qwen',
+      warnings: ['  部分食材余量偏少 ', '部分食材余量偏少', ''],
+      constraint_notes: ['已避开花生、香菜'],
+      requires_confirmation: true,
+      expires_at: null,
+    })
+    .mockResolvedValueOnce({
+      id: VALID_PLAN_ID,
+      plan_date: '2026-12-04',
+      title: '无告警重生成',
+      status: 'draft',
+      ai_provider: 'qwen',
+      warnings: [],
+      constraint_notes: [],
+      requires_confirmation: true,
+      expires_at: null,
+    })
+
+  const { w, router } = await mountPlanner()
+  await w.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
+  await flushPromises()
+
+  expect(router.currentRoute.value.fullPath).toBe(`/plans/${VALID_PLAN_ID}`)
+  expect(readPlanDraftNotices(VALID_PLAN_ID)).toEqual({
+    warnings: ['部分食材余量偏少'],
+    constraintNotes: ['已避开花生、香菜'],
+  })
+
+  // 二次生成相同 ID 且新提示均为空时，不再残留旧暂存
+  const { w: w2 } = await mountPlanner()
+  await w2.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
+  await flushPromises()
+  expect(readPlanDraftNotices(VALID_PLAN_ID)).toBeNull()
+})
+
+it('生成成功后若路由跳转失败，保留已生成计划入口并展示恢复提示', async () => {
+  vi.mocked(prefApi.getPreferences).mockResolvedValueOnce(makePrefs())
+  vi.mocked(aiApi.createMealPlanDraft).mockResolvedValueOnce({
+    id: VALID_PLAN_ID,
+    plan_date: '2026-12-06',
+    title: '跳转异常恢复计划',
+    status: 'draft',
+    ai_provider: 'qwen',
+    warnings: [],
+    constraint_notes: [],
+    requires_confirmation: true,
+    expires_at: null,
+  })
+
+  const { w, router } = await mountPlanner()
+  const pushSpy = vi
+    .spyOn(router, 'push')
+    .mockRejectedValueOnce(new Error('Failed to fetch dynamically imported module'))
+    .mockResolvedValueOnce(undefined as never)
+
+  await w.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
+  await flushPromises()
+
+  expect(w.text()).toContain('膳食计划已生成，但页面跳转失败')
+  const viewBtn = w.findAll('button').find((b) => b.text().includes('查看已生成计划'))
+  expect(viewBtn).toBeDefined()
+  await viewBtn!.trigger('click')
+  await flushPromises()
+  expect(pushSpy).toHaveBeenLastCalledWith({ name: 'plan-result', params: { id: VALID_PLAN_ID } })
+})
+
+it('包裹在 RouterView 中时跳转卸载组件仍触发 ElMessage.success；NavigationFailure 时展示恢复提示且不弹 success；编辑表单保留已生成计划入口', async () => {
+  const { h } = await import('vue')
+  const { RouterView } = await import('vue-router')
+  const { ElMessage } = await import('element-plus')
+
+  const makeDraftResp = (): MealPlanDraftResponse => ({
+    id: VALID_PLAN_ID,
+    plan_date: '2026-12-06',
+    title: 'RouterView 测试计划',
+    status: 'draft',
+    ai_provider: 'qwen',
+    warnings: [],
+    constraint_notes: [],
+    requires_confirmation: true,
+    expires_at: null,
+  })
+
+  // 1) 包裹在 RouterView 中成功跳转并卸载 PlannerView，仍弹出 ElMessage.success
+  vi.mocked(prefApi.getPreferences).mockResolvedValueOnce(makePrefs())
+  vi.mocked(aiApi.createMealPlanDraft).mockResolvedValueOnce(makeDraftResp())
+  const successSpy = vi.spyOn(ElMessage, 'success').mockImplementation(() => ({ close: vi.fn() }) as never)
+  try {
+    const router1 = makeRouter()
+    await router1.push({ name: 'planner' })
+    await router1.isReady()
+    const host = mount({ render: () => h(RouterView) }, { global: { plugins: [router1] } })
+    try {
+      await flushPromises()
+      await host.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
+      await flushPromises()
+      expect(router1.currentRoute.value.name).toBe('plan-result')
+      expect(successSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      host.unmount()
+      successSpy.mockClear()
+    }
+
+    // 2) NavigationFailure（导航守卫返回 false）触发恢复提示、不弹 success，隐藏「重试生成」且查看入口位于下方
+    vi.mocked(prefApi.getPreferences).mockResolvedValueOnce(makePrefs())
+    vi.mocked(aiApi.createMealPlanDraft).mockResolvedValueOnce(makeDraftResp())
+    const { w, router: router2 } = await mountPlanner()
+    const removeGuard = router2.beforeEach((to) => (to.name === 'plan-result' ? false : true))
+    try {
+      await w.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
+      await flushPromises()
+      expect(successSpy).not.toHaveBeenCalled()
+      const text = w.text()
+      expect(text).toContain('膳食计划已生成，但页面跳转未完成')
+      expect(text).toContain('最新生成的膳食计划已保存')
+      expect(text.indexOf('膳食计划已生成，但页面跳转未完成')).toBeLessThan(text.indexOf('最新生成的膳食计划已保存'))
+      expect(w.findAll('button').find((b) => b.text().trim() === '重试生成')).toBeUndefined()
+      expect(w.findAll('button').find((b) => b.text().includes('查看已生成计划'))).toBeDefined()
+
+      // 3) 编辑表单输入清除 generateError，同时保留 lastCreatedPlanId「查看已生成计划」横幅
+      await w.find('textarea').setValue('少油清淡')
+      await flushPromises()
+      expect(w.text()).not.toContain('膳食计划已生成，但页面跳转未完成')
+      expect(w.text()).toContain('最新生成的膳食计划已保存')
+      expect(w.findAll('button').find((b) => b.text().includes('查看已生成计划'))).toBeDefined()
+    } finally {
+      removeGuard()
+      w.unmount()
+    }
+  } finally {
+    successSpy.mockRestore()
+  }
 })

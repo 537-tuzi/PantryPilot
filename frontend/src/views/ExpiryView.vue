@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import * as inventoryApi from '@/api/inventory'
@@ -15,7 +15,7 @@ import { compareDecimal } from '@/utils/decimal'
 
 const router = useRouter()
 const { data, loading, error, execute, reset } = useAsyncState<InventoryItem[]>(() => inventoryApi.expiring())
-const today = appToday()
+const today = ref(appToday())
 
 const items = computed(() => data.value ?? [])
 const expiredCount = computed(() => items.value.filter((i) => i.status === 'expired').length)
@@ -31,22 +31,53 @@ const hiddenCount = computed(() => items.value.length - visibleItems.value.lengt
 const consumeVisible = ref(false)
 const consumeItem = ref<InventoryItem | null>(null)
 
+function syncToday(): void {
+  today.value = appToday()
+}
+
+function onVisibilityChange(): void {
+  if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+    syncToday()
+  }
+}
+
 onMounted(() => {
+  syncToday()
+  if (typeof window !== 'undefined') {
+    window.addEventListener('focus', syncToday)
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisibilityChange)
+  }
   void execute()
 })
 
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('focus', syncToday)
+  }
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', onVisibilityChange)
+  }
+})
+
 function daysLabel(item: InventoryItem): string {
-  return expiryDayLabel(item.expiry_date, today)
+  return expiryDayLabel(item.expiry_date, today.value)
+}
+
+function isDepleted(item: InventoryItem): boolean {
+  return typeof item.quantity !== 'string' || compareDecimal(item.quantity, '0') <= 0
 }
 
 function viewInventory(item: InventoryItem): void {
-  router.push({ name: 'inventory', query: { name: item.display_name } })
+  void router.push({ name: 'inventory', query: { name: item.display_name } }).catch(() => {})
 }
 function onConsume(item: InventoryItem): void {
   consumeItem.value = item
   consumeVisible.value = true
 }
 function onConsumeConfirmed(updated: InventoryItem): void {
+  syncToday()
   if (data.value) {
     if (compareDecimal(updated.quantity, '0') <= 0) {
       data.value = data.value.filter((i) => i.id !== updated.id)
@@ -57,21 +88,26 @@ function onConsumeConfirmed(updated: InventoryItem): void {
   void execute()
 }
 function onConsumeRemoved(id: string): void {
+  syncToday()
   if (data.value) {
     data.value = data.value.filter((i) => i.id !== id)
   }
   void execute()
 }
 function onRetry(): void {
+  syncToday()
   reset()
   void execute()
 }
 function goInventoryAll(): void {
-  // 到库存页看全部临期/过期条目（带上状态筛选，避免用户自己筛）
-  router.push({ name: 'inventory', query: { status: 'expiring' } })
+  // 到库存页看全部临期条目（带上状态筛选，避免用户自己筛）
+  void router.push({ name: 'inventory', query: { status: 'expiring' } }).catch(() => {})
+}
+function goInventoryExpired(): void {
+  void router.push({ name: 'inventory', query: { status: 'expired' } }).catch(() => {})
 }
 function goPlanner(): void {
-  router.push({ name: 'planner' })
+  void router.push({ name: 'planner' }).catch(() => {})
 }
 </script>
 
@@ -101,9 +137,14 @@ function goPlanner(): void {
         class="expiry-truncated"
         :title="`共 ${items.length} 项，此处只显示前 ${MAX_RENDER} 项，还有 ${hiddenCount} 项未显示`"
       >
-        <el-button size="small" @click="goInventoryAll">
-          到库存页查看全部
-        </el-button>
+        <div class="truncated-actions">
+          <el-button size="small" @click="goInventoryAll">
+            到库存页查看全部
+          </el-button>
+          <el-button v-if="expiredCount > 0" size="small" @click="goInventoryExpired">
+            查看已过期
+          </el-button>
+        </div>
       </el-alert>
       <div class="expiry-list">
         <div v-for="item in visibleItems" :key="item.id" class="expiry-row">
@@ -113,7 +154,7 @@ function goPlanner(): void {
           <span>{{ daysLabel(item) }}</span>
           <StatusTag :status="item.status" />
           <span class="expiry-actions">
-            <el-button size="small" :disabled="loading" @click="onConsume(item)">
+            <el-button size="small" :disabled="loading || isDepleted(item)" @click="onConsume(item)">
               耗尽
             </el-button>
             <el-button size="small" @click="viewInventory(item)">
@@ -135,11 +176,19 @@ function goPlanner(): void {
 <style scoped>
 .expiry-summary {
   margin-bottom: 12px;
-  color: #64748b;
+  color: var(--pp-muted);
   font-size: 13px;
 }
 .expiry-truncated {
   margin-bottom: 12px;
+}
+.truncated-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.truncated-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 .expiry-list {
   display: flex;
@@ -166,11 +215,19 @@ function goPlanner(): void {
 }
 .expiry-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
+}
+.expiry-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 @media (max-width: 960px) {
   .expiry-row {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .expiry-row > :not(.expiry-name):not(.expiry-actions) {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .expiry-actions {
     grid-column: 1 / -1;

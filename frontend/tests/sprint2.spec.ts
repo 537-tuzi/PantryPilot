@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
+import { ElMessageBox } from 'element-plus'
 import { createPinia, setActivePinia } from 'pinia'
 
 vi.mock('@/api/preferences', () => ({ getPreferences: vi.fn(), putPreferences: vi.fn() }))
@@ -112,16 +113,38 @@ it('采购勾选仅 PATCH status（不入库不下单）', async () => {
   expect(shopApi.create).not.toHaveBeenCalled()
 })
 
-it('采购删除二次确认后硬删除', async () => {
+it('采购取消二次确认后软删除并在全部视图原地更新为已取消', async () => {
   const item = shopItem()
-  vi.mocked(shopApi.list).mockResolvedValue({ items: [item], total: 1, page: 1, page_size: 20 })
+  let resolveRefresh!: (val: { items: ShoppingItem[]; total: number; page: number; page_size: number }) => void
+  vi.mocked(shopApi.list)
+    .mockResolvedValueOnce({ items: [item], total: 1, page: 1, page_size: 20 })
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRefresh = resolve
+        }),
+    )
   vi.mocked(shopApi.remove).mockResolvedValue(undefined)
   const w = mount(ShoppingView)
   await flushPromises()
-  const del = w.findAll('button').find((b) => b.text().includes('删除'))
-  await del!.trigger('click')
+  const cancelBtn = w.findAll('button').find((b) => b.text().trim() === '取消')
+  expect(cancelBtn).toBeDefined()
+  await cancelBtn!.trigger('click')
   await flushPromises()
+  expect(vi.mocked(ElMessageBox.confirm)).toHaveBeenCalledWith(
+    expect.stringContaining('已取消'),
+    '取消采购条目',
+    expect.objectContaining({ type: 'warning' }),
+  )
   expect(shopApi.remove).toHaveBeenCalledWith('s1')
+  // 刷新返回前即已原地更新为已取消且未闪删
+  expect(w.text()).toContain('番茄')
+  expect(w.text()).toContain('已取消')
+
+  resolveRefresh({ items: [{ ...item, status: 'cancelled' }], total: 1, page: 1, page_size: 20 })
+  await flushPromises()
+  expect(w.text()).toContain('番茄')
+  expect(w.text()).toContain('已取消')
 })
 
 it('采购新增数量 0 阻止提交', async () => {
@@ -140,4 +163,132 @@ it('采购空态文案', async () => {
   const w = mount(ShoppingView)
   await flushPromises()
   expect(w.text()).toContain('采购清单还是空的')
+})
+
+it('PreferencesView 严防非整数/小数超限/科学计数预算与重入保存，-0 归一为 0.00，TagListField 按码点截断 emoji', async () => {
+  const { ElMessage } = await import('element-plus')
+  const { default: TagListField } = await import('@/components/preferences/TagListField.vue')
+
+  vi.mocked(prefApi.getPreferences).mockResolvedValue({ ...prefs, allergens: ['花生'] })
+  const w = await mountPrefs()
+  const vm = w.vm as unknown as {
+    form: {
+      dietary_preferences: string[]
+      allergens: string[]
+      disliked_ingredients: string[]
+      default_servings: number
+      default_budget: number | null
+      default_cooking_minutes: number
+    }
+    onSave: () => Promise<void>
+    onReset: () => Promise<void>
+    saveError: string
+  }
+
+  // 1) 非整数人数/烹饪时长与 NaN/科学计数法/3位小数预算均拦截，不抛异常也不发请求
+  for (const badServings of [undefined as unknown as number, Number.NaN, 2.5, 0, 101]) {
+    vm.form.default_servings = badServings
+    await vm.onSave()
+    expect(vm.saveError).toContain('1~100')
+  }
+  vm.form.default_servings = 2
+
+  for (const badMin of [undefined as unknown as number, Number.NaN, 15.5, 0, 1441]) {
+    vm.form.default_cooking_minutes = badMin
+    await vm.onSave()
+    expect(vm.saveError).toContain('1~1440')
+  }
+  vm.form.default_cooking_minutes = 30
+
+  for (const badBudget of [undefined as unknown as number, Number.NaN, 1.001, 1e-7, -0.01]) {
+    vm.form.default_budget = badBudget
+    await vm.onSave()
+    expect(vm.saveError).toContain('2 位小数')
+  }
+  expect(prefApi.putPreferences).not.toHaveBeenCalled()
+
+  // onReset 清空 saveError
+  await vm.onReset()
+  expect(vm.saveError).toBe('')
+
+  // 2) 清空过敏原确认在途时双击保存仅弹出一次确认；取消后保留表单且未发送 PUT
+  let rejectConfirm!: (reason?: unknown) => void
+  vi.mocked(ElMessageBox.confirm).mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        rejectConfirm = reject
+      }) as unknown as ReturnType<typeof ElMessageBox.confirm>,
+  )
+  vm.form.allergens = []
+  const firstSave = vm.onSave()
+  const secondSave = vm.onSave()
+  expect(ElMessageBox.confirm).toHaveBeenCalledTimes(1)
+  rejectConfirm('cancel')
+  await Promise.all([firstSave, secondSave])
+  expect(prefApi.putPreferences).not.toHaveBeenCalled()
+
+  // 3) -0 预算归一为 '0.00'，且 401 保存失败不写内联 saveError
+  vm.form.allergens = ['花生']
+  vm.form.default_budget = -0
+  vi.mocked(prefApi.putPreferences).mockResolvedValueOnce({ ...prefs, default_budget: '0.00' })
+  await vm.onSave()
+  expect(prefApi.putPreferences).toHaveBeenCalledWith(expect.objectContaining({ default_budget: '0.00' }))
+
+  vi.mocked(prefApi.putPreferences).mockRejectedValueOnce({
+    code: 'UNAUTHENTICATED',
+    message: 'expired',
+    requestId: 'r401',
+    status: 401,
+  })
+  await vm.onSave()
+  expect(vm.saveError).toBe('')
+  expect(ElMessage.success).toHaveBeenCalledTimes(1)
+  w.unmount()
+
+  // 4) TagListField 按 Unicode 码点截断四字节 emoji 不切碎代理对
+  const tf = mount(TagListField, { props: { modelValue: [], itemMaxLength: 5 } })
+  tf.findComponent({ name: 'ElInputTag' }).vm.$emit('update:modelValue', [' 😀😀😀😀😀😀 ', '   ', '花生'])
+  await flushPromises()
+  const emitted = tf.emitted('update:modelValue')?.[0]?.[0] as string[]
+  expect(emitted).toEqual(['😀😀😀😀😀', '花生'])
+  tf.unmount()
+})
+
+it('ShoppingAddForm 卸载丢弃迟到成功弹窗与 created；401 不写内联报错', async () => {
+  const { ElMessage } = await import('element-plus')
+
+  let resolveCreate!: (v: ShoppingItem) => void
+  vi.mocked(shopApi.create).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolveCreate = resolve
+      }),
+  )
+  const w1 = mount(ShoppingAddForm)
+  await flushPromises()
+  const vm1 = w1.vm as unknown as { form: { display_name: string; quantity: string; unit: string }; onSubmit: () => Promise<void> }
+  vm1.form.display_name = '番茄'
+  vm1.form.quantity = '2'
+  vm1.form.unit = '个'
+  const p = vm1.onSubmit()
+  w1.unmount()
+  resolveCreate(shopItem())
+  await p
+  expect(ElMessage.success).not.toHaveBeenCalled()
+  expect(w1.emitted('created')).toBeUndefined()
+
+  const w2 = mount(ShoppingAddForm)
+  await flushPromises()
+  const vm2 = w2.vm as unknown as {
+    form: { display_name: string; quantity: string; unit: string }
+    onSubmit: () => Promise<void>
+    error: string
+  }
+  vm2.form.display_name = '番茄'
+  vm2.form.quantity = '2'
+  vm2.form.unit = '个'
+  vi.mocked(shopApi.create).mockRejectedValueOnce({ code: 'UNAUTHENTICATED', message: '401', requestId: 'r', status: 401 })
+  await vm2.onSubmit()
+  expect(vm2.error).toBe('')
+  w2.unmount()
 })
