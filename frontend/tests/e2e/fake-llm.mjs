@@ -149,6 +149,15 @@ function buildIngredientDrafts(userText) {
   return { drafts }
 }
 
+/** 从提示词里取用户声明的过敏原（格式由 prompts.py 固定）。 */
+function parseAllergens(text) {
+  const m = /过敏原\(严禁使用\):\s*(.*)/.exec(text ?? '')
+  if (!m) return []
+  const raw = m[1].trim()
+  if (!raw || raw === '无') return []
+  return raw.split(',').map((s) => s.trim()).filter(Boolean)
+}
+
 function buildMealPlan(userText) {
   const inventory = parseInventoryLines(userText)
   const picked = inventory.slice(0, 2)
@@ -174,6 +183,18 @@ function buildMealPlan(userText) {
       estimated_minutes: 10,
       ingredients: [{ name: '青菜', quantity: '1', unit: '把', optional: false }],
       steps: ['清洗', '爆炒'],
+    })
+  }
+  // 「#违禁」指令：让模型**故意**返回含用户过敏原的菜，
+  // 用于检验服务端到底有没有做「禁忌冲突 → 拒绝」的业务校验。
+  const allergens = parseAllergens(userText)
+  if ((userText ?? '').includes('#违禁') && allergens.length > 0) {
+    recipes.push({
+      name: allergens[0] + '拌黄瓜',
+      servings: 2,
+      estimated_minutes: 10,
+      ingredients: [{ name: allergens[0], quantity: '1', unit: '克', optional: false }],
+      steps: ['处理食材', '拌匀'],
     })
   }
   return {

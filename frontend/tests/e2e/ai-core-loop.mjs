@@ -368,6 +368,58 @@ async function main() {
     } else {
       record('未确认计划生成成功（用于校验待确认态）', false, 'HTTP ' + plan2.status)
     }
+
+    // ── 8. 过敏原兜底（BUG-004 的前端部分）────────────────────────────
+    // 服务端**没有**做「禁忌冲突 → 拒绝」的业务规则校验：用户把「花生」设为过敏原后，
+    // 含「花生」的菜品照样建草稿、照样确认扣减。前端这一层负责把冲突摆到确认按钮之前。
+    const prefsBody = {
+      dietary_preferences: [],
+      allergens: ['花生'],
+      disliked_ingredients: [],
+      default_servings: 2,
+      default_budget: '50.00',
+      default_cooking_minutes: 30,
+    }
+    await api('PUT', '/users/me/preferences', token, prefsBody)
+    const plan3 = await api('POST', '/ai/meal-plans', token, {
+      plan_date: '2026-12-08',
+      meals: 2,
+      servings: 2,
+      note: '#违禁',
+    })
+    record('服务端仍然接受含过敏原的计划（缺陷复现，非前端行为）', plan3.status === 201, 'HTTP ' + plan3.status)
+    if (plan3.status === 201) {
+      await goto('/plans/' + plan3.body.id)
+      const conflictText = await js('return document.body.innerText')
+      record(
+        '页面把过敏原冲突摆到确认按钮之前',
+        conflictText.includes('过敏原') && conflictText.includes('花生'),
+        conflictText.slice(0, 60).replace(/\n/g, ' '),
+      )
+      record('提醒文案不替用户断言成分', conflictText.includes('不能替你判断真实成分'))
+      const confirmDisabled = await js(
+        `const b=[...document.querySelectorAll('button')].find(x=>x.textContent.includes('扣减库存'));
+         return b ? b.disabled : null;`,
+      )
+      record('未勾选「已核对成分」时确认按钮不可点', confirmDisabled === true, 'disabled=' + confirmDisabled)
+      const ack = await js(
+        `const c=document.querySelector('.el-checkbox input');
+         if(!c) return false;
+         c.click(); return true;`,
+      )
+      record('存在「我已核对成分」勾选项', ack === true)
+      await sleep(700)
+      const afterAck = await js(
+        `const b=[...document.querySelectorAll('button')].find(x=>x.textContent.includes('扣减库存'));
+         return b ? b.disabled : null;`,
+      )
+      record('勾选后确认按钮恢复可点', afterAck === false, 'disabled=' + afterAck)
+    }
+    // 复原偏好，避免影响后续运行
+    await api('PUT', '/users/me/preferences', token, {
+      ...prefsBody,
+      allergens: [],
+    })
   } catch (e) {
     record('浏览器环节可运行（需 geckodriver 在 :4444）', false, e.message)
   }
