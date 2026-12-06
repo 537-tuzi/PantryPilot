@@ -519,3 +519,45 @@ it('包裹在 RouterView 中时跳转卸载组件仍触发 ElMessage.success；N
     successSpy.mockRestore()
   }
 })
+
+it('超时/上游不可用时如实说明「重试会再生成一份」，不暗示服务端支持幂等去重', async () => {
+  // 服务端只在 POST /meal-plans/{id}/confirm 兑现 Idempotency-Key；
+  // POST /ai/meal-plans 根本不读它 → 重试并不能防重复，前端不能假装能。
+  vi.mocked(prefApi.getPreferences).mockResolvedValueOnce(makePrefs())
+  vi.mocked(aiApi.createMealPlanDraft).mockRejectedValueOnce({
+    code: 'AI_TIMEOUT',
+    message: 'timeout',
+    requestId: 'req-504',
+    status: 504,
+  })
+
+  const { w } = await mountPlanner()
+  await w.find('textarea').setValue('少油少盐')
+  await w.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
+  await flushPromises()
+
+  const text = w.text()
+  expect(text).toContain('上一次请求可能已经生成了一份计划')
+  expect(text).toContain('重试会再生成一份')
+  expect(text).toContain('当前服务端不支持幂等去重')
+  // 并如实说明重复的只是草稿、不会重复扣库存
+  expect(text).toContain('不会重复扣减库存')
+})
+
+it('400/422 这类「请求本身有问题」的失败不附加幂等说明（避免噪声）', async () => {
+  vi.mocked(prefApi.getPreferences).mockResolvedValueOnce(makePrefs())
+  vi.mocked(aiApi.createMealPlanDraft).mockRejectedValueOnce({
+    code: 'AI_OUTPUT_INVALID',
+    message: 'bad output',
+    requestId: 'req-422',
+    status: 422,
+  })
+
+  const { w } = await mountPlanner()
+  await w.find('textarea').setValue('少油少盐')
+  await w.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
+  await flushPromises()
+
+  expect(w.text()).toContain('未能准确识别内容')
+  expect(w.text()).not.toContain('重试会再生成一份')
+})
