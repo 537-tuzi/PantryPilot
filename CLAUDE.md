@@ -30,7 +30,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Pydantic v2 响应始终输出全部字段 → 响应 TS 接口用**必填可空键**（`x: T|null`），`?` 仅用于请求体（PATCH 省略键=不变，null=清空）。
 - JWT HS256 `{sub,exp}` 默认 60 分钟，`expires_in` 是**秒**。**无刷新端点、无服务端登出** → 登出仅客户端清 token，不宣称服务端失效。
 - 库存 PATCH 必带 `expected_version`（乐观锁，409→refetch 保留输入不自动重发）；任何有效变更必带方向正确的 `reason`（add>0/consume<0/adjust）；编辑**按值 diff 省略未改键**；unit 创建后不可改。耗尽=PATCH quantity 0（条目保留）vs 删除=DELETE 软归档（隐藏、幂等）。
-- `/inventory/expiring` 是**裸数组无分页**，含过期项、排除 archived+qty0。`/dashboard/summary` 只给计数（过滤 qty>0），与 `/inventory` 列表 total（不过滤 qty）口径不同（FR-010 跳转须修正）。
+- `/inventory/expiring` 是**裸数组无分页**，含过期项、排除 archived+qty0。`/dashboard/summary` 只给计数（过滤 qty>0），与 `/inventory` 列表 total（不过滤 qty）口径不同 —— 这是**有意保留**（前端详设 D2：首页卡已带脚注「不含已用完的食材」），不是待修的缺陷。
 - 偏好 GET 404=首次设置态（非错误）；PUT 全量替换 upsert（首次也 200），**漏传列表=静默清空 → 永远六字段整表提交**。
 - 采购 DELETE 是**软删除**（置 `status='cancelled'`）**且幂等**（已取消再删直接返回、不报错）；status 含 `cancelled`；勾选只改状态不自动入库/下单。**采购条目一旦取消就再也删不掉**，`seed.py` 也不清采购数据 → 演示/测试账号会累积「已取消」行，录制前需手工清。
 - confirm（Sprint 3）需头 `Idempotency-Key`(UUID) + 行级 `meal_plan_ingredient_id`（ADR-0002，05 §7 示例缺此字段是 P0 文档错误）。
@@ -80,7 +80,7 @@ api → services → domain / repositories → db      ＋  独立的 ai 层
 |---|---|
 | 「今天」（按 `APP_TIMEZONE`） | `app/services/inventory_service.py:26-28` `current_date()` |
 | 临期状态派生 | `app/services/inventory_service.py:31-39` `inventory_status()` |
-| 临期窗口常量 | `app/services/inventory_service.py:23` `EXPIRING_WINDOW_DAYS = 3` |
+| 临期窗口常量 | `app/domain/expiry.py:15` `EXPIRING_WINDOW_DAYS = 3`（repository 已改为引用该常量，**不再是双源**） |
 | 幂等请求哈希 | `app/services/meal_plan_service.py:47-62` `compute_request_hash()` |
 | `source_type` 推导 | `app/services/meal_plan_service.py:65-72` `plan_source_type()`（服务端推导，客户端不得传） |
 | 采购清单去重键 | `app/services/shopping_service.py:32-36` `_item_key()` |
@@ -158,7 +158,7 @@ FastAPI 路由 (app/api/v1/endpoints/*.py)     —— 薄：取 current_user.id�
 - 「今天」= `current_date()` = `datetime.now(ZoneInfo(settings.app_timezone)).date()`，`app_timezone` 默认 `Asia/Shanghai`。
 - **绝不要用 `date.today()` 或不带 `ZoneInfo` 的 `datetime.now()`**。用户表没有时区字段，MVP 全局统一时区（ADR-0001）。
 - **时间戳一律 UTC**（`datetime.now(UTC)`），只有「日期」按用户时区解释。
-- ⚠️ `EXPIRING_WINDOW_DAYS = 3` 在 service 里，但 repository 的 SQL 又**字面量写了一遍 3**（`app/repositories/inventory_repository.py:174,180`）。改窗口必须同时改两处。
+- ~~`EXPIRING_WINDOW_DAYS = 3` 在 service 里，repository 的 SQL 又字面量写了一遍 3~~ → **已修**：常量已上移到 `app/domain/expiry.py:15`，`inventory_repository.py:213,219` 改为引用该常量，**改窗口只需改一处**。
 
 ### 错误处理
 

@@ -184,7 +184,7 @@ node frontend/tests/e2e/ai-core-loop.mjs
 | **AT-05** AI 规划 | 结构完整，禁忌有效，库存未变 | **通过（2026-12-06 补测）**。`POST /ai/meal-plans` 返回 201 + `status=draft` + `requires_confirmation=true`；`ai_provider` 由服务端写入；**生成计划前后库存数量逐条比对完全没变**（AI 不写库存）。计划详情的用料按 `(名称, 单位)` 绑到了真实库存批次（实测 2/2 条 `inventory_item_id` 非空） |
 | **AT-06** 确认扣减 | 只扣一次，流水正确，无负库存 | **通过（2026-12-06 补测）**。确认后库存按确认量**精确**减少、无负库存；同 `Idempotency-Key` 重放 → **HTTP 200 且响应体逐字节一致**、库存**没有二次扣减**；不同 Key 确认已确认计划 → **409 `STATE_CONFLICT`**。流水实测：`reason=meal_plan_deduction`、`source_type=ai`、带 `operation_id` 关联确认记录，且 `sum(delta_quantity) == quantity` 不变量成立（逐条核对 0 条不匹配） |
 | **AT-07** 采购清单 | 状态正确，不自动下单 | **通过**。新建 → 标记 `purchased` 状态正确；**勾选已购不会自动写入库存**（实测库存中同名条目 0 条）；DELETE 是**软删除**（置 `status='cancelled'`，204）**且幂等**（已取消再删是 no-op）—— 与「硬删除」的说法不符，2026-12-06 已更正 `CLAUDE.md` |
-| **AT-08** 部署恢复 | 可访问、持久化、恢复成功 | **通过**。compose 起停正常、健康检查通过；备份为 `pg_dump` 全量 SQL，在**隔离库**上恢复验证成功（表/行数/`alembic_version` 全对），并把备份/恢复的失败模式做了防护（0 字节备份会被拒绝，不会拿它清库） |
+| **AT-08** 部署恢复 | 可访问、持久化、恢复成功 | **通过**。compose 起停正常、健康检查通过；备份为 `pg_dump` 全量 SQL，在**隔离库**上恢复验证成功（表/行数/`alembic_version` 全对），并把备份/恢复的失败模式做了防护（0 字节备份会被拒绝，不会拿它清库）。**2026-12-07 补测「构建产物」**：PR #52 把前端 Dockerfile 从 `npm install` 改成 `npm ci` + 必需的 lockfile，但**镜像从未用新 Dockerfile 构建过** —— 已重建并实测：镜像构建成功、容器起得来、首页 200、`/api/v1` 反代 200；且**核心闭环走查与 15 个演示分镜都跑在「容器里的构建产物」（nginx :80）上**通过（不只是 Vite 开发服务器） |
 
 ## 响应式（NFR-009，浏览器验证）
 
