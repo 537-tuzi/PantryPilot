@@ -201,7 +201,9 @@ async function onConfirm(): Promise<void> {
       </p>
       <p>当前数量：<QuantityText :quantity="currentItem.quantity" :unit="currentItem.unit" /></p>
       <p class="consume-target">
-        <label for="consume-target-input" class="consume-label">目标数量：</label>
+        <label for="consume-target-input" class="consume-label">
+          目标数量<span v-if="currentItem">（{{ currentItem.unit }}）</span>：
+        </label>
         <DecimalInput id="consume-target-input" v-model="target" :disabled="submitting" />
         <el-button size="small" :disabled="submitting" @click="deplete">
           一键耗尽

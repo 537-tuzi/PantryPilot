@@ -291,3 +291,53 @@ it('ConsumeDialog 粘贴带首尾空格的小数可去空白提交', async () =>
   expect(api.update).toHaveBeenCalledWith('i1', { expected_version: 1, quantity: '0.5', reason: 'consume' })
   w.unmount()
 })
+it('删除确认文案与「显示已删除」开关自洽：说的是「隐藏 + 流水保留」而不是「从列表移除」', async () => {
+  // 回归：后端是软归档（置 archived_at），勾上「显示已删除」时该行仍在列表里、
+  // 只带「已删除」徽标。原文案说「删除后将从当前库存列表移除」→ 用户以为删除失败、反复点。
+  const { ElMessageBox } = await import('element-plus')
+  const { createMemoryHistory, createRouter } = await import('vue-router')
+  const { default: InventoryView } = await import('@/views/InventoryView.vue')
+
+  vi.mocked(api.categories).mockResolvedValue([])
+  vi.mocked(api.list).mockResolvedValue({
+    items: [item({ id: 'inv-del', display_name: '牛奶', quantity: '2.000', unit: '盒' })],
+    total: 1,
+    page: 1,
+    page_size: 20,
+  })
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/inventory', name: 'inventory', component: InventoryView },
+      { path: '/inventory/new', name: 'ingredient-form', component: { render: () => null } },
+      { path: '/inventory/:id/edit', name: 'ingredient-edit', component: { render: () => null } },
+      { path: '/ai-entry', name: 'ai-entry', component: { render: () => null } },
+    ],
+  })
+  await router.push({ name: 'inventory' })
+  await router.isReady()
+  const w = mount(InventoryView, { global: { plugins: [router] } })
+  await flushPromises()
+  const delBtn = w.findAll('button').find((b) => b.text().trim() === '删除')!
+  await delBtn.trigger('click')
+  await flushPromises()
+  // Element Plus 的签名是 confirm(message, title, options) —— message 是第 1 个参数
+  const msg = vi.mocked(ElMessageBox.confirm).mock.calls[0]?.[0] ?? ''
+  expect(msg).toContain('删除后将从列表隐藏')
+  expect(msg).toContain('历史流水保留')
+  expect(msg).not.toContain('从当前库存列表移除')
+})
+
+it('ConsumeDialog 目标数量带单位（数量必须与单位同时展示）', async () => {
+  // 回归：「当前数量」那行带了单位，「目标数量」输入框旁边却是裸数字 ——
+  // 这是破坏性操作（耗尽=数量归零）的确认界面，用户点「确认耗尽」前看不到单位。
+  const w = mount(ConsumeDialog, {
+    props: { modelValue: true, item: item({ display_name: '牛奶', quantity: '5.000', unit: '盒' }) },
+  })
+  await flushPromises()
+  const text = w.text()
+  expect(text).toContain('当前数量')
+  expect(text).toContain('5盒')   // 展示去尾零（原始串保留在接口层）
+  expect(text).toContain('目标数量')
+  expect(text).toContain('（盒）')
+})
