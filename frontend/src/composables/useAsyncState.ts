@@ -13,7 +13,10 @@ export interface AsyncState<T> {
 
 export function useAsyncState<T>(fn: () => Promise<T>, opts: { immediate?: boolean } = {}): AsyncState<T> {
   const data = ref<T | null>(null) as Ref<T | null>
-  const loading = ref(false)
+  // 初值 true：首帧就是「加载中」，避免闪一下空态
+  // （计划详情页首帧原本会闪「未找到该膳食计划」）。
+  // 所有使用方都会在 onMounted / 路由变化时触发 execute，所以不会永久转圈。
+  const loading = ref(true)
   const error = ref<NormalizedError | null>(null)
   // 序号守卫：并发 execute() 时只有最后一次可以写 data/error/loading，
   // 避免先发后到的旧响应覆盖新数据（旧响应失败时也不应把新成功结果打成错误态）。

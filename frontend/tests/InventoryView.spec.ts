@@ -354,3 +354,29 @@ it('库存列表展示存储位置（设计规范要求的一列，此前从未�
   const w2 = mount(InventoryTable, { props: { items: [item({ storage_location: null })] } })
   expect(w2.text()).toContain('—')
 })
+
+it('库存列表首帧是骨架屏，不是空态（避免闪一下「还没有添加任何食材」）', async () => {
+  // 回归：loading 初值是 false，而首次 load 在 onMounted 才触发 →
+  // 首帧渲染的是空态，一帧后才切骨架屏。演示视频里这一帧很扎眼。
+  const { createMemoryHistory, createRouter } = await import('vue-router')
+  const { default: InventoryView } = await import('@/views/InventoryView.vue')
+  vi.mocked(api.categories).mockResolvedValue([])
+  vi.mocked(api.list).mockResolvedValue({ items: [], total: 0, page: 1, page_size: 20 })
+
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/inventory', name: 'inventory', component: InventoryView },
+      { path: '/inventory/new', name: 'ingredient-form', component: { render: () => null } },
+      { path: '/inventory/:id/edit', name: 'ingredient-edit', component: { render: () => null } },
+      { path: '/ai-entry', name: 'ai-entry', component: { render: () => null } },
+    ],
+  })
+  await router.push({ name: 'inventory' })
+  await router.isReady()
+
+  // 故意**不** flushPromises：只看首帧
+  const w = mount(InventoryView, { global: { plugins: [router] } })
+  expect(w.find('.el-skeleton').exists()).toBe(true)
+  expect(w.find('.el-empty').exists()).toBe(false)
+})
