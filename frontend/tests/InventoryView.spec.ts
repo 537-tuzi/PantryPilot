@@ -341,3 +341,16 @@ it('ConsumeDialog 目标数量带单位（数量必须与单位同时展示）',
   expect(text).toContain('目标数量')
   expect(text).toContain('（盒）')
 })
+
+it('库存列表展示存储位置（设计规范要求的一列，此前从未实现）', async () => {
+  // 设计规范 §UI-03：「Table：名称/数量/状态/到期日/**存储位置**/操作」。
+  // 存储位置此前只在表单与冲突对比里出现，列表页与临期页都看不到 ——
+  // 用户录了「牛奶/冷藏」「牛肉/冷冻」，列表上却看不出东西在哪。
+  const w = mount(InventoryTable, {
+    props: { items: [item({ display_name: '牛奶', storage_location: '冷藏' })] },
+  })
+  expect(w.text()).toContain('冷藏')
+
+  const w2 = mount(InventoryTable, { props: { items: [item({ storage_location: null })] } })
+  expect(w2.text()).toContain('—')
+})

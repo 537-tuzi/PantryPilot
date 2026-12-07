@@ -35,6 +35,9 @@ function isDepleted(item: InventoryItem): boolean {
       <span class="inv-qty"><QuantityText :quantity="item.quantity" :unit="item.unit" /></span>
       <span class="inv-status"><StatusTag :status="item.status" /></span>
       <span class="inv-date">{{ item.expiry_date ?? '—' }}</span>
+      <span class="inv-location" :title="item.storage_location ?? '未设置'">
+        {{ item.storage_location ?? '—' }}
+      </span>
       <span class="inv-actions">
         <el-button size="small" :disabled="isArchived(item) || isPending(item)" @click="emit('edit', item)">编辑</el-button>
         <el-button size="small" :disabled="isArchived(item) || isPending(item) || isDepleted(item)" @click="emit('consume', item)">
@@ -54,7 +57,9 @@ function isDepleted(item: InventoryItem): boolean {
 }
 .inv-row {
   display: grid;
-  grid-template-columns: minmax(120px, 1fr) minmax(64px, auto) auto auto auto;
+  /* 状态/到期日/存储位置用固定宽度：auto 会按各行内容各自撑开，
+     导致同一列在不同行错位（截图上一眼看过去很毛躁）。 */
+  grid-template-columns: minmax(120px, 1fr) minmax(64px, auto) 4.5em 7.5em 4em auto;
   align-items: center;
   gap: 12px;
   background: #fff;
@@ -97,6 +102,11 @@ function isDepleted(item: InventoryItem): boolean {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
+}
+.inv-location {
+  font-size: 13px;
+  color: #475569;
+  white-space: nowrap;
 }
 .inv-actions :deep(.el-button + .el-button) {
   margin-left: 0;
