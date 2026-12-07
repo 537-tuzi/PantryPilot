@@ -370,3 +370,23 @@ it('数量粘贴去空格；非法日期格式阻断；校验失败或取消日�
   expect(w.text()).toContain('他人牛奶')
   w.unmount()
 })
+it('服务端返回的数量格式异常时：拒绝提交并说明原因，绝不猜一个方向错误的 reason', async () => {
+  // 回归：`compareDecimal` 对非法十进制返回 NaN，而 `NaN !== 0` 为真、
+  // `NaN > 0` 为假 → 旧实现会把 reason 定成 'consume'（方向相反），
+  // 或在只改名称时干脆不带 reason → 后端 400 且提示语驴唇不对马嘴。
+  vi.mocked(api.get).mockResolvedValue(item({ quantity: 'abc' }))
+  const { vm } = await mountForm('ingredient-edit', { id: ID_1 })
+  vm.form.quantity = '2.000'
+  await vm.onSubmit()
+  expect(api.update).not.toHaveBeenCalled()
+  const text = (vm as unknown as { validationError: string }).validationError
+  expect(text).toContain('服务端返回的数量格式异常')
+})
+
+it('服务端数量格式异常时，只改名称也不提交（不能拿猜出来的方向去写流水）', async () => {
+  vi.mocked(api.get).mockResolvedValue(item({ quantity: 'abc' }))
+  const { vm } = await mountForm('ingredient-edit', { id: ID_1 })
+  vm.form.display_name = '牛奶2'
+  await vm.onSubmit()
+  expect(api.update).not.toHaveBeenCalled()
+})

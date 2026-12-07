@@ -166,3 +166,18 @@ it('#8 全局错误状态可设置/清除，且过滤原始英文报错与资源
   expect(appError.value?.message).toBe('自定义中文错误')
   clearAppError()
 })
+it('ConsumeDialog 服务端当前数量格式异常时，提示语说「当前数量格式异常」而不是「目标不得大于当前数量」', async () => {
+  // 回归：旧实现把「服务端数量非法」和「目标太大」合成同一句提示，
+  // 用户会朝完全错误的方向排查（明明是服务端数据坏了）。
+  const w = mount(ConsumeDialog, {
+    props: { modelValue: true, item: item({ quantity: 'abc' }) },
+  })
+  await flushPromises()
+  const btn = w.findAll('button').find((b) => b.text().includes('确认耗尽'))
+  await btn!.trigger('click')
+  await flushPromises()
+  const text = w.text()
+  expect(text).toContain('当前数量格式异常')
+  expect(text).not.toContain('耗尽目标不得大于当前数量')
+  expect(api.update).not.toHaveBeenCalled()
+})
