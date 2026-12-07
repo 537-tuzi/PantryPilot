@@ -27,7 +27,17 @@ export function daysUntil(target: string, today: string): number {
   return daysUntilDatePart(target, today)
 }
 
-/** 临期状态。规则见 文档/02 §7：到期日早于今天为过期；今天至今天+3 天（含）为临期。 */
+/**
+ * @deprecated 临期状态**必须用服务端返回的 `status`**，前端不重算（开发规范 §5.3）。
+ *
+ * 这个函数是客户端重算过期/临期的完整实现，而且把窗口 3 **硬编码在客户端**：
+ * 服务端的窗口常量在 `backend/app/domain/expiry.py`（`EXPIRING_WINDOW_DAYS`），
+ * 两边一旦漂移就会出现「服务端说正常、前端说临期」。
+ *
+ * 它目前**没有任何生产调用方**（只有 tests/format.spec.ts 在用），保留它只是为了让
+ * 既有测试继续绿。**请不要在业务代码里复用它** —— 需要状态就用 `item.status`，
+ * 需要剩余天数用 `appToday.expiryDayLabel(expiryDate, appToday())`。
+ */
 export function expiryStatus(
   expiryDate: string | null | undefined,
   today: string,
