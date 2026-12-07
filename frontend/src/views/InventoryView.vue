@@ -142,7 +142,9 @@ async function onArchive(item: InventoryItem): Promise<void> {
   try {
     const ok = await useConfirm({
       title: '删除食材',
-      message: `确认删除「${item.display_name}（${formatQuantityDisplay(item.quantity, item.unit)}）」？删除后将从当前库存列表移除。`,
+      // 后端是**软归档**（置 archived_at）：开了「显示已删除」时这一行仍在列表里，
+      // 只是打了「已删除」徽标。说「将从列表移除」会让人以为删除失败、反复点。
+      message: `确认删除「${item.display_name}（${formatQuantityDisplay(item.quantity, item.unit)}）」？删除后将从列表隐藏，历史流水保留，可在「显示已删除」中查看。`,
       type: 'warning',
     })
     if (!ok || unmounted) {
