@@ -15,11 +15,18 @@ import type { UserResponse } from '@/types/api'
 
 export type { TokenResponse, UserResponse } from '@/types/api'
 
-let externalSessionChangeHandler: ((loggedOut: boolean) => void) | null = null
+/**
+ * 跨标签页登录态变化回调。
+ * `userChanged` = 是否**换了账号**（同一个账号重新登录不算换人）。
+ * 换人才需要刷新页面 —— 同一个账号重新登录时数据没变，刷新只会白白丢掉未保存的输入。
+ */
+let externalSessionChangeHandler: ((loggedOut: boolean, userChanged: boolean) => void) | null = null
 let authStorageSyncBound = false
 
 /** 注册跨标签页登录态变化回调（由 main.ts 接线，避免 store 静态依赖 router）。 */
-export function setExternalSessionChangeHandler(fn: ((loggedOut: boolean) => void) | null): void {
+export function setExternalSessionChangeHandler(
+  fn: ((loggedOut: boolean, userChanged: boolean) => void) | null,
+): void {
   externalSessionChangeHandler = fn
 }
 
@@ -88,14 +95,16 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   /** 应用启动时拉取当前用户（GET /users/me）；若期间登出/换号则丢弃过期响应。 */
-  async function fetchMe(): Promise<void> {
+  /** 取当前账号信息。返回 null 表示会话已被更新/登出，调用方不要用这个结果。 */
+  async function fetchMe(): Promise<UserResponse | null> {
     const versionAtStart = sessionVersion
     const tokenAtStart = token.value
     const me = await usersApi.getMe()
     if (sessionVersion !== versionAtStart || token.value !== tokenAtStart) {
-      return
+      return null
     }
     user.value = me
+    return me
   }
 
   /** 同步来自其他标签页的 TOKEN_KEY 变更。 */
@@ -104,17 +113,32 @@ export const useAuthStore = defineStore('auth', () => {
     if (nextToken === token.value) {
       return
     }
+    // 先记住旧账号：刷新页面前要判断「是不是换了人」——
+    // 同一个账号在别的标签页重新登录，数据没变，不该刷新（更不该丢掉未保存的输入）。
+    const previousUserId = user.value?.id ?? null
     sessionVersion += 1
     authGeneration += 1
     token.value = nextToken
     user.value = null
     if (!nextToken) {
-      externalSessionChangeHandler?.(true)
-    } else {
-      resetUnauthorizedFlag()
-      externalSessionChangeHandler?.(false)
-      void fetchMe().catch(() => {})
+      externalSessionChangeHandler?.(true, true)
+      return
     }
+    resetUnauthorizedFlag()
+    // 先取新账号身份，再决定要不要刷新；取不到就按「换了人」保守处理。
+    void fetchMe()
+      .then((me) => {
+        if (!me) {
+          // 会话已被更新的请求抢先了，交给新的会话流程处理
+          return
+        }
+        // 认不出旧账号就保守按「换了人」处理（会刷新），别拿不准时留下串号数据
+        const userChanged = previousUserId === null || previousUserId !== me.id
+        externalSessionChangeHandler?.(false, userChanged)
+      })
+      .catch(() => {
+        externalSessionChangeHandler?.(false, true)
+      })
   }
 
   /** 仅清态；跳转由 AppLayout 下拉处理器执行，避免 store→router 循环。 */
