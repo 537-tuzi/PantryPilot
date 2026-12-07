@@ -388,6 +388,10 @@ async function main() {
     const tokenLeft = await js("return localStorage.getItem('pantrypilot.token')")
     record('退出登录后跳回登录页', afterLogout.includes('/login'), afterLogout.split('5200').pop())
     record('退出登录后清掉本地 token', tokenLeft === null || tokenLeft === '')
+  } catch (e) {
+    // 异常也要进汇总：否则前面 record() 收集到的失败会被一起丢掉 ——
+    // CI 里只看到一句「走查异常」，看不到到底哪几步挂了。
+    failures.push(`走查异常：${e?.message || e}`)
   } finally {
     await cleanup().catch((err) => {
       console.warn('清理失败：', err?.message || err)

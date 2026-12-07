@@ -24,6 +24,8 @@ const saving = ref(false)
 const confirmingAllergens = ref(false)
 const saveError = ref('')
 const baseline = ref<UserPreferences | null>(null)
+// 服务端给了一个非法预算时的提示（把原始值显示出来，别让用户对着空框发呆）
+const budgetWarning = ref('')
 const dirty = ref(false)
 
 let loadSeq = 0
@@ -103,6 +105,9 @@ function applyBaseline(p: UserPreferences): void {
   const budgetCents = parseCents2(p.default_budget)
   const rawBudget = typeof p.default_budget === 'string' ? p.default_budget.trim() : ''
   form.default_budget = budgetCents === null ? rawBudget : cents2ToString(budgetCents)
+  // el-input-number 只能显示数字 → 非法值在框里是空的，得把原文写出来，
+  // 否则用户只看到「预算需在 0~99999999.99」却不知道服务端到底给了什么。
+  budgetWarning.value = budgetCents === null ? `服务端返回的预算格式异常（${rawBudget || '空'}），请重新填写` : ''
   form.default_cooking_minutes = p.default_cooking_minutes
 }
 
@@ -113,6 +118,7 @@ function applyDefaults(): void {
   form.default_servings = 2
   form.default_budget = '0.00'
   form.default_cooking_minutes = 30
+  budgetWarning.value = ''
 }
 
 async function load(): Promise<void> {
@@ -358,6 +364,9 @@ defineExpose({ form, onSave, onReset, load, firstRun, baseline, dirty, saveError
             @input="clearSaveError"
             @change="clearSaveError"
           />
+          <p v-if="budgetWarning" class="budget-warning">
+            {{ budgetWarning }}
+          </p>
         </el-form-item>
         <el-form-item label="默认烹饪时间（分钟）">
           <el-input-number
@@ -420,6 +429,12 @@ defineExpose({ form, onSave, onReset, load, firstRun, baseline, dirty, saveError
 .pref-firstrun,
 .pref-save-error {
   margin-bottom: 12px;
+}
+.budget-warning {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: #b45309;
+  line-height: 1.6;
 }
 .pref-actions {
   display: flex;

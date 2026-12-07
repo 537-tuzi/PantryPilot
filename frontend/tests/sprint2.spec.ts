@@ -84,6 +84,21 @@ it('后端返回非法预算时不静默当成 0，而是原样显示让用户�
   expect(vm.form.default_budget).not.toBe('0.00')
 })
 
+it('后端返回非法预算时：输入框显示原文与提示，而不是一个让人摸不着头脑的空框', async () => {
+  // 回归：el-input-number 只能显示数字，非法预算在框里是空的，
+  // 用户只看到「预算需在 0~99999999.99」却不知道服务端到底给了什么。
+  vi.mocked(prefApi.getPreferences).mockResolvedValue({
+    ...prefs,
+    default_budget: 'abc' as unknown as string,
+  })
+  const w = await mountPrefs()
+  const vm = w.vm as unknown as { form: { default_budget: string }; budgetWarning: string }
+  expect(vm.form.default_budget).toBe('abc')
+  expect(vm.budgetWarning).toContain('服务端返回的预算格式异常')
+  expect(vm.budgetWarning).toContain('abc')
+  expect(w.text()).toContain('服务端返回的预算格式异常')
+})
+
 it('偏好保存 PUT 六字段整表（budget 2 位小数字符串）', async () => {
   vi.mocked(prefApi.getPreferences).mockResolvedValue(prefs)
   vi.mocked(prefApi.putPreferences).mockResolvedValue(prefs)
