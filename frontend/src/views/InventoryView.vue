@@ -23,6 +23,7 @@ import {
   hasActiveInventoryFilters,
   isRouteQuerySynced,
   normalizeInventoryFilters,
+  parseInventoryPage,
   parseInventoryQuery,
   serializeInventoryQuery,
 } from '@/utils/inventoryQuery'
@@ -33,8 +34,11 @@ const aiSettings = useAiSettingsStore()
 const filters = ref<InventoryFilters>(parseInventoryQuery(route.query))
 const hasActiveFilters = computed(() => hasActiveInventoryFilters(filters.value))
 
+// 深链带 ?page=N 时首屏就落在第 N 页（D17：分页页码也镜像到 URL）
+const initialPage = parseInventoryPage(route.query)
 const { items, total, page, pageSize, loading, error, load, setPage, setPageSize, refresh } = usePagination<InventoryItem>(
   (params) => inventoryApi.list({ ...params, ...filters.value }),
+  { initialPage },
 )
 
 const consumeVisible = ref(false)
@@ -51,7 +55,7 @@ onMounted(() => {
   // （例如 ?status=not-a-status、?name=<201 字>）。此时列表是"未筛选"的，
   // 但地址栏还显示着那个筛选值 —— 语义不一致，转把这个链接分享出去，
   // 对方看到的也是未筛选，却以为有筛选。这里把地址栏改写成规范形式。
-  const canonical = serializeInventoryQuery(filters.value)
+  const canonical = serializeInventoryQuery(filters.value, initialPage)
   if (!isRouteQuerySynced(route.query, canonical)) {
     void router.replace({ name: 'inventory', query: canonical }).catch(() => {})
   }
@@ -67,34 +71,61 @@ watch(
       return
     }
     const parsed = parseInventoryQuery(q)
-    if (areInventoryFiltersEqual(parsed, filters.value)) {
+    const parsedPage = parseInventoryPage(q)
+    if (!areInventoryFiltersEqual(parsed, filters.value)) {
+      // 筛选变了 → 回到第 1 页并**重新取数**（否则列表还是旧筛选的数据）
+      filters.value = parsed
+      setPage(1)
       return
     }
-    filters.value = parsed
-    setPage(1)
+    // 只有页码变了（浏览器前进/后退、分享链接）→ 翻到那一页
+    if (parsedPage !== page.value) {
+      setPage(parsedPage)
+    }
   },
 )
 
 let replaceSeq = 0
 let pendingReplace = false
 
+/**
+ * 把筛选与页码同步到地址栏。
+ *
+ * 用 replace 而不是 push：搜索框有 300ms 防抖，push 会把历史塞满；
+ * 代价是浏览器后退不撤销筛选/翻页 —— 这是前端详设 D17 已披露的产品取舍。
+ */
+function syncQueryToUrl(nextFilters: InventoryFilters, nextPage: number): void {
+  const target = serializeInventoryQuery(nextFilters, nextPage)
+  // 只有「没有 replace 在途」且「地址栏已经一致」时才跳过。
+  // 有 replace 在途时**必须再发一次**：快速连续改两次筛选，第二次的目标可能
+  // 恰好和当前（尚未更新的）地址栏看着一致 → 若跳过，先发的那次就成了最终结果，
+  // 地址栏会留下第一次的旧值。靠 seq 守卫保证「最后一次生效」。
+  if (!pendingReplace && isRouteQuerySynced(route.query, target)) {
+    return
+  }
+  const seq = ++replaceSeq
+  pendingReplace = true
+  void router
+    .replace({ name: 'inventory', query: target })
+    .catch(() => {})
+    .finally(() => {
+      if (seq === replaceSeq) {
+        pendingReplace = false
+      }
+    })
+}
+
+// 翻页 → 页码写回 URL（刷新/分享不丢页码）
+watch(page, (p) => {
+  syncQueryToUrl(filters.value, p)
+})
+
 function onFilterChange(f: InventoryFilters): void {
   const next = normalizeInventoryFilters(f)
   const changed = !areInventoryFiltersEqual(next, filters.value)
   filters.value = next
-  const nextQuery = serializeInventoryQuery(next)
-  if (pendingReplace || !isRouteQuerySynced(route.query, nextQuery)) {
-    const seq = ++replaceSeq
-    pendingReplace = true
-    void router
-      .replace({ name: 'inventory', query: nextQuery })
-      .catch(() => {})
-      .finally(() => {
-        if (seq === replaceSeq) {
-          pendingReplace = false
-        }
-      })
-  }
+  // 筛选变更 → 页码回到 1，URL 里就不带 page 了
+  syncQueryToUrl(next, changed ? 1 : page.value)
   if (changed) {
     if (error.value) {
       items.value = []
@@ -108,7 +139,7 @@ function onClearFilters(): void {
 }
 
 function onCreate(): void {
-  const q = serializeInventoryQuery(filters.value)
+  const q = serializeInventoryQuery(filters.value, page.value)
   if (Object.keys(q).length > 0) {
     void router.push({ name: 'ingredient-form', query: q }).catch(() => {})
   } else {
@@ -117,7 +148,7 @@ function onCreate(): void {
 }
 
 function onEdit(item: InventoryItem): void {
-  const q = serializeInventoryQuery(filters.value)
+  const q = serializeInventoryQuery(filters.value, page.value)
   if (Object.keys(q).length > 0) {
     void router.push({ name: 'ingredient-edit', params: { id: item.id }, query: q }).catch(() => {})
   } else {

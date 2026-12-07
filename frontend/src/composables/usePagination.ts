@@ -19,11 +19,12 @@ export interface Pagination<T> {
 
 export function usePagination<T>(
   fetcher: (params: { page: number; page_size: number }) => Promise<PageResult<T>>,
-  opts: { pageSize?: number } = {},
+  opts: { pageSize?: number; initialPage?: number } = {},
 ): Pagination<T> {
   const items = ref<T[]>([]) as Ref<T[]>
   const total = ref(0)
-  const page = ref(1)
+  // initialPage：深链带 ?page=N 时首屏就落在第 N 页（而不是先渲染第 1 页再跳）
+  const page = ref(Math.max(1, Math.floor(opts.initialPage ?? 1)))
   const pageSize = ref(opts.pageSize ?? 20)
   // 初值 true：首帧就该是「加载中」，否则首帧会闪一下**空态**
   // （「还没有添加任何食材」/「暂无临期或过期食材」/「采购清单还是空的」），

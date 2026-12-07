@@ -231,7 +231,7 @@ export interface ShoppingItem {
 | D1 | ~~FR-005 分类 Must 不可实现~~：**已闭环** —— 新增 `GET /inventory/categories`（后端返回真实食材库分类）+ seed 关联 `ingredient_id`，分类筛选接真实后端 | 实测：categories 返回 乳制品/肉类/蔬菜/蛋类，演示数据 6 条全部关联 | PR #19 |
 | D2 | **FR-010 统计与列表口径不同**：dashboard 过滤 `quantity > 0`，列表不过滤 —— 这是**有意保留**的差异：耗尽（quantity=0）的条目要留在列表里，用户才能看到并清理它（清单「耗尽→条目保留」）| 已按原定处理方式闭环：首页统计卡显式标注「不含已用完的食材」，跳转目标也已修正（库存→/inventory、临期/过期→/expiry）。两侧数字不同是预期行为，不是缺陷 | 批评 G1/T3 |
 | D3 | 名称长度 03 §5 1~80 vs 后端 1~200 | 创建 80、编辑容忍 200；登记文档同步 | G21 |
-| D4 | **台账 Sprint计划 row3 vs Backlog Sprint 列矛盾**（确认扣减/采购 Sprint1 vs Sprint3） | 以 Backlog+01+README 三源为准；登记待 PO 确认 | F16 |
+| D4 | ~~台账 Sprint计划 row3 vs Backlog Sprint 列矛盾~~（确认扣减/采购 Sprint1 vs Sprint3） | **已由 PO 确认并校准**（2026-12）：台账 Sprint计划与 Backlog 的 Sprint 列现已一致（确认扣减/采购均在 Sprint 3），以 Backlog+01+README 三源为准 | F16 |
 | D5 | ~~Backlog "已完成"实指后端、前端全占位~~：**已过时** —— 10 个页面均已实现（UI-01~UI-10） | 本 spec 的起点描述已失效 | PR #12/#13/#19 |
 | D6 | 文档"用户时区" vs ADR-0001 应用时区 | 以 ADR-0001 为准（appToday）；登记 | F10 |
 | D7 | 05 §7 confirm 示例缺 meal_plan_ingredient_id（P0） | Sprint 3 实现前必须修文档；types 已冻结正确契约 | F1/ADR-0002 |
@@ -244,7 +244,7 @@ export interface ShoppingItem {
 | D14 | InventoryTable 用响应式 div 列表（CSS grid）替代 el-table | jsdom 可测 + NFR-009；功能等价 | 审查 Task 11 |
 | D15 | 日期用 el-input type=date、unit 自由输入替代 el-date-picker/el-select | jsdom 可测；功能等价 | 实现 |
 | D16 | reason 全自动推导（增 add/减 consume/元数据 adjust），无用户选择器 | 契约正确；用户不可 override 为 adjust（minor 延后） | 审查 Minor |
-| D17 | 筛选 query 镜像**已补齐**（筛选写回 URL、深链四参全认、新增/编辑保留筛选）；**分页页码仍未镜像** | 刷新/分享不丢筛选；代价是浏览器后退不撤销筛选（用 replace，避免搜索框防抖塞满历史），已作为产品取舍披露 | PR #17 |
+| D17 | 筛选 query 镜像**已补齐**（筛选写回 URL、深链四参全认、新增/编辑保留筛选）；**分页页码也已补齐**（2026-12：翻页写回 ?page=N，深链首屏即落在该页，改筛选回第 1 页） | 刷新/分享不丢筛选与页码；代价是浏览器后退不撤销筛选/翻页（用 replace，避免搜索框防抖塞满历史），已作为产品取舍披露 | PR #17 / PR #67 |
 | D18 | ~~preferences/shopping/mealPlans service 签名文件延后~~：**已实现** | api/ 下已按域拆分 | PR #19 |
 | D19 | ~~单位预设常量未建；expiring 大数组渲染上限未做；useAsyncState 序号守卫未加~~：**三项均已补齐** | 单位预设（只提示不强制、不改写用户输入）；渲染上限 100 条并显式告知未显示条数（统计口径仍按全部条目）；序号守卫照 usePagination 的既有模式 | PR #14/#21 |
 
