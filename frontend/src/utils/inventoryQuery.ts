@@ -62,7 +62,10 @@ export function parseInventoryQuery(query: LocationQuery): InventoryFilters {
 }
 
 /** 将激活中的筛选条件序列化为干净的 URL query（仅含有效非空键）。 */
-export function serializeInventoryQuery(filters: InventoryFilters): Record<string, string> {
+export function serializeInventoryQuery(
+  filters: InventoryFilters,
+  page = 1,
+): Record<string, string> {
   const norm = normalizeInventoryFilters(filters)
   const out: Record<string, string> = {}
   if (norm.name) {
@@ -77,7 +80,25 @@ export function serializeInventoryQuery(filters: InventoryFilters): Record<strin
   if (norm.include_archived) {
     out.include_archived = 'true'
   }
+  // 分页页码也镜像到 URL（前端详设 D17）：刷新/分享不丢页码。
+  // 第 1 页是默认值，不写进 URL（保持链接短）。
+  if (Number.isFinite(page) && page > 1) {
+    out.page = String(Math.floor(page))
+  }
   return out
+}
+
+/** 从 query 解析页码：正整数才认，其余一律回到第 1 页。 */
+export function parseInventoryPage(query: LocationQuery): number {
+  const raw = firstSingleString(query.page)
+  if (!raw) {
+    return 1
+  }
+  const parsed = Number(raw)
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    return 1
+  }
+  return parsed
 }
 
 export function hasActiveInventoryFilters(filters: InventoryFilters): boolean {

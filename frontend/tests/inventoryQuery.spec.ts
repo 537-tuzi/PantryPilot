@@ -14,12 +14,14 @@ vi.mock('@/api/inventory', () => ({
 }))
 
 import * as inventoryApi from '@/api/inventory'
+import type { InventoryItem } from '@/types/api'
 import InventoryToolbar from '@/components/inventory/InventoryToolbar.vue'
 import InventoryView from '@/views/InventoryView.vue'
 import {
   areInventoryFiltersEqual,
   hasActiveInventoryFilters,
   isRouteQuerySynced,
+  parseInventoryPage,
   parseInventoryQuery,
   serializeInventoryQuery,
 } from '@/utils/inventoryQuery'
@@ -301,4 +303,91 @@ it('长度在上限内的 name/category 正常发给后端', async () => {
   const last = vi.mocked(inventoryApi.list).mock.calls.at(-1)?.[0]
   expect(last?.name).toBe(okName)
   expect(last?.category).toBe(okCategory)
+})
+
+function rowItem(): InventoryItem {
+  return {
+    id: 'row-1',
+    ingredient_id: null,
+    display_name: '牛奶',
+    quantity: '1.000',
+    unit: '盒',
+    purchase_date: null,
+    expiry_date: '2026-12-20',
+    storage_location: '冷藏',
+    status: 'normal',
+    version: 1,
+    archived_at: null,
+    created_at: '2026-11-30T00:00:00Z',
+    updated_at: '2026-11-30T00:00:00Z',
+  }
+}
+
+describe('分页页码镜像（D17）', () => {
+  it('parseInventoryPage 只认正整数，其余回第 1 页', () => {
+    expect(parseInventoryPage({ page: '3' })).toBe(3)
+    expect(parseInventoryPage({ page: '1' })).toBe(1)
+    expect(parseInventoryPage({ page: '0' })).toBe(1)
+    expect(parseInventoryPage({ page: '-2' })).toBe(1)
+    expect(parseInventoryPage({ page: 'abc' })).toBe(1)
+    expect(parseInventoryPage({ page: '2.5' })).toBe(1)
+    expect(parseInventoryPage({ page: ['3', '4'] })).toBe(1)
+    expect(parseInventoryPage({})).toBe(1)
+  })
+
+  it('serializeInventoryQuery 只在第 2 页起才写 page', () => {
+    expect(serializeInventoryQuery({}, 1)).toEqual({})
+    expect(serializeInventoryQuery({}, 2)).toEqual({ page: '2' })
+    expect(serializeInventoryQuery({ status: 'expiring' }, 3)).toEqual({
+      status: 'expiring',
+      page: '3',
+    })
+  })
+
+  it('翻到第 2 页 → 地址栏出现 page=2；刷新后仍落在第 2 页', async () => {
+    const router = makeRouter()
+    await router.push('/inventory')
+    await router.isReady()
+    vi.mocked(inventoryApi.list).mockResolvedValue({ items: [rowItem()], total: 40, page: 1, page_size: 20 })
+    const w = mount({ components: { RouterView }, template: '<RouterView />' }, { global: { plugins: [router] } })
+    await flushPromises()
+
+    // 翻页 → 页码写回 URL
+    w.findComponent({ name: 'ElPagination' }).vm.$emit('update:current-page', 2)
+    await flushPromises()
+    expect(router.currentRoute.value.query.page).toBe('2')
+    expect(vi.mocked(inventoryApi.list).mock.calls.at(-1)?.[0]).toMatchObject({ page: 2 })
+
+    // 刷新（重新挂载同一个 URL）→ 首屏就请求第 2 页
+    vi.mocked(inventoryApi.list).mockClear()
+    const w2 = mount({ components: { RouterView }, template: '<RouterView />' }, { global: { plugins: [router] } })
+    await flushPromises()
+    expect(vi.mocked(inventoryApi.list).mock.calls[0]?.[0]).toMatchObject({ page: 2 })
+    w2.unmount()
+  })
+
+  it('深链 ?page=2 首屏就取第 2 页，且不重写地址栏', async () => {
+    const router = makeRouter()
+    await router.push('/inventory?page=2')
+    await router.isReady()
+    vi.mocked(inventoryApi.list).mockResolvedValue({ items: [rowItem()], total: 40, page: 2, page_size: 20 })
+    mount({ components: { RouterView }, template: '<RouterView />' }, { global: { plugins: [router] } })
+    await flushPromises()
+    expect(vi.mocked(inventoryApi.list).mock.calls[0]?.[0]).toMatchObject({ page: 2 })
+    expect(router.currentRoute.value.query.page).toBe('2')
+  })
+
+  it('改筛选 → 页码回到 1，地址栏里的 page 消失', async () => {
+    const router = makeRouter()
+    await router.push('/inventory?page=3')
+    await router.isReady()
+    vi.mocked(inventoryApi.list).mockResolvedValue({ items: [rowItem()], total: 40, page: 3, page_size: 20 })
+    const w = mount({ components: { RouterView }, template: '<RouterView />' }, { global: { plugins: [router] } })
+    await flushPromises()
+
+    w.findComponent(InventoryToolbar).vm.$emit('change', { status: 'expiring' })
+    await flushPromises()
+    expect(router.currentRoute.value.query.page).toBeUndefined()
+    expect(vi.mocked(inventoryApi.list).mock.calls.at(-1)?.[0]).toMatchObject({ page: 1 })
+  })
 })
