@@ -138,6 +138,8 @@ it('setupSessionHandlers：跨标签 StorageEvent 登出跳 login；在 login �
   expect(readPlanDraftNotices('11111111-1111-4111-8111-111111111111')).toBeNull()
   expect(ElMessageBox.confirm).toHaveBeenCalled()
   expect(reloadSpy).toHaveBeenCalledTimes(1)
+  // 换号时必须真的去取新账号身份，否则分不清「同号重登」与「换人」
+  expect(usersApi.getMe).toHaveBeenCalled()
 
   // 4) 已在业务页时另一标签退出登录 -> 跳回 /login
   window.dispatchEvent(new StorageEvent('storage', { key: 'pantrypilot.token', oldValue: 'tok-user-b', newValue: null }))

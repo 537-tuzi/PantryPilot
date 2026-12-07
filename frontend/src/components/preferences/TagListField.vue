@@ -12,6 +12,9 @@ const props = withDefaults(
 )
 const emit = defineEmits<{ 'update:modelValue': [value: string[]] }>()
 
+// 必须把 **RegExp 对象**传给 el-input-tag 的 delimiter：
+// 模板里写 `:delimiter="/[,，、]/"` 传过去的是字面字符串 "/[,，、]/"，
+// 而 Element Plus 内部用 `input.split(props.delimiter)`（字符串 split）→ 永远切不开。
 const TAG_DELIMITER_RE = /[,，、]+/
 
 function onChange(tags: string[]): void {
@@ -46,7 +49,7 @@ function onChange(tags: string[]): void {
     :disabled="disabled"
     :save-on-blur="true"
     :max="maxItems"
-    :delimiter="/[,，、]/"
+    :delimiter="TAG_DELIMITER_RE"
     @update:model-value="onChange"
   />
 </template>

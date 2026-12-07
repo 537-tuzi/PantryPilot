@@ -13,6 +13,10 @@ import {
   ElInput,
   ElInputNumber,
   ElInputTag,
+  ElLoading,
+  ElMessage,
+  ElMessageBox,
+  ElNotification,
   ElPagination,
   ElRadio,
   ElSelect,
@@ -38,6 +42,10 @@ const COMPONENTS: Plugin[] = [
   ElInput,
   ElInputNumber,
   ElInputTag,
+  ElLoading,
+  ElMessage,
+  ElMessageBox,
+  ElNotification,
   ElPagination,
   ElRadio,
   ElSelect,
@@ -47,7 +55,15 @@ const COMPONENTS: Plugin[] = [
   ElTooltip,
 ]
 
-/** 显式集中注册项目使用的 20 个 Element Plus 主组件插件（当前仍经由主入口导出；彻底减重需配合按子路径导入与按需样式插件）。 */
+/**
+ * 显式集中注册项目使用的 Element Plus 主组件插件。
+ *
+ * 连同 4 个**服务类**（ElMessage / ElMessageBox / ElNotification / ElLoading）一起装：
+ * 它们的 install 会把 app 上下文挂上去（`MessageBox._context`），
+ * 不装的话确认弹窗跑在 `emptyAppContext` 里 —— 拿不到 app 级 errorHandler / provides / locale。
+ *
+ * （当前仍经由主入口导出；彻底减重需配合按子路径导入与按需样式插件。）
+ */
 export const registerElementPlus: Plugin = {
   install(app) {
     for (const component of COMPONENTS) {
