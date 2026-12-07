@@ -25,7 +25,11 @@ export function usePagination<T>(
   const total = ref(0)
   const page = ref(1)
   const pageSize = ref(opts.pageSize ?? 20)
-  const loading = ref(false)
+  // 初值 true：首帧就该是「加载中」，否则首帧会闪一下**空态**
+  // （「还没有添加任何食材」/「暂无临期或过期食材」/「采购清单还是空的」），
+  // 一帧后才切骨架屏 —— 演示视频里这一帧很扎眼。
+  // 所有使用方都在 onMounted 里触发首次 load，所以初值 true 不会造成永久转圈。
+  const loading = ref(true)
   const error = ref<NormalizedError | null>(null)
   let seq = 0
 
