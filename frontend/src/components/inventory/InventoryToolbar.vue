@@ -43,15 +43,23 @@ watch(
 
 // 分类选项来自后端真实食材库（无硬编码）
 const categoryOptions = ref<string[]>([])
-onMounted(() => {
+// 加载失败要**看得见**：静默把下拉清空，用户只会以为「没有分类」，
+// 不知道是接口挂了（分类下拉失败 → 列表筛选看着像没生效）。
+const categoryError = ref('')
+
+function loadCategories(): void {
+  categoryError.value = ''
   categories()
     .then((list) => {
       categoryOptions.value = list
     })
     .catch(() => {
       categoryOptions.value = []
+      categoryError.value = '分类选项加载失败，分类筛选暂时不可用'
     })
-})
+}
+
+onMounted(loadCategories)
 
 onBeforeUnmount(() => {
   clearTimeout(timer)
@@ -127,6 +135,13 @@ function onArchived(value: string | number | boolean): void {
     >
       <el-option v-for="c in categoryOptions" :key="c" :label="c" :value="c" />
     </el-select>
+    <span v-if="categoryError" class="toolbar-hint toolbar-hint--error">
+      {{ categoryError }}
+      <el-button link type="primary" size="small" @click="loadCategories">重试</el-button>
+    </span>
+    <span v-else-if="local.category" class="toolbar-hint">
+      分类筛选仅匹配<strong>已关联食材库</strong>的条目（手动新增与 AI 录入的条目没有分类）。
+    </span>
     <el-select
       :model-value="local.status"
       aria-label="按状态筛选"
@@ -174,6 +189,17 @@ function onArchived(value: string | number | boolean): void {
 }
 .toolbar-search {
   width: 200px;
+}
+.toolbar-hint {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--pp-ink);
+  opacity: 0.75;
+  max-width: 340px;
+}
+.toolbar-hint--error {
+  color: #b45309;
+  opacity: 1;
 }
 .toolbar-select {
   width: 130px;

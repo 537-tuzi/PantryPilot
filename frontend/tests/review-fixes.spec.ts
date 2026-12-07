@@ -181,3 +181,27 @@ it('ConsumeDialog 服务端当前数量格式异常时，提示语说「当前�
   expect(text).not.toContain('耗尽目标不得大于当前数量')
   expect(api.update).not.toHaveBeenCalled()
 })
+
+it('分类筛选：诚实说明只匹配「已关联食材库」的条目（前端自建条目没有分类）', async () => {
+  // 回归：设计规范 D1 要求「诚实空态提示『仅匹配已关联食材库的条目』」，
+  // 实现换成真接口后把那句提示丢了 → 用户点分类永远空，却像自己的筛选写错了。
+  vi.mocked(api.categories).mockResolvedValue(['乳制品', '蔬菜'])
+  const w = mount(InventoryToolbar, { props: { modelValue: { name: '', category: '乳制品' } } })
+  await flushPromises()
+  expect(w.text()).toContain('仅匹配')
+  expect(w.text()).toContain('已关联食材库')
+  expect(w.text()).toContain('手动新增')
+})
+
+it('分类下拉加载失败：显示错误与重试入口，不静默清空', async () => {
+  vi.mocked(api.categories).mockRejectedValue({
+    code: 'INTERNAL_ERROR',
+    message: 'boom',
+    requestId: 'r',
+    status: 500,
+  })
+  const w = mount(InventoryToolbar, { props: { modelValue: { name: '', category: '' } } })
+  await flushPromises()
+  expect(w.text()).toContain('分类选项加载失败')
+  expect(w.text()).toContain('重试')
+})
