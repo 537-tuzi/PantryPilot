@@ -260,7 +260,7 @@ npm run test -- tests/format.spec.ts   # 单个测试文件
 
 8. **应用连的是数据库超级用户**（`deploy/docker-compose.yml:33`）：实测 `current_user = pantry`、`is_superuser = True`。ADR-0002 的「应用账号对 `inventory_transactions` 只有 SELECT/INSERT」**没有任何数据库层强制**，仓库里也没有应用账号授权脚本 —— **追加式审计目前只靠应用代码自律**。需补 `pantrypilot_app` 最小权限账号。
 9. **compose 的 `${POSTGRES_*}` 插值不读根目录 `.env`**：compose 的项目目录是 `deploy/`，它找 `deploy/.env`（不存在）→ 回落默认值。但 `dev.sh` 会 `set -a; . ./.env` 导出到 shell，而 **shell 环境变量在 compose 插值中优先级最高** → 所以 **`dev.sh` 路径生效、直连 `docker compose` 不生效**（`README.md` 的「底层等价命令」正是直连那条）。另外 `bootstrap.sh` 只在 `.env` **不存在**时才从 `.env.example` 复制，老 `.env` 永远补不上 `POSTGRES_*`/`*_PORT`。
-10. **登录接口存在用户枚举时序侧信道**（`auth_service.py:46`）：实测未知邮箱 **~0ms**、已注册邮箱 **~76ms**（Argon2id 耗时），响应体与状态码完全一致，只能靠计时区分。注册接口还会**明文回显「邮箱已被占用」**；登录/注册**均无限流**。
+10. ~~登录接口存在用户枚举时序侧信道~~ → **已修**（`auth_service.py:53-55`）：未知邮箱也走一次 Argon2id 校验（`_DUMMY_PASSWORD_HASH`）来对齐耗时。**2026-12-07 实测**：未知邮箱平均 90ms、已注册邮箱 91ms，已无法区分；响应体与状态码也完全一致。注册接口的「邮箱已被占用」明文回显**也已修**（现在统一回 "Username or email is already registered"，前端再映射成「用户名或邮箱已被注册」）。⚠️ **仍成立的一条**：登录/注册**均无限流**（依赖里也没有限流库）。
 11. **JWT 无吊销机制**（无 `token_version`/`jti`/logout/改密），泄露令牌 60 分钟内不可作废；`auth_service` 里也没有改密路径。
 12. **`X-Request-ID` 完全由客户端控制且无字符/长度校验**；4xx 与认证失败**完全不落日志**；日志脱敏正则遗漏 `secret_key=`/`api_key=`/Basic 认证/Cookie。
 13. ~~`MealPlanRepository.list_ingredients()` 与 `RecipeRepository.get()` 的签名里没有 `user_id`~~ → **已修**：`list_ingredients(db, user_id, plan_id, …)` 已带 `user_id`；`RecipeRepository.get` 已改名 `get_visible(db, user_id, recipe_id)` 并带 user_id 限定（公开菜谱 `user_id IS NULL` + 本人菜谱）。
