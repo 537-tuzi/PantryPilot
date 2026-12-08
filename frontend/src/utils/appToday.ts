@@ -5,7 +5,22 @@
  * 两者**必须一致**：服务端按 APP_TIMEZONE 算 status，前端按这里的时区算「剩余天数」，
  * 不一致时两者会差一天。改后端配置时要一并重建前端镜像。
  */
-const APP_TIMEZONE = import.meta.env.VITE_APP_TIMEZONE || 'Asia/Shanghai'
+const DEFAULT_APP_TIMEZONE = 'Asia/Shanghai'
+
+function resolveAppTimezone(raw: string | undefined): string {
+  const candidate = typeof raw === 'string' ? raw.trim() : ''
+  if (!candidate) {
+    return DEFAULT_APP_TIMEZONE
+  }
+  try {
+    new Intl.DateTimeFormat('en-CA', { timeZone: candidate })
+    return candidate
+  } catch {
+    return DEFAULT_APP_TIMEZONE
+  }
+}
+
+const APP_TIMEZONE = resolveAppTimezone(import.meta.env.VITE_APP_TIMEZONE)
 
 /** 应用时区的今天（YYYY-MM-DD），非浏览器本地。 */
 export function appToday(): string {

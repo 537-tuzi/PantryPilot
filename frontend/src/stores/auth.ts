@@ -113,11 +113,12 @@ export const useAuthStore = defineStore('auth', () => {
     if (nextToken === token.value) {
       return
     }
-    // 先记住旧账号：刷新页面前要判断「是不是换了人」——
+    // 先记住旧账号与当前版本：刷新页面前要判断「是不是换了人」——
     // 同一个账号在别的标签页重新登录，数据没变，不该刷新（更不该丢掉未保存的输入）。
     const previousUserId = user.value?.id ?? null
     sessionVersion += 1
     authGeneration += 1
+    const versionAtSync = sessionVersion
     token.value = nextToken
     user.value = null
     if (!nextToken) {
@@ -128,8 +129,8 @@ export const useAuthStore = defineStore('auth', () => {
     // 先取新账号身份，再决定要不要刷新；取不到就按「换了人」保守处理。
     void fetchMe()
       .then((me) => {
-        if (!me) {
-          // 会话已被更新的请求抢先了，交给新的会话流程处理
+        if (!me || sessionVersion !== versionAtSync) {
+          // 会话已被更新或登出，丢弃过期结果，避免误跳转或误弹窗
           return
         }
         // 认不出旧账号就保守按「换了人」处理（会刷新），别拿不准时留下串号数据
@@ -137,6 +138,9 @@ export const useAuthStore = defineStore('auth', () => {
         externalSessionChangeHandler?.(false, userChanged)
       })
       .catch(() => {
+        if (sessionVersion !== versionAtSync) {
+          return
+        }
         externalSessionChangeHandler?.(false, true)
       })
   }

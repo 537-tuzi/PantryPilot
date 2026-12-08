@@ -5,8 +5,10 @@ import type { InventoryStatus } from '@/types/api'
 
 export const MAX_INVENTORY_NAME_QUERY = 200
 export const MAX_INVENTORY_CATEGORY_QUERY = 100
+export const MAX_INVENTORY_PAGE = 100_000
 
 const VALID_STATUSES: ReadonlySet<InventoryStatus> = new Set(['normal', 'expiring', 'expired'])
+const POSITIVE_INT_RE = /^[1-9]\d*$/
 
 function firstSingleString(raw: unknown): string | undefined {
   if (typeof raw === 'string') {
@@ -81,21 +83,22 @@ export function serializeInventoryQuery(
     out.include_archived = 'true'
   }
   // 分页页码也镜像到 URL（前端详设 D17）：刷新/分享不丢页码。
-  // 第 1 页是默认值，不写进 URL（保持链接短）。
-  if (Number.isFinite(page) && page > 1) {
-    out.page = String(Math.floor(page))
+  // 第 1 页是默认值，不写进 URL（保持链接短）；与 parseInventoryPage 对齐上限，超限不写出。
+  const normalizedPage = Number.isFinite(page) ? Math.floor(page) : 1
+  if (normalizedPage > 1 && normalizedPage <= MAX_INVENTORY_PAGE) {
+    out.page = String(normalizedPage)
   }
   return out
 }
 
-/** 从 query 解析页码：正整数才认，其余一律回到第 1 页。 */
+/** 从 query 解析页码：仅接受正整数且不超上限（防 1e3 / 02 / 超大整数溢出），其余回第 1 页。 */
 export function parseInventoryPage(query: LocationQuery): number {
   const raw = firstSingleString(query.page)
-  if (!raw) {
+  if (!raw || !POSITIVE_INT_RE.test(raw)) {
     return 1
   }
   const parsed = Number(raw)
-  if (!Number.isInteger(parsed) || parsed < 1) {
+  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > MAX_INVENTORY_PAGE) {
     return 1
   }
   return parsed

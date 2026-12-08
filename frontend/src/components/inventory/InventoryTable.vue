@@ -59,7 +59,7 @@ function isDepleted(item: InventoryItem): boolean {
   display: grid;
   /* 状态/到期日/存储位置用固定宽度：auto 会按各行内容各自撑开，
      导致同一列在不同行错位（截图上一眼看过去很毛躁）。 */
-  grid-template-columns: minmax(120px, 1fr) minmax(64px, auto) 4.5em 7.5em 4em auto;
+  grid-template-columns: minmax(120px, 1fr) minmax(64px, auto) 4.5em 7.5em 5.5em auto;
   align-items: center;
   gap: 12px;
   background: #fff;
@@ -104,14 +104,17 @@ function isDepleted(item: InventoryItem): boolean {
   gap: 4px;
 }
 .inv-location {
+  min-width: 0;
   font-size: 13px;
   color: #475569;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .inv-actions :deep(.el-button + .el-button) {
   margin-left: 0;
 }
-@media (max-width: 960px) {
+@media (max-width: 1080px) {
   .inv-row {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }

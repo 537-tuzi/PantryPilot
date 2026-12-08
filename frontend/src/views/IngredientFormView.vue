@@ -15,7 +15,7 @@ import type { InventoryItem, InventoryUpdateRequest } from '@/types/api'
 import { compareDecimal, isValidDecimal } from '@/utils/decimal'
 import { mapErrorMessage, showErrorToast } from '@/utils/errorMap'
 import { formatQuantityDisplay } from '@/utils/formatDisplay'
-import { parseInventoryQuery, serializeInventoryQuery } from '@/utils/inventoryQuery'
+import { parseInventoryPage, parseInventoryQuery, serializeInventoryQuery } from '@/utils/inventoryQuery'
 import { isValidUuid } from '@/utils/uuid'
 
 interface ConflictDiffRow {
@@ -31,7 +31,9 @@ const router = useRouter()
 const id = computed(() => route.params.id as string | undefined)
 const isEdit = computed(() => Boolean(id.value))
 const hasValidEditId = computed(() => !isEdit.value || isValidUuid(id.value))
-const inventoryQuery = computed(() => serializeInventoryQuery(parseInventoryQuery(route.query)))
+const inventoryQuery = computed(() =>
+  serializeInventoryQuery(parseInventoryQuery(route.query), parseInventoryPage(route.query)),
+)
 
 function goInventory(): void {
   const q = inventoryQuery.value

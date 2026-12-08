@@ -390,3 +390,55 @@ it('服务端数量格式异常时，只改名称也不提交（不能拿猜出�
   await vm.onSubmit()
   expect(api.update).not.toHaveBeenCalled()
 })
+
+it('携带筛选与 page=2 进入新增/编辑页，保存或取消返回时均保留 page=2', async () => {
+  vi.mocked(api.create).mockResolvedValueOnce(item())
+  const { vm: createVm, router: createRouter1, w: w1 } = await mountForm(
+    'ingredient-form',
+    {},
+    { status: 'expiring', page: '2' },
+  )
+  createVm.form.display_name = '番茄'
+  createVm.form.quantity = '3'
+  createVm.form.unit = '个'
+  await createVm.onSubmit()
+  await flushPromises()
+  expect(createRouter1.currentRoute.value.name).toBe('inventory')
+  expect(createRouter1.currentRoute.value.query).toEqual({ status: 'expiring', page: '2' })
+  w1.unmount()
+
+  vi.mocked(api.get).mockResolvedValueOnce(item())
+  const { router: editRouter, w: w2 } = await mountForm(
+    'ingredient-edit',
+    { id: ID_1 },
+    { category: '乳制品', page: '2' },
+  )
+  const cancelBtn = w2.findAll('button').find((b) => b.text().trim() === '取消')
+  expect(cancelBtn).toBeDefined()
+  await cancelBtn!.trigger('click')
+  await flushPromises()
+  expect(editRouter.currentRoute.value.name).toBe('inventory')
+  expect(editRouter.currentRoute.value.query).toEqual({ category: '乳制品', page: '2' })
+  w2.unmount()
+
+  // 非法 UUID 空态页返回同样保留 page=2，且非法 page=foo 被剥离
+  const { router: badUuidRouter, w: w3 } = await mountForm(
+    'ingredient-edit',
+    { id: 'not-a-uuid' },
+    { status: 'expiring', page: '2' },
+  )
+  await w3.findAll('button').find((b) => b.text().includes('返回库存'))!.trigger('click')
+  await flushPromises()
+  expect(badUuidRouter.currentRoute.value.query).toEqual({ status: 'expiring', page: '2' })
+  w3.unmount()
+
+  const { router: badPageRouter, w: w4 } = await mountForm(
+    'ingredient-form',
+    {},
+    { status: 'normal', page: 'foo' },
+  )
+  await w4.findAll('button').find((b) => b.text().trim() === '取消')!.trigger('click')
+  await flushPromises()
+  expect(badPageRouter.currentRoute.value.query).toEqual({ status: 'normal' })
+  w4.unmount()
+})

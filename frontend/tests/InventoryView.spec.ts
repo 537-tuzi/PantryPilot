@@ -379,4 +379,17 @@ it('库存列表首帧是骨架屏，不是空态（避免闪一下「还没有�
   const w = mount(InventoryView, { global: { plugins: [router] } })
   expect(w.find('.el-skeleton').exists()).toBe(true)
   expect(w.find('.el-empty').exists()).toBe(false)
+  w.unmount()
+})
+
+it('InventoryTable 超长存储位置保留完整 title 供悬停查看', () => {
+  const longLoc = '冰箱冷藏室上层靠右侧保鲜抽屉里'
+  const w = mount(InventoryTable, {
+    props: { items: [item({ storage_location: longLoc })] },
+  })
+  const loc = w.find('.inv-location')
+  expect(loc.exists()).toBe(true)
+  expect(loc.attributes('title')).toBe(longLoc)
+  expect(loc.text()).toBe(longLoc)
+  w.unmount()
 })
