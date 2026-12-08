@@ -118,6 +118,22 @@ curl http://localhost/health
 | `10_工程管理台账.xlsx` | 执行期唯一台账：人员与RACI、Backlog、Sprint、RTM、风险、缺陷、ADR、用例 |
 | `开发规范.md` | 分支、目录归属、代码规范、提交流程、DoD |
 
+## 第三方许可
+
+本项目自身的许可待团队按课程/交付要求选定（`文档/08` §6）。**依赖侧已实测核对**
+（清单与复现命令见 `docs/reviews/2026-12-09-第三方依赖许可清单.md`）：
+
+| 依赖 | 许可 |
+|---|---|
+| vue / vue-router / pinia / axios / element-plus / @element-plus/icons-vue / vite / vitest / eslint / prettier / @vue/test-utils / jsdom | MIT |
+| fastapi / sqlalchemy / alembic / pydantic / pydantic-settings / pyjwt / argon2-cffi | MIT |
+| uvicorn / httpx | BSD-3-Clause |
+| typescript / python-multipart / opentelemetry-api | Apache-2.0 |
+| email-validator | Unlicense |
+| **psycopg / psycopg-binary** | **LGPL-3.0-only**（弱 copyleft：仅以库的方式使用，不影响本项目整体按宽松许可发布；保留其声明即可） |
+
+除 `psycopg` 外全部为宽松许可 → 选 MIT / Apache-2.0 / BSD-3 任一均与现有依赖兼容。
+
 ## 使用约束
 
 - 数据库使用 **PostgreSQL**，不使用 SQLite。
