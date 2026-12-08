@@ -27,3 +27,12 @@ it('VITE_APP_TIMEZONE 可以覆盖时区（与后端 APP_TIMEZONE 对齐用）',
   // 同一个时刻按 UTC 解释 → 与上海差 8 小时（跨了一天）
   expect(formatAppDateTime('2026-12-06T20:00:00Z')).toBe('2026-12-06 20:00')
 })
+
+it('VITE_APP_TIMEZONE 为空白或非法时区时不抛错并安全回退 Asia/Shanghai', async () => {
+  for (const badTz of ['   ', 'Invalid/Timezone']) {
+    vi.stubEnv('VITE_APP_TIMEZONE', badTz)
+    vi.resetModules()
+    const { formatAppDateTime } = await import('@/utils/appToday')
+    expect(formatAppDateTime('2026-12-06T20:00:00Z'), badTz).toBe('2026-12-07 04:00')
+  }
+})

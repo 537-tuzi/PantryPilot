@@ -275,3 +275,115 @@ it('AppLayout：下拉打开兜底重试 fetchMe、跳转偏好与退出登录�
   expect(ElMessage.success).toHaveBeenCalledWith('已退出登录')
   w.unmount()
 })
+
+it('跨标签页 fetchMe 挂起期间另一标签已登出：旧请求 resolve/reject 均被丢弃；确认框防叠弹且登出再重登后作废不刷新', async () => {
+  const auth = useAuthStore()
+  const reloadSpy = vi.fn()
+  const router = makeTestRouter()
+  await router.push('/inventory')
+  await router.isReady()
+  setupSessionHandlers(router, reloadSpy)
+
+  // 1) 建立 u1 登录态
+  vi.mocked(usersApi.getMe).mockResolvedValueOnce({
+    id: 'u1',
+    username: 'alice',
+    email: 'a@x.com',
+    is_active: true,
+  })
+  window.dispatchEvent(new StorageEvent('storage', { key: 'pantrypilot.token', oldValue: null, newValue: 'tok-1' }))
+  await flushPromises()
+
+  // 2a) 另一标签切换新 token（fetchMe 挂起）→ 紧接着另一标签登出 → 原 fetchMe reject 被丢弃
+  let rejectStale!: (err: unknown) => void
+  vi.mocked(usersApi.getMe).mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        rejectStale = reject
+      }),
+  )
+  window.dispatchEvent(new StorageEvent('storage', { key: 'pantrypilot.token', oldValue: 'tok-1', newValue: 'tok-2' }))
+  window.dispatchEvent(new StorageEvent('storage', { key: 'pantrypilot.token', oldValue: 'tok-2', newValue: null }))
+  await flushPromises()
+  expect(router.currentRoute.value.name).toBe('login')
+  expect(ElMessageBox.confirm).not.toHaveBeenCalled()
+
+  rejectStale(new Error('late reject'))
+  await flushPromises()
+  expect(ElMessageBox.confirm).not.toHaveBeenCalled()
+  expect(reloadSpy).not.toHaveBeenCalled()
+
+  // 2b) 另一标签切换新 token（fetchMe 挂起）→ 紧接着另一标签登出 → 原 fetchMe 迟到 resolve 同样被丢弃
+  auth.setToken('tok-u1b')
+  await router.push('/inventory')
+  await flushPromises()
+  let resolveStale!: (v: { id: string; username: string; email: string; is_active: boolean }) => void
+  vi.mocked(usersApi.getMe).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolveStale = resolve
+      }),
+  )
+  window.dispatchEvent(new StorageEvent('storage', { key: 'pantrypilot.token', oldValue: 'tok-u1b', newValue: 'tok-2b' }))
+  window.dispatchEvent(new StorageEvent('storage', { key: 'pantrypilot.token', oldValue: 'tok-2b', newValue: null }))
+  await flushPromises()
+  resolveStale({ id: 'u2', username: 'bob', email: 'b@x.com', is_active: true })
+  await flushPromises()
+  expect(ElMessageBox.confirm).not.toHaveBeenCalled()
+  expect(reloadSpy).not.toHaveBeenCalled()
+
+  // 3) 回到业务页：先验证取消确认后可再次弹出确认框，再验证连续换号不叠弹及登出重登后作废
+  auth.setToken('tok-u1')
+  vi.mocked(usersApi.getMe).mockResolvedValueOnce({
+    id: 'u1',
+    username: 'alice',
+    email: 'a@x.com',
+    is_active: true,
+  })
+  await auth.fetchMe()
+  await router.push('/inventory')
+  await flushPromises()
+
+  vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce(new Error('cancel'))
+  vi.mocked(usersApi.getMe).mockResolvedValueOnce({
+    id: 'u2',
+    username: 'bob',
+    email: 'b@x.com',
+    is_active: true,
+  })
+  window.dispatchEvent(new StorageEvent('storage', { key: 'pantrypilot.token', oldValue: 'tok-u1', newValue: 'tok-u2' }))
+  await flushPromises()
+  expect(ElMessageBox.confirm).toHaveBeenCalledTimes(1)
+  expect(reloadSpy).not.toHaveBeenCalled()
+
+  // 取消后 confirmingSwitch 已复位，再次换号可正常弹出第 2 个确认框，并在未关闭前屏蔽第 3 次连续换号
+  let resolveConfirm!: (v: string) => void
+  vi.mocked(ElMessageBox.confirm).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolveConfirm = resolve as (v: string) => void
+      }) as unknown as ReturnType<typeof ElMessageBox.confirm>,
+  )
+  vi.mocked(usersApi.getMe)
+    .mockResolvedValueOnce({ id: 'u3', username: 'carol', email: 'c@x.com', is_active: true })
+    .mockResolvedValueOnce({ id: 'u4', username: 'dave', email: 'd@x.com', is_active: true })
+    .mockResolvedValueOnce({ id: 'u5', username: 'eve', email: 'e@x.com', is_active: true })
+
+  window.dispatchEvent(new StorageEvent('storage', { key: 'pantrypilot.token', oldValue: 'tok-u2', newValue: 'tok-u3' }))
+  await flushPromises()
+  window.dispatchEvent(new StorageEvent('storage', { key: 'pantrypilot.token', oldValue: 'tok-u3', newValue: 'tok-u4' }))
+  await flushPromises()
+  expect(ElMessageBox.confirm).toHaveBeenCalledTimes(2)
+
+  // 确认框挂起期间另一标签登出并重新登录为 C 账号：关闭旧弹窗且即使用户点确认也不刷新
+  window.dispatchEvent(new StorageEvent('storage', { key: 'pantrypilot.token', oldValue: 'tok-u4', newValue: null }))
+  await flushPromises()
+  expect(ElMessageBox.close).toHaveBeenCalledTimes(1)
+  window.dispatchEvent(new StorageEvent('storage', { key: 'pantrypilot.token', oldValue: null, newValue: 'tok-u5' }))
+  await flushPromises()
+  expect(router.currentRoute.value.name).toBe('home')
+
+  resolveConfirm('confirm')
+  await flushPromises()
+  expect(reloadSpy).not.toHaveBeenCalled()
+})

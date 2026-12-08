@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 
+import type { NormalizedError } from '@/api/client'
 import { categories } from '@/api/inventory'
 import type { InventoryFilters } from '@/api/inventory'
 import type { InventoryStatus } from '@/types/api'
@@ -46,15 +47,28 @@ const categoryOptions = ref<string[]>([])
 // 加载失败要**看得见**：静默把下拉清空，用户只会以为「没有分类」，
 // 不知道是接口挂了（分类下拉失败 → 列表筛选看着像没生效）。
 const categoryError = ref('')
+let categorySeq = 0
+let unmounted = false
 
 function loadCategories(): void {
+  const seq = ++categorySeq
   categoryError.value = ''
   categories()
     .then((list) => {
+      if (unmounted || seq !== categorySeq) {
+        return
+      }
       categoryOptions.value = list
     })
-    .catch(() => {
+    .catch((e: unknown) => {
+      if (unmounted || seq !== categorySeq) {
+        return
+      }
       categoryOptions.value = []
+      const err = e as NormalizedError | undefined
+      if (err?.code === 'UNAUTHENTICATED') {
+        return
+      }
       categoryError.value = '分类选项加载失败，分类筛选暂时不可用'
     })
 }
@@ -62,6 +76,8 @@ function loadCategories(): void {
 onMounted(loadCategories)
 
 onBeforeUnmount(() => {
+  unmounted = true
+  categorySeq += 1
   clearTimeout(timer)
 })
 
@@ -135,13 +151,6 @@ function onArchived(value: string | number | boolean): void {
     >
       <el-option v-for="c in categoryOptions" :key="c" :label="c" :value="c" />
     </el-select>
-    <span v-if="categoryError" class="toolbar-hint toolbar-hint--error">
-      {{ categoryError }}
-      <el-button link type="primary" size="small" @click="loadCategories">重试</el-button>
-    </span>
-    <span v-else-if="local.category" class="toolbar-hint">
-      分类筛选仅匹配<strong>已关联食材库</strong>的条目（手动新增与 AI 录入的条目没有分类）。
-    </span>
     <el-select
       :model-value="local.status"
       aria-label="按状态筛选"
@@ -168,6 +177,15 @@ function onArchived(value: string | number | boolean): void {
         {{ aiEnabled ? 'AI 录入' : 'AI 录入（已关闭）' }}
       </el-button>
     </div>
+    <span v-if="categoryError" role="alert" class="toolbar-hint toolbar-hint--error">
+      {{ categoryError }}
+      <el-button link type="primary" size="small" @click="loadCategories">
+        重试
+      </el-button>
+    </span>
+    <span v-else-if="local.category" class="toolbar-hint">
+      分类筛选仅匹配<strong>已关联食材库</strong>的条目（手动新增与 AI 录入的条目没有分类）。
+    </span>
   </div>
 </template>
 
@@ -191,11 +209,12 @@ function onArchived(value: string | number | boolean): void {
   width: 200px;
 }
 .toolbar-hint {
+  flex-basis: 100%;
   font-size: 12px;
   line-height: 1.6;
   color: var(--pp-ink);
   opacity: 0.75;
-  max-width: 340px;
+  max-width: none;
 }
 .toolbar-hint--error {
   color: #b45309;

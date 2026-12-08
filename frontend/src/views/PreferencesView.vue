@@ -17,7 +17,7 @@ import { mapErrorMessage } from '@/utils/errorMap'
 
 const aiSettings = useAiSettingsStore()
 
-const loading = ref(false)
+const loading = ref(true)
 const loadError = ref<NormalizedError | null>(null)
 const firstRun = ref(false)
 const saving = ref(false)
@@ -61,7 +61,10 @@ const budgetNumber = computed<number | undefined>({
   },
   set: (value) => {
     form.default_budget =
-      value === undefined || value === null ? '' : cents2ToString(Math.round(value * 100))
+      typeof value === 'number' && Number.isFinite(value)
+        ? cents2ToString(Math.round(value * 100))
+        : ''
+    budgetWarning.value = ''
   },
 })
 
@@ -277,7 +280,7 @@ async function onReset(): Promise<void> {
   })
 }
 
-defineExpose({ form, onSave, onReset, load, firstRun, baseline, dirty, saveError })
+defineExpose({ form, onSave, onReset, load, firstRun, baseline, dirty, saveError, budgetWarning })
 </script>
 
 <template>
@@ -364,7 +367,7 @@ defineExpose({ form, onSave, onReset, load, firstRun, baseline, dirty, saveError
             @input="clearSaveError"
             @change="clearSaveError"
           />
-          <p v-if="budgetWarning" class="budget-warning">
+          <p v-if="budgetWarning" role="alert" class="budget-warning">
             {{ budgetWarning }}
           </p>
         </el-form-item>

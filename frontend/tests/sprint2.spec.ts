@@ -361,3 +361,54 @@ it('PreferencesView：受限存储写开关失败显示会话提醒，编辑表�
   }
   w.unmount()
 })
+
+it('PreferencesView：首帧显示骨架屏；输入合法预算或清空后立即消除 budgetWarning，点重置恢复，NaN 不写进预算串', async () => {
+  let resolvePrefs!: (v: UserPreferences) => void
+  vi.mocked(prefApi.getPreferences).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolvePrefs = resolve
+      }),
+  )
+  const router = prefRouter()
+  router.push({ name: 'preferences' })
+  await router.isReady()
+  // 首帧未 resolve 前即为骨架屏
+  const w = mount(PreferencesView, { global: { plugins: [router] } })
+  expect(w.find('.el-skeleton').exists()).toBe(true)
+  expect(w.find('form').exists()).toBe(false)
+
+  resolvePrefs({ ...prefs, default_budget: 'abc' as unknown as string })
+  await flushPromises()
+
+  const vm = w.vm as unknown as {
+    form: { default_budget: string }
+    budgetWarning: string
+    saveError: string
+    onReset: () => Promise<void>
+    onSave: () => Promise<void>
+  }
+  expect(vm.budgetWarning).toContain('服务端返回的预算格式异常')
+  expect(w.find('[role="alert"].budget-warning').exists()).toBe(true)
+
+  // 用户在预算 el-input-number 输入 50 后立即清空 budgetWarning
+  const nums = w.findAllComponents({ name: 'ElInputNumber' })
+  nums[1].vm.$emit('update:modelValue', 50)
+  await flushPromises()
+  expect(vm.form.default_budget).toBe('50.00')
+  expect(vm.budgetWarning).toBe('')
+
+  // 点「重置」回到服务端非法基线时重新展示 budgetWarning
+  await vm.onReset()
+  await flushPromises()
+  expect(vm.budgetWarning).toContain('abc')
+
+  // 传入 NaN 不生成 'NaN.NaN'，而是置为空串并在保存时触发范围提示
+  nums[1].vm.$emit('update:modelValue', Number.NaN)
+  await flushPromises()
+  expect(vm.form.default_budget).toBe('')
+  expect(vm.budgetWarning).toBe('')
+  await vm.onSave()
+  expect(vm.saveError).toContain('2 位小数')
+  w.unmount()
+})

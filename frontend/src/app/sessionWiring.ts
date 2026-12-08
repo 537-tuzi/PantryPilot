@@ -1,4 +1,4 @@
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import type { Router } from 'vue-router'
 
 import { resetUnauthorizedFlag, setUnauthorizedHandler } from '@/api/client'
@@ -13,7 +13,19 @@ export function setupSessionHandlers(
   router: Router,
   reloadPage: () => void = () => window.location.reload(),
 ): void {
+  let confirmingSwitch = false
+  let switchEpoch = 0
+
+  function invalidatePendingSwitchModal(): void {
+    switchEpoch += 1
+    if (confirmingSwitch) {
+      confirmingSwitch = false
+      ElMessageBox.close()
+    }
+  }
+
   setUnauthorizedHandler(() => {
+    invalidatePendingSwitchModal()
     const auth = useAuthStore()
     const hadToken = auth.isAuthenticated
     auth.clear()
@@ -44,12 +56,14 @@ export function setupSessionHandlers(
     clearAllPlanDraftNotices()
     const cur = router.currentRoute.value
     if (loggedOut) {
+      invalidatePendingSwitchModal()
       if (cur.name !== 'login') {
         void router.replace({ name: 'login' }).catch(() => {})
       }
       return
     }
     if (cur.name === 'login') {
+      invalidatePendingSwitchModal()
       void router.replace(sanitizeRedirect(cur.query.redirect)).catch(() => {})
       return
     }
@@ -60,16 +74,32 @@ export function setupSessionHandlers(
     }
     // 换了账号：当前页显示的是上一个账号的数据，需要刷新。
     // 但刷新会连带丢掉未保存的表单内容 → 先问一句，不要静默吞掉用户输入。
+    if (confirmingSwitch) {
+      return
+    }
+    confirmingSwitch = true
+    const epochAtOpen = switchEpoch
     void (async () => {
-      const ok = await useConfirm({
-        title: '其它标签页已切换登录账号',
-        message: '当前页面显示的是上一个账号的数据，刷新后未保存的内容会丢失。确定刷新吗？',
-        confirmText: '刷新页面',
-        cancelText: '暂不刷新',
-        type: 'warning',
-      })
-      if (ok) {
-        reloadPage()
+      try {
+        const ok = await useConfirm({
+          title: '其它标签页已切换登录账号',
+          message: '当前页面显示的是上一个账号的数据，刷新后未保存的内容会丢失。确定刷新吗？',
+          confirmText: '刷新页面',
+          cancelText: '暂不刷新',
+          type: 'warning',
+        })
+        if (
+          epochAtOpen === switchEpoch &&
+          ok &&
+          router.currentRoute.value.name !== 'login' &&
+          useAuthStore().isAuthenticated
+        ) {
+          reloadPage()
+        }
+      } finally {
+        if (epochAtOpen === switchEpoch) {
+          confirmingSwitch = false
+        }
       }
     })()
   })

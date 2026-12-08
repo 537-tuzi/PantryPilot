@@ -72,15 +72,22 @@ watch(
     }
     const parsed = parseInventoryQuery(q)
     const parsedPage = parseInventoryPage(q)
+    const canonical = serializeInventoryQuery(parsed, parsedPage)
     if (!areInventoryFiltersEqual(parsed, filters.value)) {
-      // 筛选变了 → 回到第 1 页并**重新取数**（否则列表还是旧筛选的数据）
+      // 筛选变了 → 按目标 URL 落在对应页码（含外部导航同时切换筛选与 ?page=N）
       filters.value = parsed
-      setPage(1)
+      setPage(parsedPage)
+      if (!isRouteQuerySynced(q, canonical)) {
+        syncQueryToUrl(parsed, parsedPage)
+      }
       return
     }
-    // 只有页码变了（浏览器前进/后退、分享链接）→ 翻到那一页
+    // 只有页码或非法冗余 query 变了（浏览器前进/后退、分享链接）
     if (parsedPage !== page.value) {
       setPage(parsedPage)
+    }
+    if (!isRouteQuerySynced(q, canonical)) {
+      syncQueryToUrl(parsed, parsedPage)
     }
   },
 )
@@ -124,8 +131,10 @@ function onFilterChange(f: InventoryFilters): void {
   const next = normalizeInventoryFilters(f)
   const changed = !areInventoryFiltersEqual(next, filters.value)
   filters.value = next
-  // 筛选变更 → 页码回到 1，URL 里就不带 page 了
-  syncQueryToUrl(next, changed ? 1 : page.value)
+  // 筛选变更且从第 2+ 页回第 1 页时，setPage(1) 会触发 watch(page) 同步 URL；仅当不会触发 page 变更时直调
+  if (!changed || page.value === 1) {
+    syncQueryToUrl(next, page.value)
+  }
   if (changed) {
     if (error.value) {
       items.value = []

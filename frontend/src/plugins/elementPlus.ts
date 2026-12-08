@@ -67,7 +67,12 @@ const COMPONENTS: Plugin[] = [
 export const registerElementPlus: Plugin = {
   install(app) {
     for (const component of COMPONENTS) {
-      app.use(component)
+      if (
+        typeof component === 'function' ||
+        (typeof component === 'object' && component !== null && typeof component.install === 'function')
+      ) {
+        app.use(component)
+      }
     }
   },
 }
