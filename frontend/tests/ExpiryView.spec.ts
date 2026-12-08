@@ -97,6 +97,23 @@ it('空数组友好空态', async () => {
   expect(w.text()).toContain('暂无临期或过期食材')
 })
 
+it('空态给出下一步入口（新用户第一现场：临期清单来自库存，得告诉人去哪）', async () => {
+  // 回归：空态原来只有一句「暂无临期或过期食材」，新用户看到后不知道该做什么。
+  vi.mocked(api.expiring).mockResolvedValue([])
+  const { w, router } = await mountExpiry()
+  const box = w.find('.el-empty')
+  expect(box.exists()).toBe(true)
+  const actions = box.findAll('button').filter((b) => b.text().trim().length > 0)
+  expect(actions.length).toBeGreaterThan(0)
+
+  // 点「查看全部库存」→ 跳到库存页
+  const goStock = actions.find((b) => b.text().includes('查看全部库存'))
+  expect(goStock).toBeDefined()
+  await goStock!.trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.name).toBe('inventory')
+})
+
 it('查看库存携带 name 筛选', async () => {
   vi.mocked(api.expiring).mockResolvedValue([item()])
   const { w, router } = await mountExpiry()

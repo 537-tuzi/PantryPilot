@@ -129,6 +129,11 @@ function goInventoryExpired(): void {
 function goPlanner(): void {
   void router.push({ name: 'planner' }).catch(() => {})
 }
+
+/** 空态时给新用户一个下一步：临期清单来自库存，去库存看看/添加。 */
+function goInventory(): void {
+  void router.push({ name: 'inventory' }).catch(() => {})
+}
 </script>
 
 <template>
@@ -150,6 +155,16 @@ function goPlanner(): void {
       empty-text="暂无临期或过期食材"
       @retry="onRetry"
     >
+      <template #empty>
+        <div class="empty-actions">
+          <el-button @click="goInventory">
+            查看全部库存
+          </el-button>
+          <el-button @click="goPlanner">
+            去膳食规划
+          </el-button>
+        </div>
+      </template>
       <div class="expiry-summary">
         已过期 {{ expiredCount }} 项 · 临期 {{ expiringCount }} 项
       </div>
@@ -198,6 +213,15 @@ function goPlanner(): void {
 </template>
 
 <style scoped>
+.empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.empty-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
 .expiry-summary {
   margin-bottom: 12px;
   color: var(--pp-muted);
