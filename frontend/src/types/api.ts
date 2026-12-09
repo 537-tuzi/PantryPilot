@@ -31,6 +31,16 @@ export interface InventoryCreateRequest {
   display_name: string
   quantity: string
   unit: string
+  /**
+   * 关联食材库条目（schemas/inventory.py:20）。省略 = 不关联。
+   *
+   * ⚠️ 目前前端**拿不到** catalog 的 id（`GET /inventory/categories` 只返回分类字符串），
+   * 所以建档时总是省略 → `ingredient_id` 恒为 NULL → 库存列表的分类过滤
+   * （后端是 INNER JOIN ingredient_catalog）会把这类条目全部过滤掉。
+   * 见台账 BUG-010。补上这个字段是为了让类型与后端契约一致；
+   * 要真正修好还需要一个能拿到 catalog id 的接口或后端按名称自动关联。
+   */
+  ingredient_id?: string | null
   purchase_date?: string | null
   expiry_date?: string | null
   storage_location?: string | null
