@@ -12,9 +12,83 @@
 - 首页汇总；`app/domain` 纯规则层（临期、扣减方向、采购状态机）。
 - 应用账号最小权限模板与测试库维护账号说明。
 
+### 新增（AI 层 · Sprint 2）
+- **Provider 工厂**（`backend/app/ai/factory.py`）：按 `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL`
+  构造 Provider；三项任一为空即返回 None → 端点 502 `AI_PROVIDER_ERROR`（软校验，不拒绝启动）。
+- **OpenAI 兼容适配器**（`backend/app/ai/providers/openai_compatible.py`）：调用 `/chat/completions`，
+  厂商错误码映射到本仓 `AppError`（429→`RATE_LIMITED`、408/504→`AI_TIMEOUT`、其余→`AI_PROVIDER_ERROR`），
+  输出不合契约→`AI_OUTPUT_INVALID`(422)；支持 Markdown 代码围栏。
+- **版本化 Prompt + 注入分隔区**（`backend/app/ai/prompts.py`）：用户输入一律作数据放进
+  `<<<USER_DATA>>>` 区，不拼进指令；改动语义须新增版本号而非就地修改。
+- **两个 AI 端点**：`POST /api/v1/ai/ingredient-drafts`、`POST /api/v1/ai/meal-plans`
+  —— 只建草稿，**模型阶段不写库存**。
+- **AI 评测集与分层约束**（`backend/tests/ai/`）：契约、Provider、Prompt 注入、评测用例与
+  「AI 层不得依赖数据库」的分层守卫。
+
+### 新增（前端 · A 组）
+- **核心闭环端到端走查脚本**（`frontend/tests/e2e/core-loop.mjs`）：登录→首页→新增→筛选深链→
+  耗尽→临期→AI 降级→隐私说明→AI 关闭→采购→退出，16 步。
+- **AI 闭环验收脚本 + OpenAI 兼容测试替身**（`frontend/tests/e2e/ai-core-loop.mjs`、
+  `frontend/tests/e2e/fake-llm.mjs`）：**不接真模型、不花钱**即可端到端验证 AI 成功路径
+  （45 条断言）；替身按提示词里的库存行生成逐字匹配（名称, 单位）的用料让服务端能绑到真实批次，
+  并支持故障注入（限流/超时/5xx/输出非 JSON/输出不合契约）。
+- **演示分镜抓帧脚本**（`frontend/tests/e2e/capture-demo-scenes.mjs`）：15 个分镜逐屏实跑校验并出参考帧；
+  演示脚本与应用漂移时它会直接失败。
+- **首次使用走查脚本**（`frontend/tests/e2e/first-run-empty-states.mjs`）：一次性新账号逐页验空态，
+  并以新用户身份走完核心闭环。
+- **计划详情页的过敏原 / 忌口冲突兜底**：命中过敏原须勾选「我已核对成分」才允许确认扣减
+  （服务端尚缺「禁忌冲突 → 拒绝」的业务校验，前端先兜底；文案不断言成分）。
+- **库存列表补「存储位置」列**（前端详设 UI-03 要求的一列，此前从未实现），并把列表各列改为固定宽度
+  以消除同一列跨行错位。
+- **临期页空态补出口**：「查看全部库存」「去膳食规划」—— 原来只有一句「暂无临期或过期食材」。
+- `CONTRIBUTING.md`（开源交付缺的「贡献规范」入口，规则本身仍在 `开发规范.md`）。
+- 第三方依赖许可实测清单（`docs/reviews/2026-12-09-第三方依赖许可清单.md`）。
+
 ### 修复
 - 405/500 统一错误结构，保留 `Allow` 头，日志异常堆栈脱敏。
 - 演示种子脚本补 UUID 主键、`version=1` 与初始流水，并拒绝在非开发/测试环境执行。
+- **跨标签页换号不再静默丢掉未保存的输入**：原先只要别的标签页改了 token 就无条件
+  `location.reload()`（同一个账号重新登录也会触发），且全仓无 `beforeunload` 守卫 →
+  现在先判断是否换人，换人也要先确认。
+- **服务端数量格式异常时不再猜方向错误的 reason**：`compareDecimal` 对非法十进制返回 NaN，
+  而 `NaN !== 0` 为真、`NaN > 0` 为假 → 原先会提交 `reason='consume'` 却实际是加量；
+  现在比较不出方向就不猜，并在提交前校验服务端那份数量、明确提示。
+- **标签粘贴能按分隔符切开了**：原先给 `el-input-tag` 的 `delimiter` 传的是字面字符串
+  `"/[,，、]/"`，而内部用字符串 split → 永远切不开。
+- **Element Plus 服务类补注册**（ElMessage / ElMessageBox / ElNotification / ElLoading）：
+  不装的话确认弹窗跑在 `emptyAppContext` 里，拿不到 app 级 errorHandler / provides / locale。
+- **首帧不再闪一下空态**：三个列表页与计划详情页首帧会闪「还没有添加任何食材」「未找到该膳食计划」，
+  现在首帧就是骨架屏。
+- **预算 Decimal 不再 parseFloat 往返**：改用整数分做中间量，全程字符串，非法输入不再被静默当成 0。
+- **应用时区不再写死**：改由 `VITE_APP_TIMEZONE` 覆盖（并校验值的合法性），
+  避免与后端 `APP_TIMEZONE` 不一致时「剩余天数」与服务端 status 差一天。
+- `utils/format.ts` 的日期差值改用纯日历日部件，不再取浏览器本地部件（ADR-0001）。
+- **删除确认文案与「显示已删除」自洽**：后端是软归档，原文案却说「从列表移除」→
+  改为「删除后将从列表隐藏，历史流水保留，可在『显示已删除』中查看」。
+- **耗尽弹窗的目标数量带单位**（破坏性操作确认界面不能只给一个裸数字）。
+- **分类筛选给出诚实说明**：服务端分类过滤是 INNER JOIN，而前端建档不带 `ingredient_id` →
+  用户自建条目选任何分类都是空；前端在选中分类时明确说明「仅匹配已关联食材库的条目」。
+- **膳食规划失败不再暗示幂等**：`POST /ai/meal-plans` 并不兑现 `Idempotency-Key`，
+  超时重试会再建一份草稿 → 失败文案如实说明「重试会再生成一份」。
+- `opentelemetry-api` 钳定 `<1.46`：1.46.0 把 `get_logger()` 的第 2/3 参数改成 keyword-only，
+  而 fastapi 0.165.x 仍按位置参数调用 → **所有 PR 的 CI 后端 job 全挂**。
+- 前端 Dockerfile 改用 `npm ci` + 必需的 lockfile，镜像构建可重现（与 CI 一致）。
+- e2e 走查脚本遇异常不再丢掉已收集的失败项（原来只打印一句「走查异常」）。
+
+### 文档与台账
+- 台账按实测逐项校准：AI 三行状态、测试用例表 21 条补上实测结论与证据、
+  风险 R-01 / R-03 降级为已缓解、R-08 闭环；新增缺陷 **BUG-004 ~ BUG-012**
+  （过敏原无业务校验、`/ai/meal-plans` 不兑现幂等键、confirm 响应小数位不固定、
+  采购条目取消后不可再删、分类筛选恒空、改名不写流水、名称过滤未转义通配符）。
+- `CLAUDE.md`（§4 / §6 / §8 / §10）与 `README.md` 按实测校准**多处**过时描述：AI 层「完全未实现」、
+  路由与测试函数数、vitest include、Dockerfile 不可重现、用户枚举时序侧信道**已修**、
+  首页统计口径差异**有意保留**、`EXPIRING_WINDOW_DAYS` 已无双源 等。
+- 新增「AI 成功路径（假模型端到端）」「降级 / 错误态」「业务数据持久化」三节实测记录。
+- 演示脚本按实跑校准 20 处（含**场景 8 的入口路径写错了** —— AI 录入在食材库存页的工具栏，不在侧栏）。
+- 前端详设决策表收尾：D4（PO 已确认）、D17（分页页码已镜像）。
+
+### 工程
+- CI 后端 job 因依赖漂移全面失败 → 已钳定并定位（`scripts/` 仍不在 ruff 覆盖范围内，待 C 组）。
 
 ## [1.2.1] - 2026-11-21
 
