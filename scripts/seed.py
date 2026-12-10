@@ -87,7 +87,8 @@ def seed() -> None:
             user_id = conn.execute(
                 text(
                     """
-                    INSERT INTO users (id, username, email, password_hash, is_active, created_at, updated_at)
+                    INSERT INTO users
+                        (id, username, email, password_hash, is_active, created_at, updated_at)
                     VALUES (:id, :username, :email, :password_hash, true, now(), now())
                     ON CONFLICT (username) DO UPDATE
                     SET email = EXCLUDED.email,
@@ -123,6 +124,20 @@ def seed() -> None:
                 )
             print("已写入食材目录")
 
+        # 重跑幂等：清掉演示账户遗留的采购数据（BUG-007）。
+        # 采购删除是软删除（status='cancelled'）且已取消条目**无法再硬删**，
+        # 若不清理，演示/测试账号每跑一次抓帧就累积一条「已取消」采购行，
+        # 采购清单默认不过滤已取消项 → 污染演示画面。
+        # 范围收窄到演示账户本身：seed 的语义是把演示账号重置到干净基线，
+        # 采购数据不像库存那样需要保留"手工添加"的条目（无审计流水依赖）。
+        if user_id is not None and table_exists(inspector, "shopping_items"):
+            deleted = conn.execute(
+                text("DELETE FROM shopping_items WHERE user_id = :user_id"),
+                {"user_id": user_id},
+            ).rowcount
+            if deleted:
+                print(f"已清理演示账户遗留的采购数据 {deleted} 条（含已取消项）")
+
         if user_id is not None and table_exists(inspector, "inventory_items"):
             # 重跑幂等：先清掉**本脚本上次写入的批次**（演示账户 + 同名同单位），
             # 再写入关联食材库的批次。
@@ -132,22 +147,25 @@ def seed() -> None:
             # 清理顺序必须是先流水后库存 —— inventory_transactions.inventory_item_id
             # 是 ON DELETE RESTRICT。
             seeded_pairs = [(name, unit) for name, _category, unit, *_rest in INGREDIENTS]
-            seeded_items = conn.execute(
-                text(
-                    """
+            seeded_items = (
+                conn.execute(
+                    text(
+                        """
                     SELECT id FROM inventory_items
                     WHERE user_id = :user_id AND (display_name, unit) IN :pairs
                     """
-                ).bindparams(bindparam("pairs", expanding=True)),
-                {"user_id": user_id, "pairs": seeded_pairs},
-            ).scalars().all()
+                    ).bindparams(bindparam("pairs", expanding=True)),
+                    {"user_id": user_id, "pairs": seeded_pairs},
+                )
+                .scalars()
+                .all()
+            )
 
             if seeded_items:
                 if table_exists(inspector, "inventory_transactions"):
                     conn.execute(
                         text(
-                            "DELETE FROM inventory_transactions "
-                            "WHERE inventory_item_id = ANY(:ids)"
+                            "DELETE FROM inventory_transactions WHERE inventory_item_id = ANY(:ids)"
                         ),
                         {"ids": list(seeded_items)},
                     )
