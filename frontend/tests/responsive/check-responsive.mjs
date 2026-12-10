@@ -20,8 +20,7 @@ const TOKEN = globalThis.process.argv[3] ?? ''
 const OUT_DIR = globalThis.process.argv[4] ?? '/tmp'
 
 const WIDTHS = [375, 768, 1280]
-const PAGES = [
-  ['login', '/login'],
+const AUTH_PAGES = [
   ['home', '/'],
   ['inventory', '/inventory'],
   ['ingredient-form', '/inventory/new'],
@@ -30,6 +29,8 @@ const PAGES = [
   ['preferences', '/preferences'],
   ['ai-entry', '/ai-entry'],
   ['planner', '/planner'],
+  ['plan-invalid', '/plans/not-a-uuid'],
+  ['not-found', '/does-not-exist'],
 ]
 
 /** 在页面里跑的检测：文档级横向溢出 + 越出视口右边界且自身可见的元素。 */
@@ -91,29 +92,24 @@ async function main() {
   })
   const sid = session.sessionId
   console.log(`session ${sid}  base ${BASE}  ${TOKEN ? '（已带登录态）' : '（未带登录态）'}`)
+  if (!TOKEN) {
+    console.warn('警告：未传入 TOKEN 参数，受保护页面将被路由守卫重定向至 /login。')
+  }
   let problems = 0
   try {
     for (const width of WIDTHS) {
       await call('POST', `/session/${sid}/window/rect`, { width, height: 900 })
       console.log(`\n===== ${width}px =====`)
-      for (const [name, path] of PAGES) {
+      const probePage = async (name, path) => {
         await call('POST', `/session/${sid}/url`, { url: BASE + path })
-        await sleep(800)
-        if (TOKEN) {
-          await call('POST', `/session/${sid}/execute/sync`, {
-            script: "window.localStorage.setItem('pantrypilot.token', arguments[0]); return 1;",
-            args: [TOKEN],
-          })
-          await call('POST', `/session/${sid}/refresh`, {})
-          await sleep(900)
-        }
+        await sleep(900)
         let info
         try {
           info = await call('POST', `/session/${sid}/execute/sync`, { script: PROBE, args: [] })
         } catch (e) {
           console.log(`  ? ${name.padEnd(16)} 探测失败：${e.message}`)
           problems += 1
-          continue
+          return
         }
         const bad = info.overflow > 1 || info.badCount > 0
         if (bad) problems += 1
@@ -130,6 +126,24 @@ async function main() {
         const fs = await import('node:fs/promises')
         await fs.mkdir(OUT_DIR, { recursive: true })
         await fs.writeFile(`${OUT_DIR}/responsive-${name}-${width}.png`, globalThis.Buffer.from(shot, 'base64'))
+      }
+
+      // 先清理登录态探测 /login，再在同源下先写入 token，最后逐一探测受保护页
+      await call('POST', `/session/${sid}/url`, { url: BASE + '/login' })
+      await call('POST', `/session/${sid}/execute/sync`, {
+        script: "window.localStorage.removeItem('pantrypilot.token'); return 1;",
+        args: [],
+      })
+      await probePage('login', '/login')
+
+      if (TOKEN) {
+        await call('POST', `/session/${sid}/execute/sync`, {
+          script: "window.localStorage.setItem('pantrypilot.token', arguments[0]); return 1;",
+          args: [TOKEN],
+        })
+      }
+      for (const [name, path] of AUTH_PAGES) {
+        await probePage(name, path)
       }
     }
   } finally {

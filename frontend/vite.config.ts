@@ -26,11 +26,34 @@ export default defineConfig({
     sourcemap: false,
     rollupOptions: {
       output: {
-        manualChunks: {
-          'vendor-vue': ['vue', 'vue-router', 'pinia'],
-          'vendor-axios': ['axios'],
-          'vendor-icons': ['@element-plus/icons-vue'],
-          'vendor-element-plus': ['element-plus'],
+        manualChunks(id) {
+          if (!id.includes('node_modules')) {
+            return undefined
+          }
+          if (id.includes('@element-plus/icons-vue')) {
+            return 'vendor-icons'
+          }
+          if (
+            id.includes('element-plus') ||
+            id.includes('@floating-ui') ||
+            id.includes('async-validator') ||
+            id.includes('dayjs') ||
+            id.includes('lodash-unified')
+          ) {
+            return 'vendor-element-plus'
+          }
+          if (id.includes('axios')) {
+            return 'vendor-axios'
+          }
+          if (
+            id.includes('/vue/') ||
+            id.includes('@vue/') ||
+            id.includes('vue-router') ||
+            id.includes('pinia')
+          ) {
+            return 'vendor-vue'
+          }
+          return undefined
         },
       },
     },

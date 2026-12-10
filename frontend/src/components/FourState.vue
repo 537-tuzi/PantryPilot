@@ -20,7 +20,7 @@ defineEmits<{ retry: [] }>()
 <template>
   <el-skeleton v-if="loading" :rows="loadingRows" animated />
   <div v-else-if="error" class="pp-four-state-error">
-    <el-alert type="error" :title="mapErrorMessage(error)" :closable="false" />
+    <el-alert type="error" role="alert" :title="mapErrorMessage(error)" :closable="false" />
     <div class="pp-four-state-actions">
       <el-button type="primary" @click="$emit('retry')">
         重试

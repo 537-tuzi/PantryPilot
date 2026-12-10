@@ -13,6 +13,7 @@ import { useAiSettingsStore } from '@/stores/aiSettings'
 import type { MealPlanDraftRequest, UserPreferences } from '@/types/api'
 import { appToday } from '@/utils/appToday'
 import { mapAiErrorMessage, mapErrorMessage } from '@/utils/errorMap'
+import { stashPlanDraftNotices } from '@/utils/mealPlanSnapshot'
 import { generateUuidV4, isValidUuid } from '@/utils/uuid'
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
@@ -59,6 +60,7 @@ const minutesEdited = ref(false)
 const validationError = ref('')
 const generating = ref(false)
 const generateError = ref<{ message: string; requestId?: string } | null>(null)
+const lastCreatedPlanId = ref<string | null>(null)
 
 let prefsSeq = 0
 let genSeq = 0
@@ -168,6 +170,7 @@ watch(
       prefsLoading.value = false
       generating.value = false
       generateError.value = null
+      lastCreatedPlanId.value = null
       cachedIdempotency = null
       return
     }
@@ -246,6 +249,7 @@ async function onGenerate(event?: Event): Promise<void> {
   }
   validationError.value = ''
   generateError.value = null
+  lastCreatedPlanId.value = null
 
   if (!aiSettings.aiEnabled) {
     generateError.value = { message: mapAiErrorMessage({ code: 'AI_DISABLED', message: '' }) }
@@ -278,8 +282,28 @@ async function onGenerate(event?: Event): Promise<void> {
       return
     }
     cachedIdempotency = null
-    ElMessage.success('膳食计划已生成，请核对用量后确认')
-    router?.push({ name: 'plan-result', params: { id: res.id } })
+    stashPlanDraftNotices(res.id, {
+      warnings: res.warnings,
+      constraintNotes: res.constraint_notes,
+    })
+    if (router) {
+      try {
+        const failure = await router.push({ name: 'plan-result', params: { id: res.id } })
+        if (!failure) {
+          ElMessage.success('膳食计划已生成，请核对用量后确认')
+        } else if (!unmounted) {
+          lastCreatedPlanId.value = res.id
+          generateError.value = { message: '膳食计划已生成，但页面跳转未完成，请点击下方按钮前往查看' }
+        }
+      } catch {
+        if (!unmounted) {
+          lastCreatedPlanId.value = res.id
+          generateError.value = { message: '膳食计划已生成，但页面跳转失败，请点击下方按钮前往查看' }
+        }
+      }
+    } else {
+      ElMessage.success('膳食计划已生成，请核对用量后确认')
+    }
   } catch (e) {
     if (unmounted || mySeq !== genSeq || !aiSettings.aiEnabled) {
       return
@@ -297,8 +321,22 @@ async function onGenerate(event?: Event): Promise<void> {
     ) {
       cachedIdempotency = null
     }
+    // 可重试的失败（超时 / 上游不可用 / 网络断）**不能靠幂等键防重复**：
+    // 服务端只在 `POST /meal-plans/{id}/confirm` 兑现 `Idempotency-Key`，
+    // `POST /ai/meal-plans` 根本不读它。一次超时的请求可能已经建了草稿，
+    // 重试会再建一份 —— 这里如实告知，而不是让用户以为「重试是安全的」。
+    const retryable =
+      err.status === 502 ||
+      err.status === 503 ||
+      err.status === 504 ||
+      err.code === 'AI_PROVIDER_ERROR' ||
+      err.code === 'AI_TIMEOUT' ||
+      err.code === 'NETWORK_ERROR' ||
+      err.status === 0
     generateError.value = {
-      message: mapAiErrorMessage(err),
+      message: retryable
+        ? `${mapAiErrorMessage(err)}。上一次请求可能已经生成了一份计划，重试会再生成一份（当前服务端不支持幂等去重）；重复的只是草稿，不会重复扣减库存。`
+        : mapAiErrorMessage(err),
       requestId: err.requestId || undefined,
     }
   } finally {
@@ -309,13 +347,18 @@ async function onGenerate(event?: Event): Promise<void> {
 }
 
 function goPreferences(): void {
-  router?.push({ name: 'preferences' })
+  void router?.push({ name: 'preferences' }).catch(() => {})
 }
 function goInventory(): void {
-  router?.push({ name: 'inventory' })
+  void router?.push({ name: 'inventory' }).catch(() => {})
 }
 function goExpiry(): void {
-  router?.push({ name: 'expiry' })
+  void router?.push({ name: 'expiry' }).catch(() => {})
+}
+function goCreatedPlan(): void {
+  if (lastCreatedPlanId.value) {
+    void router?.push({ name: 'plan-result', params: { id: lastCreatedPlanId.value } }).catch(() => {})
+  }
 }
 </script>
 
@@ -360,6 +403,7 @@ function goExpiry(): void {
               <el-input
                 v-model="form.plan_date"
                 type="date"
+                max="9999-12-31"
                 :disabled="generating"
                 @input="clearFormErrors"
               />
@@ -467,7 +511,7 @@ function goExpiry(): void {
           class="section-alert"
         >
           <div class="fallback-actions">
-            <el-button size="small" :disabled="!canSubmit" @click="onGenerate()">
+            <el-button v-if="!lastCreatedPlanId" size="small" :disabled="!canSubmit" @click="onGenerate()">
               重试生成
             </el-button>
             <el-button size="small" type="primary" @click="goInventory">
@@ -475,6 +519,20 @@ function goExpiry(): void {
             </el-button>
             <el-button size="small" @click="goExpiry">
               查看临期食材
+            </el-button>
+          </div>
+        </el-alert>
+
+        <el-alert
+          v-if="lastCreatedPlanId"
+          type="success"
+          :closable="false"
+          title="最新生成的膳食计划已保存，可直接前往核对确认"
+          class="section-alert"
+        >
+          <div class="fallback-actions">
+            <el-button size="small" type="primary" @click="goCreatedPlan">
+              查看已生成计划
             </el-button>
           </div>
         </el-alert>
@@ -519,7 +577,7 @@ function goExpiry(): void {
   margin-bottom: 12px;
 }
 .muted {
-  color: #64748b;
+  color: var(--pp-muted);
   font-size: 12px;
 }
 @media (max-width: 960px) {

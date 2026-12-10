@@ -37,11 +37,14 @@ function makeRouter() {
   })
 }
 
+const mountedWrappers: Array<ReturnType<typeof mount>> = []
+
 async function mountExpiry() {
   const router = makeRouter()
   router.push({ name: 'expiry' })
   await router.isReady()
   const w = mount(ExpiryView, { global: { plugins: [router] } })
+  mountedWrappers.push(w)
   await flushPromises()
   return { w, router }
 }
@@ -51,6 +54,9 @@ beforeEach(() => {
   vi.clearAllMocks()
 })
 afterEach(() => {
+  while (mountedWrappers.length > 0) {
+    mountedWrappers.pop()?.unmount()
+  }
   vi.useRealTimers()
 })
 
@@ -89,6 +95,23 @@ it('空数组友好空态', async () => {
   vi.mocked(api.expiring).mockResolvedValue([])
   const { w } = await mountExpiry()
   expect(w.text()).toContain('暂无临期或过期食材')
+})
+
+it('空态给出下一步入口（新用户第一现场：临期清单来自库存，得告诉人去哪）', async () => {
+  // 回归：空态原来只有一句「暂无临期或过期食材」，新用户看到后不知道该做什么。
+  vi.mocked(api.expiring).mockResolvedValue([])
+  const { w, router } = await mountExpiry()
+  const box = w.find('.el-empty')
+  expect(box.exists()).toBe(true)
+  const actions = box.findAll('button').filter((b) => b.text().trim().length > 0)
+  expect(actions.length).toBeGreaterThan(0)
+
+  // 点「查看全部库存」→ 跳到库存页
+  const goStock = actions.find((b) => b.text().includes('查看全部库存'))
+  expect(goStock).toBeDefined()
+  await goStock!.trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.name).toBe('inventory')
 })
 
 it('查看库存携带 name 筛选', async () => {
@@ -144,4 +167,61 @@ it('快捷耗尽 404 移除后立即剔除并刷新，错误态重试清空旧�
   resolveRetry([])
   await flushPromises()
   expect(w.text()).toContain('暂无临期或过期食材')
+})
+
+it('跨午夜后通过 focus/visibilitychange 重拉服务端状态（同日不重复请求）；ConsumeDialog 409 取消只原地同步不闪烁加载/错态；截断含已过期提供入口', async () => {
+  // 1) Asia/Shanghai (UTC+8): 2026-11-24T15:59:00Z 为 23:59 -> expiry_date=2026-11-25 显示「1 天后到期」
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2026-11-24T15:59:00Z'))
+  vi.mocked(api.expiring)
+    .mockResolvedValueOnce([item({ expiry_date: '2026-11-25', status: 'expiring' })])
+    .mockResolvedValueOnce([item({ expiry_date: '2026-11-24', status: 'expired' })])
+  const { w } = await mountExpiry()
+  expect(w.text()).toContain('1 天后')
+
+  // 同日聚焦不触发多余请求
+  window.dispatchEvent(new Event('focus'))
+  await flushPromises()
+  expect(api.expiring).toHaveBeenCalledTimes(1)
+
+  // 跨过午夜到 2026-11-25 00:01 -> visibilitychange(visible) 触发重拉并更新服务端新状态
+  vi.setSystemTime(new Date('2026-11-24T16:01:00Z'))
+  Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
+  document.dispatchEvent(new Event('visibilitychange'))
+  await flushPromises()
+  expect(api.expiring).toHaveBeenCalledTimes(2)
+  expect(w.text()).toContain('已过期 1 天')
+  vi.useRealTimers()
+  w.unmount()
+
+  // 2) ConsumeDialog 409 拉取最新值后点取消：仅原地更新（不触发后台 execute() 避免弹窗背后骨架屏或错态接管）
+  vi.mocked(api.expiring).mockResolvedValueOnce([item({ id: 'sync-1', quantity: '5.000', version: 1 })])
+  vi.mocked(api.update).mockRejectedValueOnce({ code: 'STATE_CONFLICT', message: 'conflict', requestId: 'r', status: 409 })
+  vi.mocked(api.get).mockResolvedValueOnce(item({ id: 'sync-1', quantity: '3.000', version: 2 }))
+  const { w: wSync } = await mountExpiry()
+  expect(api.expiring).toHaveBeenCalledTimes(3)
+  await wSync.findAll('button').find((b) => b.text() === '耗尽')!.trigger('click')
+  await flushPromises()
+  await wSync.findAll('button').find((b) => b.text().includes('确认耗尽'))!.trigger('click')
+  await flushPromises()
+  expect(api.expiring).toHaveBeenCalledTimes(3)
+  await wSync.findAll('button').find((b) => b.text() === '取消')!.trigger('click')
+  await flushPromises()
+  expect(wSync.text()).toContain('3盒')
+  wSync.unmount()
+
+  // 3) 超过 100 条且存在 expired 条目时提供「查看已过期」跳转 status=expired
+  const many = [
+    item({ id: 'exp-1', status: 'expired', expiry_date: '2026-11-20' }),
+    ...Array.from({ length: 105 }, (_, i) => item({ id: `soon-${i}`, status: 'expiring' })),
+  ]
+  vi.mocked(api.expiring).mockResolvedValueOnce(many)
+  const { w: w2, router } = await mountExpiry()
+  const expiredBtn = w2.findAll('button').find((b) => b.text().includes('查看已过期'))
+  expect(expiredBtn).toBeDefined()
+  await expiredBtn!.trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.name).toBe('inventory')
+  expect(router.currentRoute.value.query.status).toBe('expired')
+  w2.unmount()
 })

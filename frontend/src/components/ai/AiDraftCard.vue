@@ -72,8 +72,9 @@ const locked = computed(
 
     <div class="draft-grid">
       <div class="field">
-        <label class="field-label">名称 *</label>
+        <label class="field-label" :for="`${card.localId}-name`">名称 *</label>
         <el-input
+          :id="`${card.localId}-name`"
           :model-value="card.display_name"
           :disabled="locked"
           maxlength="80"
@@ -83,8 +84,9 @@ const locked = computed(
         />
       </div>
       <div class="field">
-        <label class="field-label">数量 *</label>
+        <label class="field-label" :for="`${card.localId}-quantity`">数量 *</label>
         <DecimalInput
+          :id="`${card.localId}-quantity`"
           :model-value="card.quantity"
           :disabled="locked"
           placeholder="请输入数量"
@@ -92,8 +94,9 @@ const locked = computed(
         />
       </div>
       <div class="field">
-        <label class="field-label">单位 *</label>
+        <label class="field-label" :for="`${card.localId}-unit`">单位 *</label>
         <el-input
+          :id="`${card.localId}-unit`"
           :model-value="card.unit"
           :disabled="locked"
           maxlength="32"
@@ -102,8 +105,9 @@ const locked = computed(
         />
       </div>
       <div class="field">
-        <label class="field-label">存储位置</label>
+        <label class="field-label" :for="`${card.localId}-location`">存储位置</label>
         <el-input
+          :id="`${card.localId}-location`"
           :model-value="card.storage_location"
           :disabled="locked"
           maxlength="100"
@@ -112,20 +116,24 @@ const locked = computed(
         />
       </div>
       <div class="field">
-        <label class="field-label">购买日期</label>
+        <label class="field-label" :for="`${card.localId}-purchase-date`">购买日期</label>
         <el-input
+          :id="`${card.localId}-purchase-date`"
           :model-value="card.purchase_date"
           :disabled="locked"
           type="date"
+          max="9999-12-31"
           @update:model-value="emit('update', card.localId, { purchase_date: $event })"
         />
       </div>
       <div class="field">
-        <label class="field-label">到期日期</label>
+        <label class="field-label" :for="`${card.localId}-expiry-date`">到期日期</label>
         <el-input
+          :id="`${card.localId}-expiry-date`"
           :model-value="card.expiry_date"
           :disabled="locked"
           type="date"
+          max="9999-12-31"
           @update:model-value="emit('update', card.localId, { expiry_date: $event })"
         />
         <span v-if="!card.expiry_date && card.status !== 'saved'" class="field-hint">
@@ -209,7 +217,7 @@ const locked = computed(
 }
 .badge--saved {
   background: #e8f5e9;
-  color: #2b8a3e;
+  color: #1e6f30;
 }
 .draft-alert {
   margin-bottom: 12px;
@@ -237,7 +245,7 @@ const locked = computed(
 }
 .field-hint {
   font-size: 11px;
-  color: #64748b;
+  color: var(--pp-muted);
 }
 .draft-actions {
   display: flex;

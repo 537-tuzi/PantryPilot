@@ -2,12 +2,14 @@
 FROM node:20-alpine AS builder
 
 WORKDIR /app
-COPY frontend/package.json frontend/package-lock.json* ./
-RUN npm install --no-audit --no-fund
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
 
 COPY frontend/index.html frontend/tsconfig*.json frontend/vite.config.ts frontend/eslint.config.mjs ./
 COPY frontend/src ./src
 COPY frontend/tests ./tests
+ARG VITE_APP_TIMEZONE=Asia/Shanghai
+ENV VITE_APP_TIMEZONE=${VITE_APP_TIMEZONE}
 RUN npm run build
 
 FROM nginx:1.27-alpine
