@@ -16,9 +16,11 @@ import { useAiSettingsStore } from '@/stores/aiSettings'
 import { appError, clearAppError, setAppError } from '@/utils/appError'
 import type { InventoryItem } from '@/types/api'
 
+const ID_1 = '11111111-1111-4111-8111-111111111111'
+
 function item(over: Partial<InventoryItem> = {}): InventoryItem {
   return {
-    id: 'i1', ingredient_id: null, display_name: '牛奶', quantity: '1.000', unit: '盒',
+    id: ID_1, ingredient_id: null, display_name: '牛奶', quantity: '1.000', unit: '盒',
     purchase_date: null, expiry_date: '2026-11-25', storage_location: '冷藏', status: 'expiring',
     version: 1, archived_at: null, created_at: '2026-11-24T00:00:00Z', updated_at: '2026-11-24T00:00:00Z', ...over,
   }
@@ -45,7 +47,7 @@ beforeEach(() => {
 it('#1 编辑载入后 dirty 为 false（未触碰不弹脏守卫）', async () => {
   vi.mocked(api.get).mockResolvedValue(item())
   const router = formRouter()
-  router.push({ name: 'ingredient-edit', params: { id: 'i1' } })
+  router.push({ name: 'ingredient-edit', params: { id: ID_1 } })
   await router.isReady()
   const w = mount(IngredientFormView, { global: { plugins: [router] } })
   await flushPromises()
@@ -126,10 +128,80 @@ it('#7 首页关闭 AI 时禁用规划按钮由 span 包裹（tooltip 可显示�
   expect(btn!.element.parentElement?.tagName).toBe('SPAN')
 })
 
-it('#8 全局错误状态可设置/清除', () => {
+it('#8 全局错误状态可设置/清除，且过滤原始英文报错与资源加载异常', () => {
   setAppError({ message: '渲染异常', requestId: 'req-9' })
   expect(appError.value?.message).toBe('渲染异常')
   expect(appError.value?.requestId).toBe('req-9')
   clearAppError()
   expect(appError.value).toBeNull()
+
+  setAppError(new TypeError('Failed to fetch dynamically imported module: https://example.com/a.js'))
+  expect(appError.value?.message).toBe('页面资源加载失败，请检查网络后刷新重试')
+
+  setAppError(new Error("Cannot read properties of undefined (reading 'id')"))
+  expect(appError.value?.message).toBe('应用发生异常，请刷新重试')
+
+  setAppError({ code: 'NETWORK_ERROR', message: 'Network Error' })
+  expect(appError.value?.message).toBe('网络连接异常，请稍后重试')
+
+  setAppError('')
+  expect(appError.value?.message).toBe('应用发生未知错误，请刷新重试')
+
+  setAppError({ code: 'ERR_BAD_REQUEST', message: 'Request failed with status code 400' })
+  expect(appError.value?.message).not.toContain('Request failed')
+  expect(appError.value?.message).toMatch(/[\u4e00-\u9fff]/)
+
+  setAppError('network error')
+  expect(appError.value?.message).not.toMatch(/network error/i)
+  expect(appError.value?.message).toMatch(/[\u4e00-\u9fff]/)
+
+  setAppError('Failed to fetch dynamically imported module')
+  expect(appError.value?.message).toBe('页面资源加载失败，请检查网络后刷新重试')
+
+  setAppError("加载失败: Cannot read properties of null (reading 'foo')")
+  expect(appError.value?.message).not.toContain('Cannot read properties')
+  expect(appError.value?.message).toMatch(/[\u4e00-\u9fff]/)
+
+  setAppError('自定义中文错误')
+  expect(appError.value?.message).toBe('自定义中文错误')
+  clearAppError()
+})
+it('ConsumeDialog 服务端当前数量格式异常时，提示语说「当前数量格式异常」而不是「目标不得大于当前数量」', async () => {
+  // 回归：旧实现把「服务端数量非法」和「目标太大」合成同一句提示，
+  // 用户会朝完全错误的方向排查（明明是服务端数据坏了）。
+  const w = mount(ConsumeDialog, {
+    props: { modelValue: true, item: item({ quantity: 'abc' }) },
+  })
+  await flushPromises()
+  const btn = w.findAll('button').find((b) => b.text().includes('确认耗尽'))
+  await btn!.trigger('click')
+  await flushPromises()
+  const text = w.text()
+  expect(text).toContain('当前数量格式异常')
+  expect(text).not.toContain('耗尽目标不得大于当前数量')
+  expect(api.update).not.toHaveBeenCalled()
+})
+
+it('分类筛选：诚实说明只匹配「已关联食材库」的条目（前端自建条目没有分类）', async () => {
+  // 回归：设计规范 D1 要求「诚实空态提示『仅匹配已关联食材库的条目』」，
+  // 实现换成真接口后把那句提示丢了 → 用户点分类永远空，却像自己的筛选写错了。
+  vi.mocked(api.categories).mockResolvedValue(['乳制品', '蔬菜'])
+  const w = mount(InventoryToolbar, { props: { modelValue: { name: '', category: '乳制品' } } })
+  await flushPromises()
+  expect(w.text()).toContain('仅匹配')
+  expect(w.text()).toContain('已关联食材库')
+  expect(w.text()).toContain('手动新增')
+})
+
+it('分类下拉加载失败：显示错误与重试入口，不静默清空', async () => {
+  vi.mocked(api.categories).mockRejectedValue({
+    code: 'INTERNAL_ERROR',
+    message: 'boom',
+    requestId: 'r',
+    status: 500,
+  })
+  const w = mount(InventoryToolbar, { props: { modelValue: { name: '', category: '' } } })
+  await flushPromises()
+  expect(w.text()).toContain('分类选项加载失败')
+  expect(w.text()).toContain('重试')
 })

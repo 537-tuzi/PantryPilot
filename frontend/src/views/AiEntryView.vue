@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, ref } from 'vue'
+import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
 import { routeLocationKey, routerKey } from 'vue-router'
 import { ElMessage } from 'element-plus'
 
@@ -18,7 +18,7 @@ import { compareDecimal, isValidDecimal } from '@/utils/decimal'
 import { mapAiErrorMessage, mapErrorMessage } from '@/utils/errorMap'
 
 const EXAMPLES = [
-  '今天买了 2 盒牛奶放冷藏，保质期到 2026-12-05，还有 500g 番茄放常温',
+  '今天买了 2 盒牛奶放冷藏，3 天后到期，还有 500g 番茄放常温',
   '刚买了一袋菠菜和 6 个鸡蛋',
 ]
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
@@ -50,6 +50,16 @@ onBeforeUnmount(() => {
   parseSeq += 1
   saveSeq += 1
 })
+
+watch(
+  () => aiSettings.aiEnabled,
+  (enabled) => {
+    if (!enabled) {
+      parseSeq += 1
+      parsing.value = false
+    }
+  },
+)
 
 const pendingCards = computed(() =>
   cards.value.filter((c) => c.status === 'draft' || c.status === 'failed'),
@@ -170,7 +180,7 @@ async function onParse(event?: Event): Promise<void> {
   parsing.value = true
   try {
     const res = await aiApi.createIngredientDrafts(trimmed)
-    if (unmounted || mySeq !== parseSeq) {
+    if (unmounted || mySeq !== parseSeq || !aiSettings.aiEnabled) {
       return
     }
     const list = Array.isArray(res.drafts) ? res.drafts : []
@@ -179,7 +189,7 @@ async function onParse(event?: Event): Promise<void> {
     parseWarnings.value = Array.isArray(res.warnings) ? res.warnings : []
     hasParsed.value = true
   } catch (e) {
-    if (unmounted || mySeq !== parseSeq) {
+    if (unmounted || mySeq !== parseSeq || !aiSettings.aiEnabled) {
       return
     }
     const err = e as NormalizedError
@@ -423,13 +433,13 @@ async function onSavePending(onlyFailed: boolean): Promise<void> {
 }
 
 function goManualCreate(): void {
-  router?.push({ name: 'ingredient-form' })
+  void router?.push({ name: 'ingredient-form' }).catch(() => {})
 }
 function goInventory(): void {
-  router?.push({ name: 'inventory' })
+  void router?.push({ name: 'inventory' }).catch(() => {})
 }
 function goPreferences(): void {
-  router?.push({ name: 'preferences' })
+  void router?.push({ name: 'preferences' }).catch(() => {})
 }
 </script>
 
@@ -473,7 +483,7 @@ function goPreferences(): void {
               maxlength="2000"
               show-word-limit
               :disabled="anyBusy"
-              placeholder="例如：今天买了 2 盒牛奶放冷藏，保质期到 2026-12-05，还有 500g 番茄"
+              placeholder="例如：今天买了 2 盒牛奶放冷藏，3 天后到期，还有 500g 番茄"
             />
           </el-form-item>
           <div class="example-row">
@@ -613,6 +623,9 @@ function goPreferences(): void {
   gap: 8px;
   margin-bottom: 12px;
 }
+.example-row :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
 .input-actions,
 .fallback-actions,
 .batch-actions,
@@ -621,6 +634,12 @@ function goPreferences(): void {
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 8px;
+}
+.input-actions :deep(.el-button + .el-button),
+.fallback-actions :deep(.el-button + .el-button),
+.batch-actions :deep(.el-button + .el-button),
+.empty-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 .section-alert {
   margin-top: 12px;
@@ -648,7 +667,7 @@ function goPreferences(): void {
   font-size: 12px;
 }
 .muted {
-  color: #64748b;
+  color: var(--pp-muted);
   font-size: 12px;
 }
 </style>

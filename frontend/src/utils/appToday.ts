@@ -1,9 +1,31 @@
-/** 应用时区（Asia/Shanghai）今天与纯日期部件运算。ADR-0001。归属：A 组。 */
+/**
+ * 应用时区今天与纯日期部件运算。ADR-0001。归属：A 组。
+ *
+ * 时区来自 `VITE_APP_TIMEZONE`，默认 Asia/Shanghai（与后端 APP_TIMEZONE 的默认值一致）。
+ * 两者**必须一致**：服务端按 APP_TIMEZONE 算 status，前端按这里的时区算「剩余天数」，
+ * 不一致时两者会差一天。改后端配置时要一并重建前端镜像。
+ */
+const DEFAULT_APP_TIMEZONE = 'Asia/Shanghai'
+
+function resolveAppTimezone(raw: string | undefined): string {
+  const candidate = typeof raw === 'string' ? raw.trim() : ''
+  if (!candidate) {
+    return DEFAULT_APP_TIMEZONE
+  }
+  try {
+    new Intl.DateTimeFormat('en-CA', { timeZone: candidate })
+    return candidate
+  } catch {
+    return DEFAULT_APP_TIMEZONE
+  }
+}
+
+const APP_TIMEZONE = resolveAppTimezone(import.meta.env.VITE_APP_TIMEZONE)
 
 /** 应用时区的今天（YYYY-MM-DD），非浏览器本地。 */
 export function appToday(): string {
   return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Shanghai',
+    timeZone: APP_TIMEZONE,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
@@ -35,7 +57,7 @@ export function expiryDayLabel(expiryDate: string | null | undefined, today: str
 }
 
 const APP_DATETIME_FORMATTER = new Intl.DateTimeFormat('en-CA', {
-  timeZone: 'Asia/Shanghai',
+  timeZone: APP_TIMEZONE,
   year: 'numeric',
   month: '2-digit',
   day: '2-digit',

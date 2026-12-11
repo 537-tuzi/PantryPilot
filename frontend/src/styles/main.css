@@ -3,6 +3,7 @@
   --pp-bg: #f4f7fb;
   --pp-line: #e3eaf2;
   --pp-ink: #0d1b2a;
+  --pp-muted: #475569;
 }
 
 * {
@@ -16,8 +17,10 @@ body {
   background: var(--pp-bg);
 }
 
-.pp-page {
-  padding: 24px;
+a:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--pp-navy);
+  outline-offset: 2px;
 }
 
 .pp-page-title {
@@ -27,7 +30,7 @@ body {
 
 .pp-page-desc {
   margin: 0 0 16px;
-  color: #64748b;
+  color: var(--pp-muted);
   font-size: 13px;
 }
 

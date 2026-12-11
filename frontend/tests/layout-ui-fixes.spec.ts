@@ -77,3 +77,50 @@ it('库存工具栏：按钮文案为新增食材，下拉带固定宽度类', a
   expect(w.text()).toContain('新增食材')
   expect(w.findAll('.toolbar-select').length).toBe(2)
 })
+
+it('AppLayout 无障碍语义：nav[aria-label="主导航"]、激活项 aria-current="page" 与 button 账号菜单触发器', async () => {
+  const router = makeRouter()
+  await router.push('/inventory')
+  await router.isReady()
+  const w = mount({ components: { RouterView }, template: '<RouterView />' }, { global: { plugins: [router] } })
+  await flushPromises()
+
+  const nav = w.find('nav.sidebar')
+  expect(nav.exists()).toBe(true)
+  expect(nav.attributes('aria-label')).toBe('主导航')
+
+  const links = nav.findAll('a.nav')
+  const currentLinks = links.filter((a) => a.attributes('aria-current') === 'page')
+  expect(currentLinks).toHaveLength(1)
+  expect(currentLinks[0].text()).toBe('食材库存')
+
+  const trigger = w.find('.user-trigger')
+  expect(trigger.element.tagName).toBe('BUTTON')
+  expect(trigger.attributes('type')).toBe('button')
+  expect(trigger.attributes('aria-label')).toContain('我的账号')
+  expect(trigger.attributes('aria-label')).toContain('账号菜单')
+  expect(trigger.find('.user-name').text()).toBe('我的账号')
+  expect(trigger.find('.user-arrow').exists()).toBe(true)
+  w.unmount()
+})
+
+it('AppLayout 超长用户名使用 .user-name 截断并保留完整 title / aria-label 语义', async () => {
+  const { useAuthStore } = await import('@/stores/auth')
+  const auth = useAuthStore()
+  const longUsername = 'very_long_username_'.repeat(4)
+  auth.setToken('tok-long')
+  auth.user = { id: 'u-long', username: longUsername, email: 'long@example.com', is_active: true }
+
+  const router = makeRouter()
+  await router.push('/')
+  await router.isReady()
+  const w = mount({ components: { RouterView }, template: '<RouterView />' }, { global: { plugins: [router] } })
+  await flushPromises()
+
+  const trigger = w.find('.user-trigger')
+  expect(trigger.attributes('title')).toBe(longUsername)
+  expect(trigger.attributes('aria-label')).toContain(longUsername)
+  expect(trigger.find('.user-name').text()).toBe(longUsername)
+  expect(trigger.find('.user-arrow').exists()).toBe(true)
+  w.unmount()
+})

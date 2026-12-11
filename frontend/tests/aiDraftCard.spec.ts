@@ -1,3 +1,4 @@
+import { nextTick } from 'vue'
 import { beforeEach, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
@@ -139,4 +140,26 @@ it('没填到期日时给出提示（不静默留空）', () => {
   const w = mountCard({ expiry_date: '' })
   expect(w.find('.field-hint').exists()).toBe(true)
   w.unmount()
+})
+
+it('6 个表单 label[for] 与对应 input[id] 精确绑定，且多卡 ID 互不冲突', async () => {
+  const w1 = mountCard({ localId: 'lc-1' })
+  const w2 = mountCard({ localId: 'lc-2' })
+  await nextTick()
+  const checkBindings = (w: ReturnType<typeof mountCard>): string[] => {
+    const fields = w.findAll('.field')
+    expect(fields).toHaveLength(6)
+    return fields.map((f) => {
+      const labelFor = f.find('label.field-label').attributes('for')
+      const inputId = f.find('input').attributes('id')
+      expect(labelFor).toBeTruthy()
+      expect(inputId).toBe(labelFor)
+      return inputId!
+    })
+  }
+  const ids1 = checkBindings(w1)
+  const ids2 = checkBindings(w2)
+  expect(new Set([...ids1, ...ids2]).size).toBe(12)
+  w1.unmount()
+  w2.unmount()
 })

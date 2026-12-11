@@ -4,7 +4,7 @@ defineProps<{ title: string; description?: string; pageId?: string }>()
 
 <template>
   <div class="pp-page-header">
-    <div>
+    <div class="pp-page-heading">
       <h1 class="pp-page-title">
         {{ title }}
       </h1>
@@ -26,6 +26,13 @@ defineProps<{ title: string; description?: string; pageId?: string }>()
   flex-wrap: wrap;
   gap: 12px 16px;
   margin-bottom: 16px;
+}
+.pp-page-heading {
+  min-width: 0;
+}
+.pp-page-title {
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 .pp-page-actions {
   display: flex;

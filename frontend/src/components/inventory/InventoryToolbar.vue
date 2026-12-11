@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 
+import type { NormalizedError } from '@/api/client'
 import { categories } from '@/api/inventory'
 import type { InventoryFilters } from '@/api/inventory'
 import type { InventoryStatus } from '@/types/api'
@@ -10,7 +11,10 @@ import {
   normalizeInventoryFilters,
 } from '@/utils/inventoryQuery'
 
-const props = defineProps<{ modelValue: InventoryFilters }>()
+const props = withDefaults(
+  defineProps<{ modelValue: InventoryFilters; aiEnabled?: boolean }>(),
+  { aiEnabled: true },
+)
 const emit = defineEmits<{ change: [filters: InventoryFilters]; create: []; aiEntry: [] }>()
 
 const initial = normalizeInventoryFilters(props.modelValue)
@@ -40,17 +44,40 @@ watch(
 
 // 分类选项来自后端真实食材库（无硬编码）
 const categoryOptions = ref<string[]>([])
-onMounted(() => {
+// 加载失败要**看得见**：静默把下拉清空，用户只会以为「没有分类」，
+// 不知道是接口挂了（分类下拉失败 → 列表筛选看着像没生效）。
+const categoryError = ref('')
+let categorySeq = 0
+let unmounted = false
+
+function loadCategories(): void {
+  const seq = ++categorySeq
+  categoryError.value = ''
   categories()
     .then((list) => {
+      if (unmounted || seq !== categorySeq) {
+        return
+      }
       categoryOptions.value = list
     })
-    .catch(() => {
+    .catch((e: unknown) => {
+      if (unmounted || seq !== categorySeq) {
+        return
+      }
       categoryOptions.value = []
+      const err = e as NormalizedError | undefined
+      if (err?.code === 'UNAUTHENTICATED') {
+        return
+      }
+      categoryError.value = '分类选项加载失败，分类筛选暂时不可用'
     })
-})
+}
+
+onMounted(loadCategories)
 
 onBeforeUnmount(() => {
+  unmounted = true
+  categorySeq += 1
   clearTimeout(timer)
 })
 
@@ -106,6 +133,7 @@ function onArchived(value: string | number | boolean): void {
   <div class="toolbar">
     <el-input
       :model-value="nameDraft"
+      aria-label="搜索食材名称"
       placeholder="搜索名称"
       :maxlength="MAX_INVENTORY_NAME_QUERY"
       clearable
@@ -113,10 +141,24 @@ function onArchived(value: string | number | boolean): void {
       @input="onNameInput"
       @clear="onNameClear"
     />
-    <el-select :model-value="local.category" placeholder="分类" clearable class="toolbar-select" @change="onCategory">
+    <el-select
+      :model-value="local.category"
+      aria-label="按分类筛选"
+      placeholder="分类"
+      clearable
+      class="toolbar-select"
+      @change="onCategory"
+    >
       <el-option v-for="c in categoryOptions" :key="c" :label="c" :value="c" />
     </el-select>
-    <el-select :model-value="local.status" placeholder="状态" clearable class="toolbar-select" @change="onStatus">
+    <el-select
+      :model-value="local.status"
+      aria-label="按状态筛选"
+      placeholder="状态"
+      clearable
+      class="toolbar-select"
+      @change="onStatus"
+    >
       <el-option label="正常" value="normal" />
       <el-option label="临期" value="expiring" />
       <el-option label="过期" value="expired" />
@@ -128,10 +170,22 @@ function onArchived(value: string | number | boolean): void {
       <el-button type="primary" @click="emit('create')">
         新增食材
       </el-button>
-      <el-button @click="emit('aiEntry')">
-        AI 录入
+      <el-button
+        :title="aiEnabled ? undefined : 'AI 智能助手已关闭，点击查看开启方式'"
+        @click="emit('aiEntry')"
+      >
+        {{ aiEnabled ? 'AI 录入' : 'AI 录入（已关闭）' }}
       </el-button>
     </div>
+    <span v-if="categoryError" role="alert" class="toolbar-hint toolbar-hint--error">
+      {{ categoryError }}
+      <el-button link type="primary" size="small" @click="loadCategories">
+        重试
+      </el-button>
+    </span>
+    <span v-else-if="local.category" class="toolbar-hint">
+      分类筛选仅匹配<strong>已关联食材库</strong>的条目（手动新增与 AI 录入的条目没有分类）。
+    </span>
   </div>
 </template>
 
@@ -148,10 +202,38 @@ function onArchived(value: string | number | boolean): void {
   gap: 8px;
   flex-wrap: nowrap;
 }
+.toolbar-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
 .toolbar-search {
   width: 200px;
 }
+.toolbar-hint {
+  flex-basis: 100%;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--pp-ink);
+  opacity: 0.75;
+  max-width: none;
+}
+.toolbar-hint--error {
+  color: #b45309;
+  opacity: 1;
+}
 .toolbar-select {
   width: 130px;
+}
+@media (max-width: 640px) {
+  .toolbar-search {
+    width: 100%;
+  }
+  .toolbar-select {
+    flex: 1 1 calc(50% - 4px);
+    width: auto;
+  }
+  .toolbar-actions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
 }
 </style>

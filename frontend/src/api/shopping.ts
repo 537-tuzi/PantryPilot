@@ -1,4 +1,4 @@
-/** 采购清单接口封装。勾选仅 PATCH status；DELETE 硬删除非幂等；import 需 confirmed 计划。 */
+/** 采购清单接口封装。PATCH status 为单向状态机（pending→purchased、pending/purchased→cancelled，同状态幂等，禁止回退）；DELETE 为幂等软删除（置 cancelled 并返回 204）；import 需 confirmed 计划。 */
 import client from '@/api/client'
 import type {
   PageResult,
@@ -23,11 +23,11 @@ export function create(payload: ShoppingItemCreateRequest): Promise<ShoppingItem
 }
 
 export function updateStatus(id: string, status: ShoppingStatus): Promise<ShoppingItem> {
-  return client.patch<ShoppingItem>(`/shopping-items/${id}`, { status }).then((r) => r.data)
+  return client.patch<ShoppingItem>(`/shopping-items/${encodeURIComponent(id)}`, { status }).then((r) => r.data)
 }
 
 export function remove(id: string): Promise<void> {
-  return client.delete(`/shopping-items/${id}`).then(() => undefined)
+  return client.delete(`/shopping-items/${encodeURIComponent(id)}`).then(() => undefined)
 }
 
 export function importFromMealPlan(mealPlanId: string): Promise<ShoppingImportResult> {

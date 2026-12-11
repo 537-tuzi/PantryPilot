@@ -102,6 +102,13 @@ it('TagListField 全部非法输入时 emit 空数组（而不是原样透出脏
   w.unmount()
 })
 
+it('TagListField 按中英文逗号与顿号拆分为独立标签并受 maxItems 上限约束', () => {
+  const w = mount(TagListField, { props: { modelValue: [], maxItems: 3 } })
+  const emitted = changeTags(w, ['花生、海鲜, 芒果，牛奶、鸡蛋'])
+  expect(emitted[0]).toEqual(['花生', '海鲜', '芒果'])
+  w.unmount()
+})
+
 // ---------------------------------------------------------------- ConstraintNotice
 
 it('ConstraintNotice 明确告知会避开过敏原与忌口', () => {
@@ -116,4 +123,32 @@ it('ConstraintNotice 不宣称"现已拦截"（confirm 尚无过敏原校验）�
   expect(text).not.toContain('现已拦截')
   expect(text).not.toContain('仅提示')
   expect(text).toContain('严格避开')
+})
+
+it('FourState 与 App 全局错误横幅均携带 role="alert"', async () => {
+  const FourState = (await import('@/components/FourState.vue')).default
+  const App = (await import('@/App.vue')).default
+  const { setAppError, clearAppError } = await import('@/utils/appError')
+
+  const fs = mount(FourState, {
+    props: {
+      loading: false,
+      error: { code: 'NETWORK_ERROR', message: 'net', requestId: 'r', status: 0 },
+    },
+  })
+  expect(fs.find('[role="alert"]').exists()).toBe(true)
+  fs.unmount()
+
+  setAppError('发生网络异常')
+  const app = mount(App, {
+    global: {
+      stubs: { RouterView: { render: () => null } },
+    },
+  })
+  try {
+    expect(app.find('.app-error-banner[role="alert"]').exists()).toBe(true)
+  } finally {
+    app.unmount()
+    clearAppError()
+  }
 })

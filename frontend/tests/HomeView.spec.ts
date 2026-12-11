@@ -106,6 +106,15 @@ it('开始规划随 AI 开关联动：开启跳 planner，关闭禁用', async (
   const { w: wDisabled } = await mountHome()
   const btnDisabled = wDisabled.findAll('button').find((b) => b.text().includes('开始规划'))
   expect(btnDisabled!.attributes('disabled')).toBeDefined()
+  expect(wDisabled.text()).toContain('AI 已关闭，可在个人偏好中开启')
+})
+
+it('summary 失败但 expiring 返回过期项时仍渲染已过期兜底提醒', async () => {
+  vi.mocked(dash.summary).mockRejectedValue({ code: 'NETWORK_ERROR', message: 'net', requestId: '', status: 0 })
+  vi.mocked(inv.expiring).mockResolvedValue([item({ status: 'expired', display_name: '酸奶', expiry_date: '2026-11-20' })])
+  const { w } = await mountHome()
+  expect(w.text()).toContain('另有 1 项已过期')
+  w.unmount()
 })
 
 it('过期卡跳 expiry', async () => {
@@ -117,4 +126,26 @@ it('过期卡跳 expiry', async () => {
   await card!.trigger('click')
   await flushPromises()
   expect(router.currentRoute.value.name).toBe('expiry')
+})
+
+it('首页统计卡使用语义化 button（键盘可达）且各卡跳转正确路由', async () => {
+  vi.mocked(dash.summary).mockResolvedValue(summary)
+  vi.mocked(inv.expiring).mockResolvedValue([])
+  const { w, router } = await mountHome()
+
+  const cards = w.findAll('.stat-card')
+  expect(cards).toHaveLength(3)
+  for (const c of cards) {
+    expect(c.element.tagName).toBe('BUTTON')
+    expect(c.attributes('type')).toBe('button')
+  }
+
+  await cards[0].trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.name).toBe('inventory')
+
+  await cards[1].trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.name).toBe('expiry')
+  w.unmount()
 })

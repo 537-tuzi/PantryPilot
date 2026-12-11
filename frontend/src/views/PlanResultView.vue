@@ -1,17 +1,19 @@
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteUpdate, routeLocationKey, routerKey } from 'vue-router'
 import { ElMessage } from 'element-plus'
 
 import type { NormalizedError } from '@/api/client'
 import * as inventoryApi from '@/api/inventory'
 import * as mealPlansApi from '@/api/mealPlans'
+import * as preferencesApi from '@/api/preferences'
 import * as shoppingApi from '@/api/shopping'
 import AiPrivacyNotice from '@/components/AiPrivacyNotice.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import FourState from '@/components/FourState.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import QuantityText from '@/components/QuantityText.vue'
+import PlanConstraintAlert from '@/components/mealPlan/PlanConstraintAlert.vue'
 import PlanConfirmSummary from '@/components/mealPlan/PlanConfirmSummary.vue'
 import type { AggregatedBatch, InlineErrorInfo } from '@/components/mealPlan/PlanConfirmSummary.vue'
 import PlanDishCard from '@/components/mealPlan/PlanDishCard.vue'
@@ -24,15 +26,23 @@ import type {
   MealPlanConfirmResult,
   MealPlanDetail,
   MealPlanIngredientDetail,
+  UserPreferences,
 } from '@/types/api'
-import { compareDecimal, isValidDecimal, subtractDecimal, sumDecimals } from '@/utils/decimal'
+import { compareDecimal, isPositiveDecimal3, sumDecimals } from '@/utils/decimal'
+import { hasAllergenConflict, scanConstraintConflicts } from '@/utils/constraintScan'
 import { mapErrorMessage } from '@/utils/errorMap'
 import {
   buildConfirmFingerprint,
+  calculateMissingGap,
+  clearPlanDraftNotices,
   formatShoppingImportMessage,
+  formatUnitForMismatch,
+  hasValidPlanUnit,
+  isUnquantifiedMissingIngredient,
   parseRequestConstraints,
+  readPlanDraftNotices,
 } from '@/utils/mealPlanSnapshot'
-import type { StockLookupState } from '@/utils/mealPlanSnapshot'
+import type { PlanDraftNotices, StockLookupState } from '@/utils/mealPlanSnapshot'
 import { generateUuidV4, isValidUuid } from '@/utils/uuid'
 
 const MAX_CONFIRM_ITEMS = 200
@@ -49,6 +59,35 @@ const hasValidPlanId = computed(() => isValidUuid(planId.value))
 
 const detailState = useAsyncState<MealPlanDetail>(() => mealPlansApi.getDetail(planId.value))
 const plan = computed(() => detailState.data.value)
+
+// ── 用户偏好（过敏原 / 忌口）────────────────────────────────────────────
+// 服务端**没有**做「禁忌冲突 → 拒绝」的业务规则校验（台账 BUG-004）：
+// 模型返回含过敏原的菜品时，服务端照常建草稿、照常确认扣减。
+// 这里读用户偏好做前端兜底扫描，把冲突摆到确认按钮之前，
+// 让「用户确认」变成*知情的*确认。
+const prefs = ref<UserPreferences | null>(null)
+const prefsUnavailable = ref(false)
+const constraintAcknowledged = ref(false)
+
+async function loadPreferences(): Promise<void> {
+  prefsUnavailable.value = false
+  try {
+    prefs.value = await preferencesApi.getPreferences()
+  } catch (e) {
+    const err = e as NormalizedError
+    if (err.code === 'UNAUTHENTICATED') {
+      prefs.value = null
+      return
+    }
+    // 首设态（404）不是错误：没有偏好就没有约束。
+    // 其他错误要如实告知「没能核对」，不能静默当作无冲突。
+    prefs.value = null
+    prefsUnavailable.value = err.code !== 'RESOURCE_NOT_FOUND'
+  }
+}
+
+const constraintConflicts = computed(() => scanConstraintConflicts(plan.value, prefs.value))
+const hasAllergen = computed(() => hasAllergenConflict(constraintConflicts.value))
 
 const draftRows = ref<Record<string, DraftIngredientRow>>({})
 const baselineRows = ref<Record<string, DraftIngredientRow>>({})
@@ -68,9 +107,11 @@ const confirming = ref(false)
 const confirmError = ref<InlineErrorInfo | null>(null)
 const confirmResult = ref<MealPlanConfirmResult | null>(null)
 const refreshWarning = ref('')
+const draftNotices = ref<PlanDraftNotices | null>(null)
 
 const importing = ref(false)
 const importMessage = ref('')
+const importAlertType = ref<'success' | 'info'>('success')
 const importError = ref<InlineErrorInfo | null>(null)
 
 // 幂等键缓存：同内容重试复用同 Key；内容变化或非已确认 409 时轮换新 Key。
@@ -82,6 +123,10 @@ const allIngredients = computed<MealPlanIngredientDetail[]>(() => {
   }
   return plan.value.items.flatMap((it) => it.ingredients)
 })
+
+const hasBindableIngredient = computed<boolean>(() =>
+  allIngredients.value.some((ing) => Boolean(ing.inventory_item_id)),
+)
 
 const constraints = computed(() =>
   plan.value ? parseRequestConstraints(plan.value.request_constraints) : [],
@@ -124,18 +169,50 @@ function hydrateDraftRows(detail: MealPlanDetail): void {
   const base: Record<string, DraftIngredientRow> = {}
   for (const item of detail.items) {
     for (const ing of item.ingredients) {
-      const canBind = ing.inventory_item_id !== null
-      const defaultQty =
-        ing.actual_quantity && compareDecimal(ing.actual_quantity, '0') > 0
-          ? ing.actual_quantity
-          : ing.required_quantity
-      next[ing.id] = { included: canBind, actualQuantity: defaultQty }
-      base[ing.id] = { included: canBind, actualQuantity: defaultQty }
+      const canBind = ing.inventory_item_id !== null && hasValidPlanUnit(ing.unit)
+      const hasValidActual = isPositiveDecimal3(ing.actual_quantity)
+      const rawQty = hasValidActual ? (ing.actual_quantity as string).trim() : ing.required_quantity
+      const hasPositiveQty = hasValidActual || isPositiveDecimal3(rawQty)
+      const included = canBind && hasPositiveQty
+      const defaultQty = hasPositiveQty ? rawQty.trim() : ''
+      next[ing.id] = { included, actualQuantity: defaultQty }
+      base[ing.id] = { included, actualQuantity: defaultQty }
     }
   }
   draftRows.value = next
   baselineRows.value = base
   userTouchedIds.value = new Set()
+}
+
+function toStockLookupErrorState(reason: unknown): StockLookupState {
+  const err = reason as NormalizedError | undefined
+  return err?.code === 'RESOURCE_NOT_FOUND' ? { status: 'not_found' } : { status: 'error' }
+}
+
+function applyStockUnavailability(detail: MealPlanDetail, targetIds?: ReadonlySet<string>): void {
+  // 初次水合阶段（用户未触碰的行）：把 404/单位不匹配/0 库存行自动取消勾选，同时更新基线不触发 dirty。
+  if (detail.status !== 'draft') {
+    return
+  }
+  for (const ing of detail.items.flatMap((it) => it.ingredients)) {
+    if (!ing.inventory_item_id || userTouchedIds.value.has(ing.id)) {
+      continue
+    }
+    if (targetIds && !targetIds.has(ing.inventory_item_id)) {
+      continue
+    }
+    const s = stockMap.value[ing.inventory_item_id]
+    const unavailable =
+      !hasValidPlanUnit(ing.unit) ||
+      s?.status === 'not_found' ||
+      (s?.status === 'ok' && (s.item.unit !== ing.unit || !isPositiveDecimal3(s.item.quantity)))
+    if (unavailable && draftRows.value[ing.id]) {
+      draftRows.value[ing.id].included = false
+      if (baselineRows.value[ing.id]) {
+        baselineRows.value[ing.id].included = false
+      }
+    }
+  }
 }
 
 async function fetchBoundStocks(detail: MealPlanDetail): Promise<void> {
@@ -165,43 +242,52 @@ async function fetchBoundStocks(detail: MealPlanDetail): Promise<void> {
   const nextMap: Record<string, StockLookupState> = {}
   uniqueIds.forEach((id, idx) => {
     const res = settled[idx]
-    if (res.status === 'fulfilled') {
-      nextMap[id] = { status: 'ok', item: res.value }
-    } else {
-      const err = res.reason as NormalizedError | undefined
-      nextMap[id] = err?.code === 'RESOURCE_NOT_FOUND' ? { status: 'not_found' } : { status: 'error' }
-    }
+    nextMap[id] = res.status === 'fulfilled' ? { status: 'ok', item: res.value } : toStockLookupErrorState(res.reason)
   })
   stockMap.value = nextMap
+  applyStockUnavailability(detail)
+}
 
-  // 初次水合阶段（用户未触碰的行）：把 404/单位不匹配/0 库存行自动取消勾选，同时更新基线不触发 dirty。
-  if (detail.status === 'draft') {
-    for (const ing of detail.items.flatMap((it) => it.ingredients)) {
-      if (!ing.inventory_item_id || userTouchedIds.value.has(ing.id)) {
-        continue
-      }
-      const s = nextMap[ing.inventory_item_id]
-      const unavailable =
-        s?.status === 'not_found' ||
-        (s?.status === 'ok' && (s.item.unit !== ing.unit || compareDecimal(s.item.quantity, '0') <= 0))
-      if (unavailable && draftRows.value[ing.id]) {
-        draftRows.value[ing.id].included = false
-        if (baselineRows.value[ing.id]) {
-          baselineRows.value[ing.id].included = false
-        }
-      }
-    }
+async function onRetryStock(inventoryItemId: string): Promise<void> {
+  if (!plan.value || plan.value.status !== 'draft') {
+    return
   }
+  if (stockMap.value[inventoryItemId]?.status === 'loading') {
+    return
+  }
+  const myViewSeq = viewSeq
+  const myStockSeq = stockSeq
+  stockMap.value = { ...stockMap.value, [inventoryItemId]: { status: 'loading' } }
+  let nextState: StockLookupState
+  try {
+    const item = await inventoryApi.get(inventoryItemId)
+    nextState = { status: 'ok', item }
+  } catch (e) {
+    nextState = toStockLookupErrorState(e)
+  }
+  if (myViewSeq !== viewSeq || myStockSeq !== stockSeq || !plan.value || plan.value.status !== 'draft') {
+    return
+  }
+  stockMap.value = { ...stockMap.value, [inventoryItemId]: nextState }
+  applyStockUnavailability(plan.value, new Set([inventoryItemId]))
+}
+
+function clearDraftWorkingState(planIdToClear?: string): void {
+  if (planIdToClear) {
+    clearPlanDraftNotices(planIdToClear)
+  }
+  draftNotices.value = null
+  draftRows.value = {}
+  baselineRows.value = {}
+  userTouchedIds.value = new Set()
+  stockMap.value = {}
 }
 
 function resetAllState(): void {
   viewSeq += 1
   detailState.reset()
-  draftRows.value = {}
-  baselineRows.value = {}
-  userTouchedIds.value = new Set()
-  stockMap.value = {}
   stockSeq += 1
+  clearDraftWorkingState()
   confirmDialogVisible.value = false
   confirming.value = false
   confirmError.value = null
@@ -209,8 +295,10 @@ function resetAllState(): void {
   refreshWarning.value = ''
   importing.value = false
   importMessage.value = ''
+  importAlertType.value = 'success'
   importError.value = null
   cachedIdempotency = null
+  constraintAcknowledged.value = false
 }
 
 async function loadPlan(): Promise<void> {
@@ -224,11 +312,10 @@ async function loadPlan(): Promise<void> {
   }
   if (detail.status === 'draft') {
     hydrateDraftRows(detail)
+    draftNotices.value = readPlanDraftNotices(detail.id)
     void fetchBoundStocks(detail)
   } else {
-    draftRows.value = {}
-    baselineRows.value = {}
-    stockMap.value = {}
+    clearDraftWorkingState(detail.id)
   }
 }
 
@@ -242,6 +329,11 @@ watch(
   },
   { immediate: true },
 )
+
+// 偏好与计划无关，取一次即可；失败时如实提示「没能核对过敏原」。
+onMounted(() => {
+  void loadPreferences()
+})
 
 function onUpdateRow(ingredientId: string, patch: Partial<DraftIngredientRow>): void {
   const current = draftRows.value[ingredientId]
@@ -283,7 +375,7 @@ const selectedEntries = computed<SelectedEntry[]>(() => {
 const aggregatedBatches = computed<AggregatedBatch[]>(() => {
   const grouped = new Map<string, { names: string[]; quantities: string[]; unit: string }>()
   for (const entry of selectedEntries.value) {
-    if (!isValidDecimal(entry.actualQuantity, 3, 9) || compareDecimal(entry.actualQuantity, '0') <= 0) {
+    if (!isPositiveDecimal3(entry.actualQuantity)) {
       continue
     }
     const existing = grouped.get(entry.inventoryItemId)
@@ -342,8 +434,15 @@ const blockReason = computed<string>(() => {
   if (!plan.value.ai_provider || !plan.value.ai_provider.trim()) {
     return '该计划信息不完整，暂无法确认扣减，请重新生成计划。'
   }
+  // 过敏原冲突是安全项：必须先在上方核对成分并勾选确认，才能继续扣减。
+  if (hasAllergen.value && !constraintAcknowledged.value) {
+    return '计划中出现了你设置的过敏原，请先核对成分并勾选确认后再执行扣减。'
+  }
   if (hasStockLoading.value) {
     return '正在核对关联库存余量，请稍候…'
+  }
+  if (!hasBindableIngredient.value) {
+    return '当前计划所有用料均未匹配现有库存，暂无法执行扣减确认；可前往采购清单手动添加或先补充库存。'
   }
   if (selectedEntries.value.length === 0) {
     return '至少需要勾选 1 项关联库存的食材用量，才能执行扣减。'
@@ -352,14 +451,20 @@ const blockReason = computed<string>(() => {
     return `单次确认最多支持 ${MAX_CONFIRM_ITEMS} 项用料，当前已勾选 ${selectedEntries.value.length} 项。`
   }
   for (const entry of selectedEntries.value) {
+    if (!entry.ingredient.unit.trim()) {
+      return `「${entry.ingredient.display_name}」缺少有效单位，暂不支持扣减，请取消勾选。`
+    }
+    if (!hasValidPlanUnit(entry.ingredient.unit)) {
+      return `「${entry.ingredient.display_name}」单位格式含首尾空格（${formatUnitForMismatch(entry.ingredient.unit)}），暂不支持扣减，请取消勾选。`
+    }
     const s = stockMap.value[entry.inventoryItemId]
     if (s?.status === 'not_found') {
       return `「${entry.ingredient.display_name}」关联库存已不存在，请取消勾选后再确认。`
     }
     if (s?.status === 'ok' && s.item.unit !== entry.ingredient.unit) {
-      return `「${entry.ingredient.display_name}」与库存单位不一致（${s.item.unit} ≠ ${entry.ingredient.unit}），暂不支持自动换算，请取消勾选。`
+      return `「${entry.ingredient.display_name}」与库存单位不一致（${formatUnitForMismatch(s.item.unit)} ≠ ${formatUnitForMismatch(entry.ingredient.unit)}），暂不支持自动换算，请取消勾选。`
     }
-    if (!isValidDecimal(entry.actualQuantity, 3, 9) || compareDecimal(entry.actualQuantity, '0') <= 0) {
+    if (!isPositiveDecimal3(entry.actualQuantity)) {
       return `「${entry.ingredient.display_name}」的实际用量需大于 0 且最多 3 位小数。`
     }
   }
@@ -377,17 +482,14 @@ const missingGapCount = computed<number>(() => {
   if (!plan.value || plan.value.status !== 'confirmed') {
     return 0
   }
-  let count = 0
-  for (const ing of allIngredients.value) {
-    if (!ing.is_missing) {
-      continue
-    }
-    const gap = subtractDecimal(ing.required_quantity, ing.actual_quantity ?? '0')
-    if (compareDecimal(gap, '0') > 0) {
-      count += 1
-    }
+  return allIngredients.value.filter((ing) => calculateMissingGap(ing) !== null).length
+})
+
+const unquantifiedMissingCount = computed<number>(() => {
+  if (!plan.value || plan.value.status !== 'confirmed') {
+    return 0
   }
-  return count
+  return allIngredients.value.filter((ing) => isUnquantifiedMissingIngredient(ing)).length
 })
 
 function buildConfirmPayload(): MealPlanConfirmItem[] {
@@ -464,6 +566,7 @@ async function onExecuteConfirm(): Promise<void> {
     }
     confirmResult.value = result
     applyConfirmedSnapshot(result, items)
+    clearDraftWorkingState(targetPlanId)
     confirmDialogVisible.value = false
     cachedIdempotency = null
     ElMessage.success('已确认用量并完成库存扣减')
@@ -508,6 +611,7 @@ async function onExecuteConfirm(): Promise<void> {
         detailState.data.value = fresh
         if (fresh.status === 'confirmed') {
           cachedIdempotency = null
+          clearDraftWorkingState(fresh.id)
           ElMessage.info('该计划已被确认，已同步最新状态')
           return
         }
@@ -555,12 +659,16 @@ async function onImportShopping(): Promise<void> {
   const targetPlanId = plan.value.id
   importing.value = true
   importError.value = null
+  importMessage.value = ''
   try {
     const res = await shoppingApi.importFromMealPlan(targetPlanId)
     if (opSeq !== viewSeq) {
       return
     }
-    importMessage.value = formatShoppingImportMessage(res)
+    importAlertType.value = res.created_count > 0 ? 'success' : 'info'
+    importMessage.value = formatShoppingImportMessage(res, {
+      hasUnquantifiedMissing: unquantifiedMissingCount.value > 0,
+    })
   } catch (e) {
     if (opSeq !== viewSeq) {
       return
@@ -578,13 +686,16 @@ async function onImportShopping(): Promise<void> {
 }
 
 function goHome(): void {
-  router?.push({ name: 'home' })
+  void router?.push({ name: 'home' }).catch(() => {})
 }
 function goPlanner(): void {
-  router?.push({ name: 'planner' })
+  void router?.push({ name: 'planner' }).catch(() => {})
 }
 function goShopping(): void {
-  router?.push({ name: 'shopping' })
+  void router?.push({ name: 'shopping' }).catch(() => {})
+}
+function goInventoryCreate(): void {
+  void router?.push({ name: 'ingredient-form' }).catch(() => {})
 }
 </script>
 
@@ -632,6 +743,34 @@ function goShopping(): void {
           title="当前计划待确认，确认前不会扣减库存。"
           class="plan-banner"
         />
+        <section
+          v-if="plan.status === 'draft' && draftNotices && draftNotices.warnings.length > 0"
+          class="plan-banner draft-notice draft-notice--warning"
+          aria-label="AI 生成提示"
+        >
+          <div class="draft-notice-title">
+            AI 生成提示
+          </div>
+          <ul class="notice-list">
+            <li v-for="(msg, idx) in draftNotices.warnings" :key="idx">
+              {{ msg }}
+            </li>
+          </ul>
+        </section>
+        <section
+          v-if="plan.status === 'draft' && draftNotices && draftNotices.constraintNotes.length > 0"
+          class="plan-banner draft-notice draft-notice--info"
+          aria-label="约束说明"
+        >
+          <div class="draft-notice-title">
+            约束说明
+          </div>
+          <ul class="notice-list">
+            <li v-for="(note, idx) in draftNotices.constraintNotes" :key="idx">
+              {{ note }}
+            </li>
+          </ul>
+        </section>
         <el-alert
           v-if="refreshWarning"
           type="warning"
@@ -653,6 +792,21 @@ function goShopping(): void {
           </span>
         </div>
 
+        <el-alert
+          v-if="prefsUnavailable && plan.status === 'draft'"
+          type="warning"
+          :closable="false"
+          title="未能读取你的个人偏好，本次没有做过敏原核对，请自行确认菜品成分。"
+          class="plan-banner"
+        />
+
+        <PlanConstraintAlert
+          v-if="plan.status === 'draft'"
+          :conflicts="constraintConflicts"
+          :acknowledged="constraintAcknowledged"
+          @update:acknowledged="constraintAcknowledged = $event"
+        />
+
         <PlanDishCard
           v-for="item in plan.items"
           :key="item.id"
@@ -661,8 +815,10 @@ function goShopping(): void {
           :draft-rows="draftRows"
           :stock-map="stockMap"
           :short-batch-ids="shortBatchIds"
+          :has-bindable-ingredients="hasBindableIngredient"
           :disabled="confirming"
           @update-row="onUpdateRow"
+          @retry-stock="onRetryStock"
         />
 
         <PlanConfirmSummary
@@ -674,12 +830,16 @@ function goShopping(): void {
           :confirm-error="confirmError"
           :confirm-result="confirmResult"
           :missing-gap-count="missingGapCount"
+          :unquantified-missing-count="unquantifiedMissingCount"
+          :no-bindable-ingredients="!hasBindableIngredient"
           :importing="importing"
           :import-message="importMessage"
+          :import-alert-type="importAlertType"
           :import-error="importError"
           @request-confirm="openConfirmDialog"
           @import-shopping="onImportShopping"
           @go-shopping="goShopping"
+          @go-inventory-create="goInventoryCreate"
         />
       </template>
     </FourState>
@@ -702,7 +862,7 @@ function goShopping(): void {
       <div v-if="aggregatedBatches.some((b) => b.rowCount > 1)" class="confirm-merged">
         <strong>同库存合并扣减：</strong>
         <ul class="confirm-items">
-          <li v-for="b in aggregatedBatches" :key="b.inventoryItemId">
+          <li v-for="b in aggregatedBatches.filter((batch) => batch.rowCount > 1)" :key="b.inventoryItemId">
             {{ b.names.join(' / ') }}：<QuantityText :quantity="b.totalQuantity" :unit="b.unit" />
           </li>
         </ul>
@@ -721,6 +881,32 @@ function goShopping(): void {
 <style scoped>
 .plan-banner {
   margin-bottom: 12px;
+}
+.draft-notice {
+  border: 1px solid var(--pp-line);
+  border-radius: 8px;
+  padding: 10px 14px;
+  font-size: 13px;
+}
+.draft-notice--warning {
+  background: #fff8eb;
+  border-color: #f3d19e;
+  color: #7c4a00;
+}
+.draft-notice--info {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #334155;
+}
+.draft-notice-title {
+  font-weight: 600;
+  font-size: 13px;
+}
+.notice-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 .plan-meta {
   display: flex;
@@ -743,7 +929,7 @@ function goShopping(): void {
 }
 .plan-status--confirmed {
   background: #e8f5e9;
-  color: #2b8a3e;
+  color: #1e6f30;
 }
 .constraint-chips {
   display: flex;

@@ -117,6 +117,24 @@ curl http://localhost/health
 | `文档/09_项目验收方案与项目总结模板.docx` | 验收场景、交付物验收、总结模板 |
 | `10_工程管理台账.xlsx` | 执行期唯一台账：人员与RACI、Backlog、Sprint、RTM、风险、缺陷、ADR、用例 |
 | `开发规范.md` | 分支、目录归属、代码规范、提交流程、DoD |
+| `CONTRIBUTING.md` | 参与开发入口：环境准备、跑测试、提交改动、易踩的坑 |
+| `docs/reviews/2026-12-09-第三方依赖许可清单.md` | 第三方依赖许可实测清单（开源交付要求） |
+
+## 第三方许可
+
+本项目自身的许可待团队按课程/交付要求选定（`文档/08` §6）。**依赖侧已实测核对**
+（清单与复现命令见 `docs/reviews/2026-12-09-第三方依赖许可清单.md`）：
+
+| 依赖 | 许可 |
+|---|---|
+| vue / vue-router / pinia / axios / element-plus / @element-plus/icons-vue / vite / vitest / eslint / prettier / @vue/test-utils / jsdom | MIT |
+| fastapi / sqlalchemy / alembic / pydantic / pydantic-settings / pyjwt / argon2-cffi | MIT |
+| uvicorn / httpx | BSD-3-Clause |
+| typescript / python-multipart / opentelemetry-api | Apache-2.0 |
+| email-validator | Unlicense |
+| **psycopg / psycopg-binary** | **LGPL-3.0-only**（弱 copyleft：仅以库的方式使用，不影响本项目整体按宽松许可发布；保留其声明即可） |
+
+除 `psycopg` 外全部为宽松许可 → 选 MIT / Apache-2.0 / BSD-3 任一均与现有依赖兼容。
 
 ## 使用约束
 
@@ -131,5 +149,9 @@ Sprint 1/2/3 的确定性业务已实现：邮箱注册/登录与 JWT、用户�
 首页汇总、计划详情与确认扣减（幂等 + 行锁 + 乐观锁）、采购清单（状态机/软删除）与计划导入；
 前端 UI-01~UI-10 已实现并接入后端。
 
-AI 自然语言录入与膳食规划的后端尚未实现（C 组）；前端页面已按契约完成，接口缺失时降级为手动操作。
+AI 自然语言录入与膳食规划的**后端已实现**（`/ai/ingredient-drafts`、`/ai/meal-plans` + Provider 工厂），
+前端三个 AI 页面与失败降级也已就绪；**本环境未配置模型服务商**（缺 `LLM_API_KEY`），
+所以 AI 调用返回 502 `AI_PROVIDER_ERROR`、页面诚实降级为手动操作 —— 非 AI 功能不受影响。
+仓库自带一个 OpenAI 兼容的**测试替身**（`frontend/tests/e2e/fake-llm.mjs`），
+可在不接真模型、不花钱的前提下把 AI 成功路径端到端跑通（见 `docs/specs/sprint1-manual-integration-checklist.md`）。
 执行进度以 `10_工程管理台账.xlsx` 为准；部署环境的验证记录见 `文档/08` 附录 A。

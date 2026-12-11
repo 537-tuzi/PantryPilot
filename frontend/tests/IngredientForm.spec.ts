@@ -29,9 +29,13 @@ interface Exposed {
   onSubmit: () => Promise<void>
 }
 
+const ID_1 = '11111111-1111-4111-8111-111111111111'
+const ID_2 = '22222222-2222-4222-8222-222222222222'
+const ID_3 = '33333333-3333-4333-8333-333333333333'
+
 function item(over: Partial<InventoryItem> = {}): InventoryItem {
   return {
-    id: 'i1',
+    id: ID_1,
     ingredient_id: null,
     display_name: '牛奶',
     quantity: '1.000',
@@ -110,26 +114,26 @@ it('创建合法提交', async () => {
 it('编辑仅发送变更字段且带 expected_version 与 reason', async () => {
   vi.mocked(api.get).mockResolvedValue(item())
   vi.mocked(api.update).mockResolvedValue(item({ quantity: '0.500', version: 2 }))
-  const { vm } = await mountForm('ingredient-edit', { id: 'i1' })
+  const { vm } = await mountForm('ingredient-edit', { id: ID_1 })
   await flushPromises()
   vm.form.quantity = '0.500'
   await vm.onSubmit()
-  expect(api.update).toHaveBeenCalledWith('i1', { expected_version: 1, quantity: '0.500', reason: 'consume' })
+  expect(api.update).toHaveBeenCalledWith(ID_1, { expected_version: 1, quantity: '0.500', reason: 'consume' })
 })
 
 it('编辑数量增加默认 reason add', async () => {
   vi.mocked(api.get).mockResolvedValue(item())
   vi.mocked(api.update).mockResolvedValue(item())
-  const { vm } = await mountForm('ingredient-edit', { id: 'i1' })
+  const { vm } = await mountForm('ingredient-edit', { id: ID_1 })
   await flushPromises()
   vm.form.quantity = '2.000'
   await vm.onSubmit()
-  expect(api.update).toHaveBeenCalledWith('i1', { expected_version: 1, quantity: '2.000', reason: 'add' })
+  expect(api.update).toHaveBeenCalledWith(ID_1, { expected_version: 1, quantity: '2.000', reason: 'add' })
 })
 
 it('编辑无变更不发请求', async () => {
   vi.mocked(api.get).mockResolvedValue(item())
-  const { vm } = await mountForm('ingredient-edit', { id: 'i1' })
+  const { vm } = await mountForm('ingredient-edit', { id: ID_1 })
   await flushPromises()
   await vm.onSubmit()
   expect(api.update).not.toHaveBeenCalled()
@@ -138,7 +142,7 @@ it('编辑无变更不发请求', async () => {
 it('编辑 body 不含 unit（不可改）', async () => {
   vi.mocked(api.get).mockResolvedValue(item())
   vi.mocked(api.update).mockResolvedValue(item())
-  const { vm } = await mountForm('ingredient-edit', { id: 'i1' })
+  const { vm } = await mountForm('ingredient-edit', { id: ID_1 })
   await flushPromises()
   vm.form.quantity = '0.500'
   vm.form.unit = 'kg'
@@ -150,11 +154,11 @@ it('编辑 body 不含 unit（不可改）', async () => {
 it('编辑仅改日期发送 null 清空与 reason adjust', async () => {
   vi.mocked(api.get).mockResolvedValue(item())
   vi.mocked(api.update).mockResolvedValue(item())
-  const { vm } = await mountForm('ingredient-edit', { id: 'i1' })
+  const { vm } = await mountForm('ingredient-edit', { id: ID_1 })
   await flushPromises()
   vm.form.expiry_date = ''
   await vm.onSubmit()
-  expect(api.update).toHaveBeenCalledWith('i1', { expected_version: 1, expiry_date: null, reason: 'adjust' })
+  expect(api.update).toHaveBeenCalledWith(ID_1, { expected_version: 1, expiry_date: null, reason: 'adjust' })
 })
 
 it('新增与编辑返回库存页保留合法筛选 query（并过滤无关参数）', async () => {
@@ -180,7 +184,7 @@ it('编辑 409 后 refetch 404 与直接 404 均清 dirty，不被 RouterView �
 
   // 1) 409 -> 404 在真实 RouterView 内注册 useUnsavedGuard，不应弹离开确认框
   const router1 = makeRouter()
-  await router1.push({ name: 'ingredient-edit', params: { id: 'i1' }, query: { category: '乳制品' } })
+  await router1.push({ name: 'ingredient-edit', params: { id: ID_1 }, query: { category: '乳制品' } })
   await router1.isReady()
   const w1 = mount({ components: { RouterView }, template: '<RouterView />' }, { global: { plugins: [router1] } })
   await flushPromises()
@@ -195,7 +199,7 @@ it('编辑 409 后 refetch 404 与直接 404 均清 dirty，不被 RouterView �
 
   // 2) 直接 404 同样清 dirty 并放行返回库存页（保留原筛选）
   const router2 = makeRouter()
-  await router2.push({ name: 'ingredient-edit', params: { id: 'i1' }, query: { status: 'expiring' } })
+  await router2.push({ name: 'ingredient-edit', params: { id: ID_1 }, query: { status: 'expiring' } })
   await router2.isReady()
   const w2 = mount({ components: { RouterView }, template: '<RouterView />' }, { global: { plugins: [router2] } })
   await flushPromises()
@@ -207,4 +211,234 @@ it('编辑 409 后 refetch 404 与直接 404 均清 dirty，不被 RouterView �
   expect(ElMessageBox.confirm).not.toHaveBeenCalled()
   expect(router2.currentRoute.value.name).toBe('inventory')
   expect(router2.currentRoute.value.query).toEqual({ status: 'expiring' })
+})
+
+it('同组件复用：edit(i1)->edit(i2)->new 正确重载/重置并拦截脏离开，过期加载响应不覆盖新表单', async () => {
+  vi.mocked(api.get).mockResolvedValueOnce(item({ id: ID_1, display_name: '牛奶' }))
+  const router = makeRouter()
+  await router.push({ name: 'ingredient-edit', params: { id: ID_1 } })
+  await router.isReady()
+  const w = mount({ components: { RouterView }, template: '<RouterView />' }, { global: { plugins: [router] } })
+  await flushPromises()
+  const vm = w.findComponent(IngredientFormView).vm as unknown as Exposed & { dirty: boolean }
+  expect(vm.form.display_name).toBe('牛奶')
+
+  // 1) 表单脏时切到 i2 取消确认 → 留在 i1 且不触发新 GET
+  vm.form.display_name = '改一半的牛奶'
+  await flushPromises()
+  vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel')
+  await router.push({ name: 'ingredient-edit', params: { id: ID_2 } })
+  await flushPromises()
+  expect(router.currentRoute.value.params.id).toBe(ID_1)
+  expect(vm.form.display_name).toBe('改一半的牛奶')
+
+  // 2) 确认切换 → 重载 i2 且清空 dirty
+  vi.mocked(ElMessageBox.confirm).mockResolvedValueOnce('confirm' as never)
+  vi.mocked(api.get).mockResolvedValueOnce(item({ id: ID_2, display_name: '番茄', quantity: '3.000', unit: '个', version: 2 }))
+  await router.push({ name: 'ingredient-edit', params: { id: ID_2 } })
+  await flushPromises()
+  expect(router.currentRoute.value.params.id).toBe(ID_2)
+  expect(vm.form.display_name).toBe('番茄')
+  expect(vm.dirty).toBe(false)
+
+  // 3) 切到 i3 慢请求在途时再切回 /inventory/new → 清空表单；迟到的 i3 响应被丢弃
+  let resolveSlow!: (v: InventoryItem) => void
+  vi.mocked(api.get).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolveSlow = resolve
+      }),
+  )
+  await router.push({ name: 'ingredient-edit', params: { id: ID_3 } })
+  await flushPromises()
+  await router.push({ name: 'ingredient-form' })
+  await flushPromises()
+  expect(vm.form.display_name).toBe('')
+  expect(vm.dirty).toBe(false)
+
+  resolveSlow(item({ id: ID_3, display_name: '迟到草莓' }))
+  await flushPromises()
+  expect(vm.form.display_name).toBe('')
+  w.unmount()
+})
+
+it('编辑加载失败时不落入新增；纯空格存储位置归一；409 展示字段对比并支持采用服务端最新值', async () => {
+  // 1) 编辑态加载失败（snapshot=null）提交绝不误调 create
+  vi.mocked(api.get).mockRejectedValueOnce({ code: 'NETWORK_ERROR', message: 'net', requestId: 'r1', status: 0 })
+  const { vm: errVm, w: errW } = await mountForm('ingredient-edit', { id: ID_1 })
+  expect(errW.findAll('button').some((b) => b.text().includes('返回库存'))).toBe(true)
+  errVm.form.display_name = '牛奶'
+  errVm.form.quantity = '1'
+  errVm.form.unit = '盒'
+  await errVm.onSubmit()
+  expect(api.create).not.toHaveBeenCalled()
+  expect(api.update).not.toHaveBeenCalled()
+  errW.unmount()
+
+  // 2) storage_location 仅填空格视为未变更，不发幽灵 PATCH
+  vi.mocked(api.get).mockResolvedValueOnce(
+    item({ display_name: '牛奶', quantity: '1.000', storage_location: null, version: 1 }),
+  )
+  const { w: noopW, vm: noopVm } = await mountForm('ingredient-edit', { id: ID_1 })
+  noopVm.form.storage_location = '   '
+  await noopVm.onSubmit()
+  expect(api.update).not.toHaveBeenCalled()
+  noopW.unmount()
+
+  // 3) 409 后展示字段对比差异且支持一键同步服务端最新值
+  vi.mocked(api.get)
+    .mockResolvedValueOnce(item({ display_name: '牛奶', quantity: '1.000', storage_location: null, version: 1 }))
+    .mockResolvedValueOnce(item({ display_name: '他人牛奶', quantity: '0.500', storage_location: '冷冻', version: 9 }))
+  vi.mocked(api.update).mockRejectedValueOnce({ code: 'STATE_CONFLICT', message: 'conflict', requestId: 'r409', status: 409 })
+
+  const { w, vm } = await mountForm('ingredient-edit', { id: ID_1 })
+  const typedVm = vm as Exposed & { dirty: boolean; conflict: string }
+
+  vm.form.display_name = '我的牛奶'
+  vm.form.quantity = '2.000'
+  await flushPromises()
+  await vm.onSubmit()
+  await flushPromises()
+
+  expect(w.text()).toContain('该食材已被其他操作修改')
+  expect(w.text()).toContain('他人牛奶')
+  expect(w.text()).toContain('我的牛奶')
+  const applyBtn = w.findAll('button').find((b) => b.text().includes('采用服务端最新值'))
+  expect(applyBtn).toBeDefined()
+  await applyBtn!.trigger('click')
+  await flushPromises()
+
+  expect(vm.form.display_name).toBe('他人牛奶')
+  expect(vm.form.quantity).toBe('0.500')
+  expect(vm.form.storage_location).toBe('冷冻')
+  expect(typedVm.dirty).toBe(false)
+  expect(typedVm.conflict).toBe('')
+  w.unmount()
+})
+
+it('编辑非法 UUID / 兄弟路由 / 路径穿越时不发 get 请求并引导返回库存', async () => {
+  for (const badId of ['expiring', 'categories', 'not-a-uuid', '../dashboard/summary']) {
+    vi.mocked(api.get).mockClear()
+    const { w, router } = await mountForm('ingredient-edit', { id: badId })
+    expect(api.get).not.toHaveBeenCalled()
+    expect(w.find('form').exists()).toBe(false)
+    expect(w.text()).toContain('未找到该食材记录')
+    const backBtn = w.findAll('button').find((b) => b.text().includes('返回库存'))
+    expect(backBtn).toBeDefined()
+    await backBtn!.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.name).toBe('inventory')
+    w.unmount()
+  }
+})
+
+it('数量粘贴去空格；非法日期格式阻断；校验失败或取消日期确认不抹除 409 冲突面板', async () => {
+  // 1) 创建数量带空格自动 trim 提交
+  vi.mocked(api.create).mockResolvedValueOnce(item())
+  const { vm: createVm, w: createW } = await mountForm('ingredient-form')
+  createVm.form.display_name = '牛奶'
+  createVm.form.quantity = '  2.5  '
+  createVm.form.unit = '盒'
+  await createVm.onSubmit()
+  expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ quantity: '2.5' }))
+  createW.unmount()
+
+  // 2) 编辑遇 409 后若后续提交触发格式校验失败或取消日期确认，仍保留冲突对比面板
+  vi.mocked(api.get)
+    .mockResolvedValueOnce(item({ version: 1 }))
+    .mockResolvedValueOnce(item({ display_name: '他人牛奶', version: 2 }))
+  vi.mocked(api.update).mockRejectedValueOnce({ code: 'STATE_CONFLICT', message: 'conflict', requestId: 'r', status: 409 })
+  const { vm, w } = await mountForm('ingredient-edit', { id: ID_1 })
+  vm.form.quantity = '2.000'
+  await vm.onSubmit()
+  await flushPromises()
+  expect(w.text()).toContain('他人牛奶')
+
+  // 2a) 非法日期格式阻断并保留冲突面板
+  vm.form.expiry_date = '20261-01-01'
+  await vm.onSubmit()
+  await flushPromises()
+  expect((vm as Exposed & { validationError: string; conflict: string }).validationError).toContain('YYYY-MM-DD')
+  expect(w.text()).toContain('他人牛奶')
+
+  // 2b) 倒挂日期取消确认同样保留冲突面板
+  vm.form.purchase_date = '2026-12-10'
+  vm.form.expiry_date = '2026-12-01'
+  vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel')
+  await vm.onSubmit()
+  await flushPromises()
+  expect(w.text()).toContain('他人牛奶')
+  w.unmount()
+})
+it('服务端返回的数量格式异常时：拒绝提交并说明原因，绝不猜一个方向错误的 reason', async () => {
+  // 回归：`compareDecimal` 对非法十进制返回 NaN，而 `NaN !== 0` 为真、
+  // `NaN > 0` 为假 → 旧实现会把 reason 定成 'consume'（方向相反），
+  // 或在只改名称时干脆不带 reason → 后端 400 且提示语驴唇不对马嘴。
+  vi.mocked(api.get).mockResolvedValue(item({ quantity: 'abc' }))
+  const { vm } = await mountForm('ingredient-edit', { id: ID_1 })
+  vm.form.quantity = '2.000'
+  await vm.onSubmit()
+  expect(api.update).not.toHaveBeenCalled()
+  const text = (vm as unknown as { validationError: string }).validationError
+  expect(text).toContain('服务端返回的数量格式异常')
+})
+
+it('服务端数量格式异常时，只改名称也不提交（不能拿猜出来的方向去写流水）', async () => {
+  vi.mocked(api.get).mockResolvedValue(item({ quantity: 'abc' }))
+  const { vm } = await mountForm('ingredient-edit', { id: ID_1 })
+  vm.form.display_name = '牛奶2'
+  await vm.onSubmit()
+  expect(api.update).not.toHaveBeenCalled()
+})
+
+it('携带筛选与 page=2 进入新增/编辑页，保存或取消返回时均保留 page=2', async () => {
+  vi.mocked(api.create).mockResolvedValueOnce(item())
+  const { vm: createVm, router: createRouter1, w: w1 } = await mountForm(
+    'ingredient-form',
+    {},
+    { status: 'expiring', page: '2' },
+  )
+  createVm.form.display_name = '番茄'
+  createVm.form.quantity = '3'
+  createVm.form.unit = '个'
+  await createVm.onSubmit()
+  await flushPromises()
+  expect(createRouter1.currentRoute.value.name).toBe('inventory')
+  expect(createRouter1.currentRoute.value.query).toEqual({ status: 'expiring', page: '2' })
+  w1.unmount()
+
+  vi.mocked(api.get).mockResolvedValueOnce(item())
+  const { router: editRouter, w: w2 } = await mountForm(
+    'ingredient-edit',
+    { id: ID_1 },
+    { category: '乳制品', page: '2' },
+  )
+  const cancelBtn = w2.findAll('button').find((b) => b.text().trim() === '取消')
+  expect(cancelBtn).toBeDefined()
+  await cancelBtn!.trigger('click')
+  await flushPromises()
+  expect(editRouter.currentRoute.value.name).toBe('inventory')
+  expect(editRouter.currentRoute.value.query).toEqual({ category: '乳制品', page: '2' })
+  w2.unmount()
+
+  // 非法 UUID 空态页返回同样保留 page=2，且非法 page=foo 被剥离
+  const { router: badUuidRouter, w: w3 } = await mountForm(
+    'ingredient-edit',
+    { id: 'not-a-uuid' },
+    { status: 'expiring', page: '2' },
+  )
+  await w3.findAll('button').find((b) => b.text().includes('返回库存'))!.trigger('click')
+  await flushPromises()
+  expect(badUuidRouter.currentRoute.value.query).toEqual({ status: 'expiring', page: '2' })
+  w3.unmount()
+
+  const { router: badPageRouter, w: w4 } = await mountForm(
+    'ingredient-form',
+    {},
+    { status: 'normal', page: 'foo' },
+  )
+  await w4.findAll('button').find((b) => b.text().trim() === '取消')!.trigger('click')
+  await flushPromises()
+  expect(badPageRouter.currentRoute.value.query).toEqual({ status: 'normal' })
+  w4.unmount()
 })

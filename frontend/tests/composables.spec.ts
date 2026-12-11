@@ -125,6 +125,31 @@ it('usePagination 丢弃过期响应', async () => {
   expect(items.value).toEqual(['fast'])
 })
 
+it('usePagination 深页空列表按 total 一步钳位并防止空页死循环', async () => {
+  // 1) page=5 total=15 -> 直接一步跳回 maxPage=1
+  const fetcher1 = vi
+    .fn()
+    .mockResolvedValueOnce({ items: [], total: 15, page: 5, page_size: 20 })
+    .mockResolvedValueOnce({ items: ['first-page-item'], total: 15, page: 1, page_size: 20 })
+  const p1 = usePagination<string>(fetcher1)
+  p1.page.value = 5
+  await p1.load()
+  expect(fetcher1).toHaveBeenCalledTimes(2)
+  expect(fetcher1).toHaveBeenNthCalledWith(1, { page: 5, page_size: 20 })
+  expect(fetcher1).toHaveBeenNthCalledWith(2, { page: 1, page_size: 20 })
+  expect(p1.page.value).toBe(1)
+  expect(p1.items.value).toEqual(['first-page-item'])
+
+  // 2) 即使钳位后的第 1 页仍为空，只补拉一次绝不死循环
+  const fetcher2 = vi.fn().mockResolvedValue({ items: [], total: 15, page: 1, page_size: 20 })
+  const p2 = usePagination<string>(fetcher2)
+  p2.page.value = 4
+  await p2.load()
+  expect(fetcher2).toHaveBeenCalledTimes(2)
+  expect(p2.page.value).toBe(1)
+  expect(p2.items.value).toEqual([])
+})
+
 it('useConfirm 取消 resolve false', async () => {
   vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel')
   const result = await useConfirm({ title: 't', message: 'm' })

@@ -1,5 +1,12 @@
 import { expect, it } from 'vitest'
-import type { InventoryItem, ShoppingItem, TokenResponse, UserPreferences } from '@/types/api'
+import type {
+  AiIngredientDraftListResponse,
+  InventoryItem,
+  MealPlanDraftResponse,
+  ShoppingItem,
+  TokenResponse,
+  UserPreferences,
+} from '@/types/api'
 
 it('InventoryItem 含服务端全部字段', () => {
   const sample: InventoryItem = {
@@ -45,4 +52,27 @@ it('TokenResponse 含 user', () => {
     user: { id: 'u', username: 'n', email: 'e@x.com', is_active: true },
   }
   expect(t.user.is_active).toBe(true)
+})
+
+it('AI 草稿与计划草稿响应支持后端可空 prompt_version 与 expires_at', () => {
+  const ingRes: AiIngredientDraftListResponse = {
+    drafts: [],
+    requires_confirmation: true,
+    provider: 'stub',
+    prompt_version: null,
+    warnings: [],
+  }
+  const planRes: MealPlanDraftResponse = {
+    id: '11111111-1111-4111-8111-111111111111',
+    plan_date: '2026-12-04',
+    title: '家常两餐',
+    status: 'draft',
+    ai_provider: 'stub',
+    warnings: [],
+    constraint_notes: [],
+    requires_confirmation: true,
+    expires_at: null,
+  }
+  expect(ingRes.prompt_version).toBeNull()
+  expect(planRes.expires_at).toBeNull()
 })

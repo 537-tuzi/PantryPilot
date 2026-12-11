@@ -20,24 +20,31 @@ export interface InlineErrorInfo {
   requestId?: string
 }
 
-defineProps<{
-  plan: MealPlanDetail
-  aggregatedBatches: AggregatedBatch[]
-  selectedCount: number
-  blockReason: string
-  confirming: boolean
-  confirmError: InlineErrorInfo | null
-  confirmResult: MealPlanConfirmResult | null
-  missingGapCount: number
-  importing: boolean
-  importMessage: string
-  importError: InlineErrorInfo | null
-}>()
+withDefaults(
+  defineProps<{
+    plan: MealPlanDetail
+    aggregatedBatches: AggregatedBatch[]
+    selectedCount: number
+    blockReason: string
+    confirming: boolean
+    confirmError: InlineErrorInfo | null
+    confirmResult: MealPlanConfirmResult | null
+    missingGapCount: number
+    unquantifiedMissingCount?: number
+    noBindableIngredients?: boolean
+    importing: boolean
+    importMessage: string
+    importAlertType?: 'success' | 'info'
+    importError: InlineErrorInfo | null
+  }>(),
+  { unquantifiedMissingCount: 0, noBindableIngredients: false, importAlertType: 'success' },
+)
 
 const emit = defineEmits<{
   'request-confirm': []
   'import-shopping': []
   'go-shopping': []
+  'go-inventory-create': []
 }>()
 </script>
 
@@ -95,6 +102,14 @@ const emit = defineEmits<{
         >
           确认用量并扣减库存（{{ selectedCount }} 项）
         </el-button>
+        <template v-if="noBindableIngredients">
+          <el-button @click="emit('go-shopping')">
+            前往采购清单
+          </el-button>
+          <el-button @click="emit('go-inventory-create')">
+            新增食材
+          </el-button>
+        </template>
       </div>
     </template>
 
@@ -120,6 +135,9 @@ const emit = defineEmits<{
           >
             将缺失食材加入采购清单（{{ missingGapCount }} 项）
           </el-button>
+          <span v-else-if="unquantifiedMissingCount > 0" class="muted">
+            无自动定量缺口可导入；有 {{ unquantifiedMissingCount }} 项未定量食材，如需补充可前往采购清单手动添加。
+          </span>
           <span v-else class="muted">本计划无待补充的缺失食材。</span>
           <el-button @click="emit('go-shopping')">
             前往采购清单
@@ -128,7 +146,7 @@ const emit = defineEmits<{
 
         <el-alert
           v-if="importMessage"
-          type="success"
+          :type="importAlertType"
           :title="importMessage"
           :closable="false"
           class="summary-alert"
@@ -174,6 +192,10 @@ const emit = defineEmits<{
   border-color: #d93025;
   background: #fff8f8;
 }
+.batch-name {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
 .batch-shared {
   font-size: 12px;
   color: var(--pp-navy);
@@ -192,7 +214,7 @@ const emit = defineEmits<{
 .deducted-note {
   margin-bottom: 12px;
   font-size: 13px;
-  color: #2b8a3e;
+  color: #1e6f30;
 }
 .summary-alert {
   margin-top: 12px;
@@ -204,8 +226,11 @@ const emit = defineEmits<{
   gap: 8px;
   margin-top: 12px;
 }
+.summary-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
 .muted {
-  color: #64748b;
+  color: var(--pp-muted);
   font-size: 13px;
 }
 </style>
