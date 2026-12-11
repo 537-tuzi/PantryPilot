@@ -31,14 +31,15 @@ class InventoryService:
     def create(
         self, db: Session, user_id: UUID, payload: InventoryCreatePayload
     ) -> InventoryResponse:
-        if payload.ingredient_id is not None and not self._inventory.ingredient_exists(
-            db, payload.ingredient_id
-        ):
+        ingredient_id = payload.ingredient_id
+        if ingredient_id is not None and not self._inventory.ingredient_exists(db, ingredient_id):
             raise ResourceNotFoundError("Ingredient was not found in the catalog")
+        if ingredient_id is None:
+            ingredient_id = self._inventory.catalog_id_by_normalized_name(db, payload.display_name)
 
         item = InventoryItem(
             user_id=user_id,
-            ingredient_id=payload.ingredient_id,
+            ingredient_id=ingredient_id,
             display_name=payload.display_name,
             quantity=payload.quantity,
             unit=payload.unit,
@@ -86,11 +87,16 @@ class InventoryService:
         provided = payload.model_fields_set
         values: dict[str, object] = {}
 
+        metadata_changed = False
         if "display_name" in provided:
             if payload.display_name is None:
                 raise ValidationError("display_name must not be null")
-            values["display_name"] = payload.display_name
-        metadata_changed = False
+            if payload.display_name != item.display_name:
+                values["display_name"] = payload.display_name
+                values["ingredient_id"] = self._inventory.catalog_id_by_normalized_name(
+                    db, payload.display_name
+                )
+                metadata_changed = True
         if "purchase_date" in provided:
             values["purchase_date"] = payload.purchase_date
             metadata_changed = True
@@ -116,7 +122,7 @@ class InventoryService:
             if direction_error is not None:
                 raise ValidationError(direction_error)
         elif metadata_changed and payload.reason is None:
-            raise ValidationError("reason is required when updating dates or storage location")
+            raise ValidationError("reason is required when updating metadata")
 
         if not values:
             return self._to_response(item, current_date())
@@ -143,8 +149,8 @@ class InventoryService:
                     source_type="manual",
                 ),
             )
-        elif metadata_changed:
-            # 仅日期/存储位置变化：delta=0 不影响库存汇总，只为审计留痕。
+        if metadata_changed:
+            # 名称/日期/存储位置变化：delta=0 不影响库存汇总，只为审计留痕。
             self._inventory.add_transaction(
                 db,
                 InventoryTransaction(

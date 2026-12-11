@@ -76,6 +76,7 @@ def delete_shopping_item(
     item_id: UUID,
     current_user: CurrentUser,
     db: Annotated[Session, Depends(get_db)],
+    hard: bool = False,
 ) -> Response:
-    ShoppingService().delete(db, current_user.id, item_id)
+    ShoppingService().delete(db, current_user.id, item_id, hard=hard)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

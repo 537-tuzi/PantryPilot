@@ -5,11 +5,13 @@ user confirmation calls ``/meal-plans/{id}/confirm``.
 """
 
 from typing import Annotated
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Header, status
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import CurrentUser
+from app.core.errors import ValidationError
 from app.db.session import get_db
 from app.schemas.ai import (
     AiIngredientDraftListResponse,
@@ -45,5 +47,14 @@ def create_meal_plan_draft(
     payload: MealPlanDraftRequest,
     current_user: CurrentUser,
     db: Annotated[Session, Depends(get_db)],
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> MealPlanDraftResponse:
-    return AIService().create_meal_plan_draft(db, current_user.id, payload)
+    normalized_key: str | None = None
+    if idempotency_key is not None:
+        try:
+            normalized_key = str(UUID(idempotency_key.strip()))
+        except ValueError:
+            raise ValidationError("Idempotency-Key must be a valid UUID") from None
+    return AIService().create_meal_plan_draft(
+        db, current_user.id, payload, idempotency_key=normalized_key
+    )

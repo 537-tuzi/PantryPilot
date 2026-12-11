@@ -8,6 +8,12 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
 
 MealPlanStatus = Literal["draft", "confirmed"]
+QUANTUM = Decimal("0.001")
+
+
+def _format_quantity(value: Decimal) -> str:
+    """Serialize business decimals with the fixed NUMERIC(12,3) scale."""
+    return format(value.quantize(QUANTUM), "f")
 
 
 class ConfirmItemPayload(BaseModel):
@@ -54,7 +60,7 @@ class DeductedItem(BaseModel):
 
     @field_serializer("delta_quantity")
     def serialize_delta(self, value: Decimal) -> str:
-        return format(value, "f")
+        return _format_quantity(value)
 
 
 class MissingItem(BaseModel):
@@ -70,7 +76,7 @@ class MissingItem(BaseModel):
     def serialize_quantity(self, value: Decimal | None) -> str | None:
         if value is None:
             return None
-        return format(value, "f")
+        return _format_quantity(value)
 
 
 class MealPlanConfirmResponse(BaseModel):
@@ -116,7 +122,7 @@ class MealPlanIngredientDetailResponse(BaseModel):
     def serialize_quantity(self, value: Decimal | None) -> str | None:
         if value is None:
             return None
-        return format(value, "f")
+        return _format_quantity(value)
 
 
 class MealPlanItemDetailResponse(BaseModel):

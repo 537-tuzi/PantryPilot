@@ -119,11 +119,14 @@ class MealPlanService:
                 )
             )
 
+        constraints = dict(plan.request_constraints or {})
+        constraints.pop("_idempotency_key", None)
+
         return MealPlanDetailResponse(
             id=plan.id,
             plan_date=plan.plan_date,
             title=plan.title,
-            request_constraints=plan.request_constraints,
+            request_constraints=constraints,
             status=plan.status,
             ai_provider=plan.ai_provider,
             confirmed_at=plan.confirmed_at,
