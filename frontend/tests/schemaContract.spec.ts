@@ -17,14 +17,19 @@ import { expect, it } from 'vitest'
  * node:fs 在 vue-tsc --noEmit 下会报 TS2307。
  */
 const backendSources = import.meta.glob('../../backend/app/schemas/*.py', {
-  as: 'raw',
+  query: '?raw',
+  import: 'default',
   eager: true,
 }) as Record<string, string>
 
 const frontendTypes =
-  (import.meta.glob('../src/types/api.ts', { as: 'raw', eager: true }) as Record<string, string>)[
-    '../src/types/api.ts'
-  ] ?? ''
+  (
+    import.meta.glob('../src/types/api.ts', {
+      query: '?raw',
+      import: 'default',
+      eager: true,
+    }) as Record<string, string>
+  )['../src/types/api.ts'] ?? ''
 
 /** 取出后端某个 pydantic 模型（含继承来的）字段名集合。 */
 function backendFields(modelName: string): string[] {
@@ -79,8 +84,10 @@ const MAPPING: [frontend: string, backend: string][] = [
   ['InventoryCreateRequest', 'InventoryCreatePayload'],
   ['InventoryUpdateRequest', 'InventoryUpdatePayload'],
   ['PageResult', 'InventoryListResponse'],
+  ['PageResult', 'ShoppingItemListResponse'],
   ['DashboardSummary', 'DashboardSummaryResponse'],
   ['UserPreferences', 'PreferencePayload'],
+  ['UserPreferences', 'PreferenceResponse'],
   ['UserResponse', 'UserResponse'],
   ['TokenResponse', 'TokenResponse'],
   ['ShoppingItem', 'ShoppingItemResponse'],

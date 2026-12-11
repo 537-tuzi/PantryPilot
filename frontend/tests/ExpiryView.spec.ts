@@ -5,6 +5,7 @@ import { createPinia, setActivePinia } from 'pinia'
 
 vi.mock('@/api/inventory', () => ({ expiring: vi.fn(), get: vi.fn(), update: vi.fn() }))
 import * as api from '@/api/inventory'
+import { useAiSettingsStore } from '@/stores/aiSettings'
 import ExpiryView from '@/views/ExpiryView.vue'
 import type { InventoryItem } from '@/types/api'
 
@@ -33,6 +34,7 @@ function makeRouter() {
     routes: [
       { path: '/expiry', name: 'expiry', component: ExpiryView },
       { path: '/inventory', name: 'inventory', component: { render: () => null } },
+      { path: '/planner', name: 'planner', component: { render: () => null } },
     ],
   })
 }
@@ -106,12 +108,38 @@ it('空态给出下一步入口（新用户第一现场：临期清单来自库�
   const actions = box.findAll('button').filter((b) => b.text().trim().length > 0)
   expect(actions.length).toBeGreaterThan(0)
 
-  // 点「查看全部库存」→ 跳到库存页
-  const goStock = actions.find((b) => b.text().includes('查看全部库存'))
+  // AI 开启时显示「去膳食规划」，关闭后联动显示「去膳食规划（AI 已关闭）」与提示 title
+  const aiSettings = useAiSettingsStore()
+  const planBtn = actions.find((b) => b.text().includes('去膳食规划'))
+  expect(planBtn).toBeDefined()
+  expect(planBtn!.text().trim()).toBe('去膳食规划')
+  expect(planBtn!.attributes('title')).toBeUndefined()
+
+  aiSettings.setAiEnabled(false)
+  await flushPromises()
+  expect(planBtn!.text().trim()).toBe('去膳食规划（AI 已关闭）')
+  expect(planBtn!.attributes('title')).toContain('AI 智能助手已关闭')
+
+  // AI 关闭态点击空态规划按钮也可正常前往膳食规划页（引导开启）
+  await planBtn!.trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.name).toBe('planner')
+
+  // 第二实例验证 AI 开启态下点「查看全部库存」→ 库存页，点「去膳食规划」→ 膳食规划页
+  aiSettings.setAiEnabled(true)
+  const { w: wOpen, router: routerOpen } = await mountExpiry()
+  const openActions = wOpen.find('.el-empty').findAll('button').filter((b) => b.text().trim().length > 0)
+  const goStock = openActions.find((b) => b.text().includes('查看全部库存'))
   expect(goStock).toBeDefined()
   await goStock!.trigger('click')
   await flushPromises()
-  expect(router.currentRoute.value.name).toBe('inventory')
+  expect(routerOpen.currentRoute.value.name).toBe('inventory')
+
+  const goPlan = openActions.find((b) => b.text().trim() === '去膳食规划')
+  expect(goPlan).toBeDefined()
+  await goPlan!.trigger('click')
+  await flushPromises()
+  expect(routerOpen.currentRoute.value.name).toBe('planner')
 })
 
 it('查看库存携带 name 筛选', async () => {

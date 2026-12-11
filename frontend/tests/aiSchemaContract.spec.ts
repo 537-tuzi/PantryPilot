@@ -18,7 +18,8 @@ import { expect, it } from 'vitest'
  * node:fs 在 vue-tsc --noEmit 下会报 TS2307。
  */
 const backendSources = import.meta.glob('../../backend/app/schemas/ai.py', {
-  as: 'raw',
+  query: '?raw',
+  import: 'default',
   eager: true,
 }) as Record<string, string>
 
@@ -62,10 +63,14 @@ function frontendInterfaceFields(interfaceName: string): string[] {
   return fields
 }
 
-const FRONTEND_TYPES = (import.meta.glob('../src/types/api.ts', {
-  as: 'raw',
-  eager: true,
-}) as Record<string, string>)['../src/types/api.ts'] ?? ''
+const FRONTEND_TYPES =
+  (
+    import.meta.glob('../src/types/api.ts', {
+      query: '?raw',
+      import: 'default',
+      eager: true,
+    }) as Record<string, string>
+  )['../src/types/api.ts'] ?? ''
 
 it('读到了后端 AI schema 源码（测试自身的前置条件）', () => {
   expect(backendSchemaSource()).toContain('class MealPlanDraftResponse')

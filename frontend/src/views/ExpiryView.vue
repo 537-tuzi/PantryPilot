@@ -160,8 +160,11 @@ function goInventory(): void {
           <el-button @click="goInventory">
             查看全部库存
           </el-button>
-          <el-button @click="goPlanner">
-            去膳食规划
+          <el-button
+            :title="aiSettings.aiEnabled ? undefined : 'AI 智能助手已关闭，点击查看开启方式'"
+            @click="goPlanner"
+          >
+            {{ aiSettings.aiEnabled ? '去膳食规划' : '去膳食规划（AI 已关闭）' }}
           </el-button>
         </div>
       </template>
@@ -269,7 +272,7 @@ function goInventory(): void {
 .expiry-actions :deep(.el-button + .el-button) {
   margin-left: 0;
 }
-@media (max-width: 960px) {
+@media (max-width: 1080px) {
   .expiry-row {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
