@@ -51,6 +51,24 @@ def load_env(path: Path) -> dict[str, str]:
     return values
 
 
+def key_on_next_line(path: Path) -> bool:
+    """检测「LLM_API_KEY= 后面为空、key 被粘到了下一行」这种常见手误。
+
+    编者在真实使用中踩过：编辑器里回车换行后再粘贴，导致 key 自成一行，
+    配置读出来是空值，表现为 401/502，肉眼却看不出问题。
+    """
+    if not path.exists():
+        return False
+    lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    for index, raw in enumerate(lines):
+        empty_key = raw.strip().startswith("LLM_API_KEY=") and not raw.partition("=")[2].strip()
+        if empty_key and index + 1 < len(lines):
+            nxt = lines[index + 1].strip()
+            if nxt and "=" not in nxt and " " not in nxt and len(nxt) > 20:
+                return True
+    return False
+
+
 def masked(secret: str) -> str:
     """只暴露长度与首尾，用于确认'填的是哪一个 key'而不泄露它。"""
     if not secret:
@@ -82,6 +100,11 @@ def main() -> int:
     missing = [name for name in REQUIRED if not env.get(name, "").strip()]
     if missing:
         fail(f"缺少配置：{', '.join(missing)}")
+        if key_on_next_line(ENV_FILE):
+            print(
+                "  → 检测到 LLM_API_KEY= 后面为空、key 被粘贴到了**下一行**。"
+                "请把 key 移到等号同一行（中间不留空格、不加引号），保存后重跑。"
+            )
         print(
             "  → 按设计这是**正常降级**：应用不拒绝启动，AI 端点返回 502，"
             "前端显示「AI 服务暂时不可用」，库存/临期功能不受影响。\n"
@@ -113,8 +136,10 @@ def main() -> int:
         elapsed = time.perf_counter() - started
         fail(f"调用失败（{elapsed:.2f}s）：{type(exc).__name__}: {exc}")
         print(
-            "  常见根因：401=key 无效/额度耗尽；404=模型名或 base_url 不对；"
-            "超时=网络或代理；422/解析错误=模型不支持结构化输出。"
+            "  常见根因：401=key 无效/已被删除/额度耗尽；404=模型名或 base_url 不对；"
+            "超时=网络或代理；422/解析错误=模型不支持结构化输出。\n"
+            "  若你刚在控制台「删除并重建」了 key，请注意 .env 里可能还是**旧 key**："
+            "把新 key 覆盖到 LLM_API_KEY= 同一行后重跑。"
         )
         return 1
 
