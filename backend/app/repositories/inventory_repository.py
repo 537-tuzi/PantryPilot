@@ -15,6 +15,11 @@ from app.models.ingredient import IngredientCatalog
 from app.models.inventory import InventoryItem, InventoryTransaction
 
 
+def _escape_like(value: str) -> str:
+    """Make user input match literally in a LIKE/ILIKE pattern."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 class InventoryRepository:
     """Every query is filtered by user_id so callers cannot cross user boundaries."""
 
@@ -67,7 +72,9 @@ class InventoryRepository:
         if not include_archived:
             conditions.append(InventoryItem.archived_at.is_(None))
         if name:
-            conditions.append(InventoryItem.display_name.ilike(f"%{name}%"))
+            conditions.append(
+                InventoryItem.display_name.ilike(f"%{_escape_like(name)}%", escape="\\")
+            )
         if category:
             conditions.append(IngredientCatalog.category == category)
         conditions.extend(self.status_conditions(status, today))
@@ -177,6 +184,18 @@ class InventoryRepository:
             )
         )
         return list(db.scalars(statement))
+
+    def catalog_id_by_normalized_name(self, db: Session, name: str) -> UUID | None:
+        """Return the catalog id whose canonical name matches the input exactly."""
+        normalized = name.strip().casefold()
+        if not normalized:
+            return None
+        statement = (
+            select(IngredientCatalog.id)
+            .where(func.lower(func.btrim(IngredientCatalog.canonical_name)) == normalized)
+            .limit(1)
+        )
+        return db.scalar(statement)
 
     def catalog_names_by_normalized(self, db: Session, names: set[str]) -> set[str]:
         """Return normalized catalog names found for the supplied names."""

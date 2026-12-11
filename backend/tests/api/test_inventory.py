@@ -194,6 +194,36 @@ def test_list_rejects_page_size_above_limit(client: TestClient) -> None:
     assert response.status_code == 400
 
 
+def test_create_auto_links_catalog_by_name_and_category_filter(
+    client: TestClient, ingredient: IngredientCatalog
+) -> None:
+    token = register(client)
+
+    body = create_item(client, token, display_name=ingredient.canonical_name)
+
+    assert body["ingredient_id"] == str(ingredient.id)
+    filtered = client.get(
+        INVENTORY_URL, headers=auth_headers(token), params={"category": "vegetable"}
+    )
+    assert [item["display_name"] for item in filtered.json()["items"]] == [
+        ingredient.canonical_name
+    ]
+
+
+def test_name_filter_treats_wildcards_literally(client: TestClient) -> None:
+    token = register(client)
+    create_item(client, token, display_name="50% 果汁")
+    create_item(client, token, display_name="50X 果汁")
+    create_item(client, token, display_name="2_盒")
+    create_item(client, token, display_name="2X盒")
+
+    percent = client.get(INVENTORY_URL, headers=auth_headers(token), params={"name": "50%"})
+    underscore = client.get(INVENTORY_URL, headers=auth_headers(token), params={"name": "2_"})
+
+    assert [item["display_name"] for item in percent.json()["items"]] == ["50% 果汁"]
+    assert [item["display_name"] for item in underscore.json()["items"]] == ["2_盒"]
+
+
 def test_inventory_is_isolated_between_users(client: TestClient) -> None:
     first_token = register(client, username="owner_user", email="owner@example.com")
     second_token = register(client, username="intruder_user", email="intruder@example.com")
@@ -362,6 +392,32 @@ def test_patch_metadata_requires_reason_and_writes_zero_delta(
 
     summary = sum(item.delta_quantity for item in transactions)
     assert summary == Decimal("2.000")
+
+
+def test_patch_display_name_writes_adjust_transaction(
+    client: TestClient, db_session: Session
+) -> None:
+    token = register(client)
+    body = create_item(client, token, quantity="2.000")
+    item_id = str(body["id"])
+
+    missing_reason = patch_item(
+        client, token, item_id, {"expected_version": 1, "display_name": "Renamed"}
+    )
+    accepted = patch_item(
+        client,
+        token,
+        item_id,
+        {"expected_version": 1, "display_name": "Renamed", "reason": "adjust"},
+    )
+
+    assert missing_reason.status_code == 400
+    assert accepted.status_code == 200
+    assert accepted.json()["display_name"] == "Renamed"
+
+    transactions = transactions_of(db_session, item_id)
+    assert transactions[-1].delta_quantity == Decimal("0.000")
+    assert transactions[-1].reason == "adjust"
 
 
 def test_decimal_precision_is_preserved(client: TestClient) -> None:

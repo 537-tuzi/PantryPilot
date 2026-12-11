@@ -279,6 +279,26 @@ def test_status_update_delete_and_cross_user_protection(
     assert second_delete.status_code == 204
 
 
+def test_hard_delete_requires_cancelled_item(db_session: Session, client: TestClient) -> None:
+    user = make_user(db_session)
+    item = ShoppingItem(
+        user_id=user.id, display_name="Milk", quantity=Decimal("1"), unit="box", status="pending"
+    )
+    db_session.add(item)
+    db_session.flush()
+
+    refused = client.delete(f"/api/v1/shopping-items/{item.id}?hard=true", headers=headers(user))
+    assert refused.status_code == 409
+
+    soft = client.delete(f"/api/v1/shopping-items/{item.id}", headers=headers(user))
+    assert soft.status_code == 204
+    hard = client.delete(f"/api/v1/shopping-items/{item.id}?hard=true", headers=headers(user))
+    assert hard.status_code == 204
+
+    db_session.expire_all()
+    assert db_session.get(ShoppingItem, item.id) is None
+
+
 def test_status_state_machine_rejects_invalid_transitions(
     db_session: Session, client: TestClient
 ) -> None:

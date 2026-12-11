@@ -13,6 +13,7 @@ from app.ai.contracts import IngredientDraft, MealPlan, RecipeCandidate, RecipeI
 from app.core.errors import AIProviderError
 from app.models.ingredient import IngredientCatalog
 from app.models.inventory import InventoryTransaction
+from app.models.meal_plan import MealPlan as MealPlanModel
 
 MEAL_PLAN_PAYLOAD = {
     "plan_date": "2026-12-03",
@@ -175,6 +176,76 @@ def test_meal_plan_draft_is_persisted_without_deducting_inventory(
     inventory = client.get("/api/v1/inventory", headers=authorization(token)).json()
     assert inventory["items"][0]["quantity"] == item["quantity"]
     after = db_session.scalar(select(func.count()).select_from(InventoryTransaction))
+    assert after == before
+
+
+def test_meal_plan_idempotency_key_replays_same_draft(
+    client: TestClient, db_session: Session, fake_provider: FakeAIProvider
+) -> None:
+    token = register(client)
+    key = str(uuid4())
+    headers = {**authorization(token), "Idempotency-Key": key}
+    before = db_session.scalar(select(func.count()).select_from(MealPlanModel))
+
+    first = client.post("/api/v1/ai/meal-plans", headers=headers, json=MEAL_PLAN_PAYLOAD)
+    second = client.post("/api/v1/ai/meal-plans", headers=headers, json=MEAL_PLAN_PAYLOAD)
+
+    assert first.status_code == 201, first.text
+    assert second.status_code == 201, second.text
+    assert first.json()["id"] == second.json()["id"]
+    after = db_session.scalar(select(func.count()).select_from(MealPlanModel))
+    assert after == before + 1
+
+    detail = client.get(f"/api/v1/meal-plans/{first.json()['id']}", headers=authorization(token))
+    assert detail.status_code == 200, detail.text
+    assert "_idempotency_key" not in detail.json()["request_constraints"]
+
+
+def test_meal_plan_rejects_invalid_idempotency_key(
+    client: TestClient, fake_provider: FakeAIProvider
+) -> None:
+    token = register(client)
+
+    response = client.post(
+        "/api/v1/ai/meal-plans",
+        headers={**authorization(token), "Idempotency-Key": "not-a-uuid"},
+        json=MEAL_PLAN_PAYLOAD,
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "VALIDATION_ERROR"
+
+
+def test_meal_plan_with_allergen_or_disliked_ingredient_is_rejected(
+    client: TestClient, db_session: Session, fake_provider: FakeAIProvider
+) -> None:
+    token = register(client)
+    preference = client.put(
+        "/api/v1/users/me/preferences",
+        headers=authorization(token),
+        json={
+            "dietary_preferences": [],
+            "allergens": ["牛奶"],
+            "disliked_ingredients": ["鸡蛋"],
+            "default_servings": 2,
+            "default_budget": "100.00",
+            "default_cooking_minutes": 30,
+        },
+    )
+    assert preference.status_code == 200, preference.text
+    before = db_session.scalar(select(func.count()).select_from(MealPlanModel))
+
+    response = client.post(
+        "/api/v1/ai/meal-plans",
+        headers=authorization(token),
+        json=MEAL_PLAN_PAYLOAD,
+    )
+
+    assert response.status_code == 400, response.text
+    body = response.json()
+    assert body["code"] == "VALIDATION_ERROR"
+    assert {item["allergen"] for item in body["details"]["conflicts"]} == {"牛奶", "鸡蛋"}
+    after = db_session.scalar(select(func.count()).select_from(MealPlanModel))
     assert after == before
 
 
