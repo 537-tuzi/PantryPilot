@@ -169,6 +169,22 @@ def test_confirm_success(db_session: Session, client: TestClient) -> None:
     assert db_session.get(MealPlanIngredient, ingredients[0].id).actual_quantity == Decimal("4.000")
 
 
+def test_confirm_normalizes_decimal_scale_in_response(
+    db_session: Session, client: TestClient
+) -> None:
+    user = make_user(db_session)
+    inventory_item = make_inventory(db_session, user, "10.000")
+    plan, ingredients = make_plan(db_session, user, [(inventory_item, "Tomato", "2.500", "g")])
+
+    response = confirm(client, user, plan, [item_payload(ingredients[0], "1.5")])
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["deducted"][0]["delta_quantity"] == "-1.500"
+    assert body["missing"][0]["required_quantity"] == "2.500"
+    assert body["missing"][0]["actual_quantity"] == "1.500"
+
+
 # 2. 多条库存记录扣减
 def test_confirm_multiple_inventory_batches(db_session: Session, client: TestClient) -> None:
     user = make_user(db_session)

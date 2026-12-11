@@ -10,6 +10,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from pydantic import ValidationError as PydanticValidationError
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.ai.contracts import IngredientDraft, RecipeIngredient
@@ -21,7 +22,13 @@ from app.ai.provider import (
     MealPlanContext,
     PreferenceContext,
 )
-from app.core.errors import AIOutputInvalidError, AIProviderError
+from app.ai.validator import validate_meal_plan_allergens
+from app.core.errors import (
+    AIOutputInvalidError,
+    AIProviderError,
+    StateConflictError,
+    ValidationError,
+)
 from app.domain.expiry import current_date, inventory_status
 from app.models.meal_plan import MealPlan as MealPlanModel
 from app.models.meal_plan import MealPlanIngredient, MealPlanItem
@@ -97,8 +104,25 @@ class AIService:
         )
 
     def create_meal_plan_draft(
-        self, db: Session, user_id: UUID, payload: MealPlanDraftRequest
+        self,
+        db: Session,
+        user_id: UUID,
+        payload: MealPlanDraftRequest,
+        idempotency_key: str | None = None,
     ) -> MealPlanDraftResponse:
+        constraints = payload.model_dump(mode="json")
+        if idempotency_key is not None:
+            constraints["_idempotency_key"] = idempotency_key
+            db.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+                {"key": f"meal-plan:{user_id}:{idempotency_key}"},
+            )
+            existing = self._plans.get_by_idempotency_key(db, user_id, idempotency_key)
+            if existing is not None:
+                response = self._replay_draft(existing)
+                db.rollback()
+                return response
+
         provider = self._require_provider()
         context = self._build_context(db, user_id, payload)
         try:
@@ -107,12 +131,13 @@ class AIService:
             raise AIOutputInvalidError("AI meal plan output did not match the schema") from exc
 
         self._validate_meal_plan(ai_plan)
+        self._validate_allergens(ai_plan, context)
 
         plan = MealPlanModel(
             user_id=user_id,
             plan_date=payload.plan_date,
             title=ai_plan.title.strip(),
-            request_constraints=payload.model_dump(mode="json"),
+            request_constraints=constraints,
             status="draft",
             ai_provider=provider.name,
         )
@@ -216,6 +241,43 @@ class AIService:
         ):
             raise AIOutputInvalidError("AI ingredient expiry date is before purchase date")
         return draft
+
+    @staticmethod
+    def _replay_draft(plan: MealPlanModel) -> MealPlanDraftResponse:
+        if plan.status != "draft":
+            raise StateConflictError("Meal plan was already confirmed")
+        return MealPlanDraftResponse(
+            id=plan.id,
+            plan_date=plan.plan_date,
+            title=plan.title,
+            status="draft",
+            ai_provider=plan.ai_provider,
+            warnings=[],
+            constraint_notes=[],
+            requires_confirmation=True,
+            expires_at=None,
+        )
+
+    @staticmethod
+    def _validate_allergens(plan: AIMealPlan, context: MealPlanContext) -> None:
+        preferences = context.preferences
+        conflicts = validate_meal_plan_allergens(
+            [
+                (recipe.name, [ingredient.name for ingredient in recipe.ingredients])
+                for recipe in plan.recipes
+            ],
+            allergens=preferences.allergens if preferences else [],
+            disliked=preferences.disliked_ingredients if preferences else [],
+        )
+        if conflicts:
+            raise ValidationError(
+                "命中过敏原或忌口，本次不生成膳食计划",
+                details={
+                    "conflicts": [
+                        {"allergen": item.allergen, "source": item.source} for item in conflicts
+                    ]
+                },
+            )
 
     @staticmethod
     def _validate_meal_plan(plan: AIMealPlan) -> None:

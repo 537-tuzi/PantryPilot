@@ -48,6 +48,15 @@ class MealPlanRepository:
         )
         return db.scalar(statement)
 
+    def get_by_idempotency_key(
+        self, db: Session, user_id: UUID, idempotency_key: str
+    ) -> MealPlan | None:
+        statement = select(MealPlan).where(
+            MealPlan.user_id == user_id,
+            MealPlan.request_constraints["_idempotency_key"].astext == idempotency_key,
+        )
+        return db.scalar(statement)
+
     def get_confirmation(
         self, db: Session, user_id: UUID, idempotency_key: str
     ) -> MealPlanConfirmation | None:

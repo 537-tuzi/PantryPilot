@@ -106,9 +106,15 @@ class ShoppingService:
         db.refresh(item)
         return self._to_response(item)
 
-    def delete(self, db: Session, user_id: UUID, item_id: UUID) -> None:
-        """Soft delete: cancel the item so its history remains queryable."""
+    def delete(self, db: Session, user_id: UUID, item_id: UUID, *, hard: bool = False) -> None:
+        """Soft delete by default; ``hard=True`` permanently removes a cancelled item."""
         item = self._get_owned(db, user_id, item_id)
+        if hard:
+            if item.status != "cancelled":
+                raise StateConflictError("Only cancelled shopping items can be permanently deleted")
+            self._shopping.delete(db, item)
+            self._commit(db)
+            return
         if item.status == "cancelled":
             return
 
