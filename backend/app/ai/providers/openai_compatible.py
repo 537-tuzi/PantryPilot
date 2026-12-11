@@ -85,23 +85,24 @@ class OpenAICompatibleProvider(AIProvider):
             self._client.close()
 
     def _chat_json(self, system: str, user: str) -> Any:
-        """调用 chat completions 并解析出 JSON 对象。"""
-        try:
-            response = self._client.post(
-                "/chat/completions",
-                json={
-                    "model": self._model,
-                    "messages": [
-                        {"role": "system", "content": system},
-                        {"role": "user", "content": user},
-                    ],
-                    "response_format": {"type": "json_object"},
-                },
-            )
-        except httpx.TimeoutException as exc:
-            raise AITimeoutError("AI provider timed out") from exc
-        except httpx.RequestError as exc:
-            raise AIProviderError("AI provider request failed") from exc
+        """调用 chat completions 并解析出 JSON 对象。
+
+        兼容性：部分国产/自建端点不支持 `response_format={"type":"json_object"}`，
+        会直接 400。此时**去掉该参数重试一次**——prompt 已要求「只输出 JSON」，
+        弱约束下仍可工作（设计文档 §3.9 三档降级的第一档）。
+        """
+        payload: dict[str, Any] = {
+            "model": self._model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+            "response_format": {"type": "json_object"},
+        }
+        response = self._post(payload)
+        if response.status_code == 400 and _format_unsupported(response):
+            payload.pop("response_format", None)
+            response = self._post(payload)
 
         self._raise_for_status(response)
         try:
@@ -116,6 +117,15 @@ class OpenAICompatibleProvider(AIProvider):
             raise AIOutputInvalidError("AI provider message content is not text")
         return _extract_json(content)
 
+    def _post(self, payload: dict[str, Any]) -> httpx.Response:
+        """发一次 chat completions 请求，网络异常转本仓错误。"""
+        try:
+            return self._client.post("/chat/completions", json=payload)
+        except httpx.TimeoutException as exc:
+            raise AITimeoutError("AI provider timed out") from exc
+        except httpx.RequestError as exc:
+            raise AIProviderError("AI provider request failed") from exc
+
     @staticmethod
     def _raise_for_status(response: httpx.Response) -> None:
         """把厂商状态码映射到本仓错误类；原始状态码不透传给用户。"""
@@ -127,6 +137,18 @@ class OpenAICompatibleProvider(AIProvider):
         if code in (408, 504):
             raise AITimeoutError("AI provider timed out")
         raise AIProviderError(f"AI provider returned HTTP {code}")
+
+
+def _format_unsupported(response: httpx.Response) -> bool:
+    """判断 400 是否因为端点不支持 response_format（据此降档重试）。"""
+    try:
+        body = response.text.lower()
+    except Exception:
+        return True
+    return any(
+        marker in body
+        for marker in ("response_format", "json_object", "not supported", "unsupported")
+    )
 
 
 def _extract_json(content: str) -> Any:
