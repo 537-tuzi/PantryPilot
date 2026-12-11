@@ -223,16 +223,27 @@ async function onConfirm(): Promise<void> {
 </template>
 
 <style scoped>
+.consume-body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .consume-name {
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 .consume-target {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
+.consume-target :deep(.el-input) {
+  flex: 1 1 110px;
+  min-width: 0;
+  max-width: 160px;
+}
 .consume-label {
-  white-space: nowrap;
-  flex-shrink: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 </style>

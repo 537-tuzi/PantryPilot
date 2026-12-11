@@ -1055,3 +1055,16 @@ it('全缺口计划（0 项关联库存）展示诚实阻塞说明与采购/入�
   w404.unmount()
   w.unmount()
 })
+
+it('偏好加载返回 401 UNAUTHENTICATED 时不闪烁「未能读取你的个人偏好」告警', async () => {
+  vi.mocked(mealPlansApi.getDetail).mockResolvedValueOnce(makePlan({ id: PLAN_A }))
+  vi.mocked(preferencesApi.getPreferences).mockRejectedValueOnce({
+    code: 'UNAUTHENTICATED',
+    message: 'expired',
+    requestId: 'r401',
+    status: 401,
+  })
+  const { w } = await mountPlan(PLAN_A)
+  expect(w.text()).not.toContain('未能读取你的个人偏好')
+  w.unmount()
+})

@@ -61,9 +61,16 @@ function onCommand(command: string): void {
     <header class="header">
       <span class="brand">食刻管家 PantryPilot</span>
       <el-dropdown @command="onCommand" @visible-change="onDropdownVisibleChange">
-        <button type="button" class="user-trigger" :aria-label="`${auth.user?.username ?? '我的账号'}（账号菜单）`">
-          {{ auth.user?.username ?? '我的账号' }}
-          <el-icon><ArrowDown /></el-icon>
+        <button
+          type="button"
+          class="user-trigger"
+          :aria-label="`${auth.user?.username ?? '我的账号'}（账号菜单）`"
+          :title="auth.user?.username ?? '我的账号'"
+        >
+          <span class="user-name">{{ auth.user?.username ?? '我的账号' }}</span>
+          <el-icon class="user-arrow">
+            <ArrowDown />
+          </el-icon>
         </button>
         <template #dropdown>
           <el-dropdown-menu>
@@ -118,7 +125,8 @@ function onCommand(command: string): void {
 }
 .user-trigger {
   flex-shrink: 0;
-  white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -130,6 +138,16 @@ function onCommand(command: string): void {
   padding: 4px 6px;
   border-radius: 6px;
   font-family: inherit;
+}
+.user-name {
+  min-width: 0;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.user-arrow {
+  flex-shrink: 0;
 }
 .body {
   display: grid;
@@ -189,6 +207,9 @@ function onCommand(command: string): void {
   }
   .brand {
     font-size: 15px;
+  }
+  .user-name {
+    max-width: 120px;
   }
   .main {
     padding: 16px;

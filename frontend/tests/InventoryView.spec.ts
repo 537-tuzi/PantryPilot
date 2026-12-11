@@ -393,3 +393,19 @@ it('InventoryTable 超长存储位置保留完整 title 供悬停查看', () => 
   expect(loc.text()).toBe(longLoc)
   w.unmount()
 })
+
+it('ConsumeDialog 超长连续商品名与 32 字符单位正常渲染目标行包装结构', async () => {
+  const longName = 'super_long_ingredient_name_'.repeat(3)
+  const longUnit = 'milliliters_bottle_extra_32chars'.slice(0, 32)
+  const w = mount(ConsumeDialog, {
+    props: {
+      modelValue: true,
+      item: item({ display_name: longName, quantity: '2.000', unit: longUnit }),
+    },
+  })
+  await flushPromises()
+  expect(w.find('.consume-name').text()).toBe(longName)
+  expect(w.find('.consume-target').exists()).toBe(true)
+  expect(w.find('.consume-label').text()).toContain(`（${longUnit}）：`)
+  w.unmount()
+})

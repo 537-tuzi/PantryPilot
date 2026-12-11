@@ -99,5 +99,28 @@ it('AppLayout 无障碍语义：nav[aria-label="主导航"]、激活项 aria-cur
   expect(trigger.attributes('type')).toBe('button')
   expect(trigger.attributes('aria-label')).toContain('我的账号')
   expect(trigger.attributes('aria-label')).toContain('账号菜单')
+  expect(trigger.find('.user-name').text()).toBe('我的账号')
+  expect(trigger.find('.user-arrow').exists()).toBe(true)
+  w.unmount()
+})
+
+it('AppLayout 超长用户名使用 .user-name 截断并保留完整 title / aria-label 语义', async () => {
+  const { useAuthStore } = await import('@/stores/auth')
+  const auth = useAuthStore()
+  const longUsername = 'very_long_username_'.repeat(4)
+  auth.setToken('tok-long')
+  auth.user = { id: 'u-long', username: longUsername, email: 'long@example.com', is_active: true }
+
+  const router = makeRouter()
+  await router.push('/')
+  await router.isReady()
+  const w = mount({ components: { RouterView }, template: '<RouterView />' }, { global: { plugins: [router] } })
+  await flushPromises()
+
+  const trigger = w.find('.user-trigger')
+  expect(trigger.attributes('title')).toBe(longUsername)
+  expect(trigger.attributes('aria-label')).toContain(longUsername)
+  expect(trigger.find('.user-name').text()).toBe(longUsername)
+  expect(trigger.find('.user-arrow').exists()).toBe(true)
   w.unmount()
 })

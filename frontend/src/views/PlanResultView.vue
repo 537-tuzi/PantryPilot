@@ -75,6 +75,10 @@ async function loadPreferences(): Promise<void> {
     prefs.value = await preferencesApi.getPreferences()
   } catch (e) {
     const err = e as NormalizedError
+    if (err.code === 'UNAUTHENTICATED') {
+      prefs.value = null
+      return
+    }
     // 首设态（404）不是错误：没有偏好就没有约束。
     // 其他错误要如实告知「没能核对」，不能静默当作无冲突。
     prefs.value = null

@@ -112,149 +112,155 @@ async function main() {
   record('新账号注册成功', true, ACCOUNT.email)
 
   phase = '创建浏览器会话'
-  sid = (
-    await driver('POST', '/session', {
-      capabilities: {
-        alwaysMatch: {
-          browserName: 'firefox',
-          'moz:firefoxOptions': { args: ['-headless'] },
-        },
-      },
-    })
-  ).sessionId
-  await driver('POST', `/session/${sid}/window/rect`, { width: 1440, height: 900 })
-  phase = '注入 token'
-  await goto('/')
-  await js("window.localStorage.setItem('pantrypilot.token', arguments[0]); return 1;", [token])
-
-  // ── 空态逐页检查 ──────────────────────────────────────────────────────
-  console.log('空态检查（新用户第一现场）')
-  for (const page of EMPTY_PAGES) {
-    phase = `空态 ${page.path}`
-    await goto(page.path)
-    const text = await pageText()
-    const matched = page.expect.some((e) => text.includes(e))
-    record(`${page.name} 空态文案可识别`, matched, matched ? '' : text.slice(0, 60).replace(/\n/g, ' '))
-    // 空态有没有给出下一步指引 —— 必须按页面形态分别判定，
-    // 否则页面头部随便一个按钮就会把这个断言变成空转。
-    const emptyInfo = await js(
-      `const box=document.querySelector('.el-empty');
-       const acts=box?[...box.querySelectorAll('button,a')].filter(b=>b.textContent.trim().length>0 && !b.disabled):[];
-       const form=document.querySelector('.shop-add-form, form, .el-form');
-       return {
-         present: Boolean(box),
-         action: acts.length>0,
-         actions: acts.map(b=>b.textContent.trim()),
-         hasForm: Boolean(form && form.querySelector('input,textarea')),
-       };`,
-    )
-    if (page.actionIn === 'empty') {
-      record(`${page.name} 有空态容器`, emptyInfo.present === true)
-      record(
-        `${page.name} 空态给出下一步入口`,
-        emptyInfo.action === true,
-        emptyInfo.action ? (emptyInfo.actions || []).join('、') : '空态里没有任何可点的下一步',
-      )
-    } else if (page.actionIn === 'form') {
-      record(`${page.name} 有空态容器`, emptyInfo.present === true)
-      record(`${page.name} 常驻新增表单可直接填写`, emptyInfo.hasForm === true)
-    } else {
-      // 设置页不是列表：没有空态容器，首设态用提示条说明即可
-      record(`${page.name} 首设态有说明`, matched)
-    }
-  }
-
-  // ── 新用户能不能自己走完核心闭环 ──────────────────────────────────────
-  console.log('核心闭环（以新用户身份）')
-  phase = '新增表单'
-  await goto('/inventory/new')
-  const setByLabel = async (label, value) => {
-    const el = await js(
-      `const items=[...document.querySelectorAll('.el-form-item')];
-       const it=items.find(i=>i.textContent.includes(arguments[0]));
-       return it?it.querySelector('input,textarea'):null;`,
-      [label],
-    )
-    if (!el) return false
-    await js(
-      `const el=arguments[0]; const v=arguments[1];
-       const proto=el.tagName==='TEXTAREA'?window.HTMLTextAreaElement.prototype:window.HTMLInputElement.prototype;
-       Object.getOwnPropertyDescriptor(proto,'value').set.call(el,v);
-       el.dispatchEvent(new Event('input',{bubbles:true}));
-       el.dispatchEvent(new Event('change',{bubbles:true}));
-       return el.value;`,
-      [el, value],
-    )
-    await sleep(200)
-    return true
-  }
-  record('新增表单能填名称', await setByLabel('名称', ITEM_NAME))
-  record('新增表单能填数量', await setByLabel('数量', '2.000'))
-  record('新增表单能填单位', await setByLabel('单位', '盒'))
-  await js(
-    `const b=[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='保存');
-     if(!b) return false; b.click(); return true;`,
-  )
-  await sleep(1500)
-  const list = await api('GET', '/inventory?page=1&page_size=100', token)
-  const created = (list.body?.items ?? []).find((i) => i.display_name === ITEM_NAME)
-  record('新用户新增的条目出现在列表里', Boolean(created), ITEM_NAME)
-
-  // 新增后是否立刻能看到（不必手动刷新）
-  await goto('/inventory')
-  const afterAdd = await pageText()
-  record('新增后列表里能看到它', afterAdd.includes(ITEM_NAME))
-  // 数量与单位同屏
-  record('数量与单位同时展示', afterAdd.includes('2盒'), '2 + 盒')
-
-  // 筛选：空态里加了条目后，分类筛选依然为空（BUG-010 的现场复现）
-  record(
-    '分类筛选对前端自建条目仍为空（BUG-010 现场，预期未修）',
-    !afterAdd.includes('乳制品'),
-    '这是已知的服务端缺陷，前端已加诚实提示',
-  )
-
-  // 耗尽
-  const consumed = await js(
-    `const rows=[...document.querySelectorAll('tbody tr,.inv-row,.row')];
-     const row=rows.find(r=>r.textContent.includes(arguments[0]));
-     const btn=row?[...row.querySelectorAll('button')].find(b=>b.textContent.trim()==='耗尽'):null;
-     if(!btn) return false; btn.click(); return true;`,
-    [ITEM_NAME],
-  )
-  if (consumed) {
-    await sleep(700)
-    const dialog = await pageText()
-    record('耗尽弹窗显示当前数量与单位', dialog.includes('2盒'), '当前数量：2盒')
-    record('耗尽弹窗的目标数量也带单位', dialog.includes('（盒）'))
-    await js(
-      `const b=[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='一键耗尽');
-       if(!b) return false; b.click(); return true;`,
-    )
-    await sleep(500)
-    await js(
-      `const b=[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='确认耗尽');
-       if(!b) return false; b.click(); return true;`,
-    )
-    await sleep(1500)
-    const after = await api('GET', '/inventory?page=1&page_size=100', token)
-    const item = (after.body?.items ?? []).find((i) => i.display_name === ITEM_NAME)
-    record('耗尽后数量归 0（条目仍在列表里）', item && item.quantity === '0.000')
-  } else {
-    record('找到耗尽按钮', false)
-  }
-
-  // ── 清理 ──────────────────────────────────────────────────────────────
   const cleanup = async () => {
     const inv = await api('GET', '/inventory?page=1&page_size=100', token)
     for (const it of inv.body?.items ?? []) {
       if (it.display_name === ITEM_NAME) {
-        await api('DELETE', '/inventory/' + it.id, token)
+        await api('DELETE', '/inventory/' + encodeURIComponent(it.id), token)
       }
     }
   }
-  await cleanup()
-  notes.push('已清理本次走查创建的条目')
+
+  let cleaned = true
+  try {
+    sid = (
+      await driver('POST', '/session', {
+        capabilities: {
+          alwaysMatch: {
+            browserName: 'firefox',
+            'moz:firefoxOptions': { args: ['-headless'] },
+          },
+        },
+      })
+    ).sessionId
+    await driver('POST', `/session/${sid}/window/rect`, { width: 1440, height: 900 })
+    phase = '注入 token'
+    await goto('/')
+    await js("window.localStorage.setItem('pantrypilot.token', arguments[0]); return 1;", [token])
+
+    // ── 空态逐页检查 ──────────────────────────────────────────────────────
+    console.log('空态检查（新用户第一现场）')
+    for (const page of EMPTY_PAGES) {
+      phase = `空态 ${page.path}`
+      await goto(page.path)
+      const text = await pageText()
+      const matched = page.expect.some((e) => text.includes(e))
+      record(`${page.name} 空态文案可识别`, matched, matched ? '' : text.slice(0, 60).replace(/\n/g, ' '))
+      // 空态有没有给出下一步指引 —— 必须按页面形态分别判定，
+      // 否则页面头部随便一个按钮就会把这个断言变成空转。
+      const emptyInfo = await js(
+        `const box=document.querySelector('.el-empty');
+         const acts=box?[...box.querySelectorAll('button,a')].filter(b=>b.textContent.trim().length>0 && !b.disabled):[];
+         const form=document.querySelector('.shop-add-form, form, .el-form');
+         return {
+           present: Boolean(box),
+           action: acts.length>0,
+           actions: acts.map(b=>b.textContent.trim()),
+           hasForm: Boolean(form && form.querySelector('input,textarea')),
+         };`,
+      )
+      if (page.actionIn === 'empty') {
+        record(`${page.name} 有空态容器`, emptyInfo.present === true)
+        record(
+          `${page.name} 空态给出下一步入口`,
+          emptyInfo.action === true,
+          emptyInfo.action ? (emptyInfo.actions || []).join('、') : '空态里没有任何可点的下一步',
+        )
+      } else if (page.actionIn === 'form') {
+        record(`${page.name} 有空态容器`, emptyInfo.present === true)
+        record(`${page.name} 常驻新增表单可直接填写`, emptyInfo.hasForm === true)
+      } else {
+        // 设置页不是列表：没有空态容器，首设态用提示条说明即可
+        record(`${page.name} 首设态有说明`, matched)
+      }
+    }
+
+    // ── 新用户能不能自己走完核心闭环 ──────────────────────────────────────
+    console.log('核心闭环（以新用户身份）')
+    phase = '新增表单'
+    await goto('/inventory/new')
+    const setByLabel = async (label, value) => {
+      const el = await js(
+        `const items=[...document.querySelectorAll('.el-form-item')];
+         const it=items.find(i=>i.textContent.includes(arguments[0]));
+         return it?it.querySelector('input,textarea'):null;`,
+        [label],
+      )
+      if (!el) return false
+      await js(
+        `const el=arguments[0]; const v=arguments[1];
+         const proto=el.tagName==='TEXTAREA'?window.HTMLTextAreaElement.prototype:window.HTMLInputElement.prototype;
+         Object.getOwnPropertyDescriptor(proto,'value').set.call(el,v);
+         el.dispatchEvent(new Event('input',{bubbles:true}));
+         el.dispatchEvent(new Event('change',{bubbles:true}));
+         return el.value;`,
+        [el, value],
+      )
+      await sleep(200)
+      return true
+    }
+    record('新增表单能填名称', await setByLabel('名称', ITEM_NAME))
+    record('新增表单能填数量', await setByLabel('数量', '2.000'))
+    record('新增表单能填单位', await setByLabel('单位', '盒'))
+    await js(
+      `const b=[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='保存');
+       if(!b) return false; b.click(); return true;`,
+    )
+    await sleep(1500)
+    const list = await api('GET', '/inventory?page=1&page_size=100', token)
+    const created = (list.body?.items ?? []).find((i) => i.display_name === ITEM_NAME)
+    record('新用户新增的条目出现在列表里', Boolean(created), ITEM_NAME)
+
+    // 新增后是否立刻能看到（不必手动刷新）
+    await goto('/inventory')
+    const afterAdd = await pageText()
+    record('新增后列表里能看到它', afterAdd.includes(ITEM_NAME))
+    // 数量与单位同屏
+    record('数量与单位同时展示', afterAdd.includes('2盒'), '2 + 盒')
+
+    // 筛选：空态里加了条目后，分类筛选依然为空（BUG-010 的现场复现）
+    record(
+      '分类筛选对前端自建条目仍为空（BUG-010 现场，预期未修）',
+      !afterAdd.includes('乳制品'),
+      '这是已知的服务端缺陷，前端已加诚实提示',
+    )
+
+    // 耗尽
+    const consumed = await js(
+      `const rows=[...document.querySelectorAll('tbody tr,.inv-row,.row')];
+       const row=rows.find(r=>r.textContent.includes(arguments[0]));
+       const btn=row?[...row.querySelectorAll('button')].find(b=>b.textContent.trim()==='耗尽'):null;
+       if(!btn) return false; btn.click(); return true;`,
+      [ITEM_NAME],
+    )
+    if (consumed) {
+      await sleep(700)
+      const dialog = await pageText()
+      record('耗尽弹窗显示当前数量与单位', dialog.includes('2盒'), '当前数量：2盒')
+      record('耗尽弹窗的目标数量也带单位', dialog.includes('（盒）'))
+      await js(
+        `const b=[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='一键耗尽');
+         if(!b) return false; b.click(); return true;`,
+      )
+      await sleep(500)
+      await js(
+        `const b=[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='确认耗尽');
+         if(!b) return false; b.click(); return true;`,
+      )
+      await sleep(1500)
+      const after = await api('GET', '/inventory?page=1&page_size=100', token)
+      const item = (after.body?.items ?? []).find((i) => i.display_name === ITEM_NAME)
+      record('耗尽后数量归 0（条目仍在列表里）', item && item.quantity === '0.000')
+    } else {
+      record('找到耗尽按钮', false)
+    }
+  } finally {
+    await cleanup().catch((err) => {
+      cleaned = false
+      console.warn('清理失败：', err?.message || err)
+    })
+  }
+  notes.push(cleaned ? '已清理本次走查创建的条目' : '注意：本次走查条目自动清理未完成')
   console.log(
     '\n注意：库存删除是**软归档**、采购删除是**软删除**，且**没有硬删除路径** —— ' +
       '所以这次走查在库里留下的是「已归档」条目与一个一次性账号。彻底还原用：\n' +
