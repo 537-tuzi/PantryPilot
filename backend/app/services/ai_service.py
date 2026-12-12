@@ -6,6 +6,8 @@ persists a ``draft`` meal plan; confirmation remains the explicit, transactional
 
 from __future__ import annotations
 
+import logging
+import time
 from decimal import Decimal
 from uuid import UUID
 
@@ -13,6 +15,7 @@ from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.ai.audit import InvocationRecord, prompt_meta, record_invocation_safely, snapshot_of
 from app.ai.contracts import IngredientDraft, RecipeIngredient
 from app.ai.contracts import MealPlan as AIMealPlan
 from app.ai.factory import build_provider
@@ -45,6 +48,8 @@ from app.schemas.ai import (
 
 QUANTUM = Decimal("0.001")
 
+logger = logging.getLogger(__name__)
+
 
 def get_ai_provider() -> AIProvider | None:
     """Return the configured provider.
@@ -71,6 +76,7 @@ class AIService:
         self, db: Session, user_id: UUID, payload: AiIngredientDraftRequest
     ) -> AiIngredientDraftListResponse:
         provider = self._require_provider()
+        started = time.perf_counter()
         try:
             raw_drafts = provider.parse_ingredient_drafts(payload.text)
             drafts = [IngredientDraft.model_validate(draft) for draft in raw_drafts]
@@ -95,13 +101,25 @@ class AIService:
             )
             for draft in validated
         ]
-        return AiIngredientDraftListResponse(
+        response = AiIngredientDraftListResponse(
             drafts=response_drafts,
             requires_confirmation=True,
             provider=provider.name,
             prompt_version=getattr(provider, "prompt_version", None),
             warnings=[],
         )
+        # 录入端点不写业务数据，审计需要自己提交事务（提交边界仍在本服务方法内）
+        self._record_audit(
+            db,
+            user_id=user_id,
+            provider=provider,
+            prompt_name="ingredient_draft",
+            request=payload.model_dump(mode="json"),
+            result=response,
+            started=started,
+            commit=True,
+        )
+        return response
 
     def create_meal_plan_draft(
         self,
@@ -125,6 +143,7 @@ class AIService:
 
         provider = self._require_provider()
         context = self._build_context(db, user_id, payload)
+        started = time.perf_counter()
         try:
             ai_plan = AIMealPlan.model_validate(provider.generate_meal_plan(context))
         except PydanticValidationError as exc:
@@ -162,6 +181,17 @@ class AIService:
                         db,
                         self._build_ingredient(item.id, ingredient, inventory_by_key),
                     )
+            # 审计与草稿在同一事务内提交：要么都留下，要么都不留
+            self._record_audit(
+                db,
+                user_id=user_id,
+                provider=provider,
+                prompt_name="meal_plan",
+                request=payload.model_dump(mode="json"),
+                result=ai_plan,
+                started=started,
+                commit=False,
+            )
             db.commit()
         except Exception:
             db.rollback()
@@ -183,6 +213,48 @@ class AIService:
         if self._provider is None:
             raise AIProviderError("AI provider is not configured")
         return self._provider
+
+    def _record_audit(
+        self,
+        db: Session,
+        *,
+        user_id: UUID,
+        provider: AIProvider,
+        prompt_name: str,
+        request: object,
+        result: object,
+        started: float,
+        commit: bool,
+    ) -> None:
+        """写一条 AI 调用审计（append-only）。
+
+        审计是旁路能力：任何失败只记日志，不允许影响用户的正常请求。
+        `commit=True` 用于本身不写业务数据的端点（录入草稿），
+        `commit=False` 用于与业务数据同事务提交的场景（膳食计划草稿）。
+        """
+        try:
+            record = InvocationRecord.build(
+                user_id=user_id,
+                provider=provider.name,
+                model=getattr(provider, "model", "") or "unknown",
+                prompt=prompt_meta(prompt_name),
+                structured_mode=getattr(provider, "structured_mode", "json_object"),
+                request=request,
+                result=snapshot_of(result),
+                latency_ms=round((time.perf_counter() - started) * 1000),
+                attempts=getattr(provider, "attempts", 1),
+            )
+        except Exception:
+            logger.warning("AI 审计记录组装失败（不影响主流程）", exc_info=True)
+            return
+        if not record_invocation_safely(db, record):
+            return
+        if commit:
+            try:
+                db.commit()
+            except Exception:
+                db.rollback()
+                logger.warning("AI 审计提交失败（不影响主流程）", exc_info=True)
 
     def _build_context(
         self, db: Session, user_id: UUID, payload: MealPlanDraftRequest
