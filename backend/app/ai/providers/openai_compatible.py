@@ -44,6 +44,9 @@ class OpenAICompatibleProvider(AIProvider):
         if not base_url or not model:
             raise AIProviderError("AI provider requires LLM_BASE_URL and LLM_MODEL")
         self._model = model
+        # 最近一次调用的结构化输出档位与尝试次数，供审计表记录（不参与业务判断）
+        self._structured_mode = "json_object"
+        self._attempts = 0
         self._owns_client = client is None
         self._client = client or httpx.Client(
             base_url=base_url.rstrip("/"),
@@ -55,6 +58,21 @@ class OpenAICompatibleProvider(AIProvider):
     def prompt_version(self) -> str:
         """当前端点使用的 prompt 版本（两种能力共用时以录入版本标识）。"""
         return INGREDIENT_DRAFT_VERSION
+
+    @property
+    def model(self) -> str:
+        """当前端点使用的模型名（审计表用，不含任何密钥）。"""
+        return self._model
+
+    @property
+    def structured_mode(self) -> str:
+        """最近一次调用的结构化输出档位：json_object / prompt_embedded。"""
+        return self._structured_mode
+
+    @property
+    def attempts(self) -> int:
+        """最近一次调用实际发出的请求次数（含降档重试）。"""
+        return max(self._attempts, 1)
 
     def parse_ingredient_drafts(self, text: str) -> list[IngredientDraft]:
         """把自然语言解析为待确认的录入草稿，不写数据库。"""
@@ -100,9 +118,13 @@ class OpenAICompatibleProvider(AIProvider):
             "response_format": {"type": "json_object"},
         }
         response = self._post(payload)
+        self._attempts = 1
+        self._structured_mode = "json_object"
         if response.status_code == 400 and _format_unsupported(response):
             payload.pop("response_format", None)
             response = self._post(payload)
+            self._attempts = 2
+            self._structured_mode = "prompt_embedded"
 
         self._raise_for_status(response)
         try:

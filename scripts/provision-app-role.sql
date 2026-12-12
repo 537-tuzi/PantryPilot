@@ -50,6 +50,11 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO pantrypil
 REVOKE ALL ON TABLE inventory_transactions FROM pantrypilot_app;
 GRANT SELECT, INSERT ON TABLE inventory_transactions TO pantrypilot_app;
 
+-- AI 调用审计表（ai_invocations，迁移 20261212_0003 创建）同样是 append-only：
+-- 应用只能追加与查询，改不了也删不掉（本脚本须在 alembic upgrade head 之后执行）。
+REVOKE ALL ON TABLE ai_invocations FROM pantrypilot_app;
+GRANT SELECT, INSERT ON TABLE ai_invocations TO pantrypilot_app;
+
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO pantrypilot_app;
 
 -- 未来由 owner 新建的表默认给应用账号 DML；新增审计表时仍需单独收回
