@@ -24,6 +24,9 @@
   —— 只建草稿，**模型阶段不写库存**。
 - **AI 评测集与分层约束**（`backend/tests/ai/`）：契约、Provider、Prompt 注入、评测用例与
   「AI 层不得依赖数据库」的分层守卫。
+- **AI 调用审计表**（`backend/app/models/ai_invocation.py` + 迁移 `20261212_0003`）：append-only，
+  记录 provider/模型精确版本、prompt 名称·版本·校验和、结构化输出档位、token、延迟与结果快照；
+  已建表但写入逻辑待 AI 层接入（表结构先就位，避免后续迁移阻塞）。
 
 ### 新增（前端 · A 组）
 - **核心闭环端到端走查脚本**（`frontend/tests/e2e/core-loop.mjs`）：登录→首页→新增→筛选深链→

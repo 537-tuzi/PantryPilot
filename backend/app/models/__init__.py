@@ -6,9 +6,11 @@
 users / user_preferences / ingredient_catalog / inventory_items /
 inventory_transactions / recipes / recipe_ingredients / meal_plans /
 meal_plan_items / meal_plan_ingredients / shopping_items / meal_plan_confirmations
+以及审计表 ai_invocations（设计文档 §4.3.1）。
 """
 
 from app.db.base import Base
+from app.models.ai_invocation import AIInvocation
 from app.models.ingredient import IngredientCatalog
 from app.models.inventory import InventoryItem, InventoryTransaction
 from app.models.meal_plan import MealPlan, MealPlanIngredient, MealPlanItem
@@ -19,6 +21,7 @@ from app.models.shopping import ShoppingItem
 from app.models.user import User
 
 __all__ = [
+    "AIInvocation",
     "Base",
     "IngredientCatalog",
     "InventoryItem",

@@ -44,12 +44,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 安全：密钥（SECRET_KEY/LLM_API_KEY/DATABASE_URL）仅服务端，**不进前端产物/日志/截图/文档**；前端只用 `VITE_` 公开变量；不日志 token/密码；token 不进 URL。
 - 项目末端门禁：Must 完成率 100%、P0 用例 100%、S1/S2 清零、核心闭环端到端、干净环境部署+持久化。**操作视频由 A 组负责**。
 
-## 6. 当前真实进度（2026-12-07 实测校准）
-- 后端：Sprint 1 已实现并合入 main。实测 **24 个路由操作**（23 个在 `/api/v1` 下，含 `GET /inventory/categories`、`POST /ai/ingredient-drafts`、`POST /ai/meal-plans`、`POST /meal-plans/{id}/confirm`；+ 根路径 `GET /health`）、**13 张表**、2 个迁移（单一 head `20261121_0002`）、**146 个测试函数**。
+## 6. 当前真实进度（2026-12-12 实测校准）
+- 后端：Sprint 1 已实现并合入 main。实测 **24 个路由操作**（23 个在 `/api/v1` 下，含 `GET /inventory/categories`、`POST /ai/ingredient-drafts`、`POST /ai/meal-plans`、`POST /meal-plans/{id}/confirm`；+ 根路径 `GET /health`）、**14 张表**、3 个迁移（单一 head `20261212_0003`）、**223 个测试函数**。
 - 前端：Sprint 1 五页（认证/首页/库存/表单/临期）+ Sprint 2 两页（偏好/采购）已实现并合入 main。`src/api/` 已是按域拆分（auth/users/inventory/dashboard/preferences/shopping），有 `composables/`（useAsyncState/usePagination/useUnsavedGuard/useConfirm/useMediaQuery）、`router/guards.ts`（含开放重定向净化）、`components/` 共享件（PageHeader/StatusTag/QuantityText/DecimalInput/FourState/ConfirmDialog）、`utils/appToday.ts`（Intl + Asia/Shanghai，非浏览器本地）。前端测试文件 21 个。
-- AI（Sprint 2 后端）**已落地**（PR #45 起）：`backend/app/ai/` 有 `contracts.py`（模型输出契约）、`factory.py`（按 `LLM_*` 配置构造 Provider）、`prompts.py`（版本化 Prompt + 注入分隔区）、`providers/openai_compatible.py`（OpenAI 兼容适配器 + 厂商错误码映射）；有 `POST /ai/ingredient-drafts`、`POST /ai/meal-plans` 两个端点与 `AIService`（只建草稿、不写库存）；`config.py` 的 `llm_*` 四项已真被读取。**唯一还缺的是「真实模型服务商接入」** —— `LLM_API_KEY`/`LLM_MODEL` 为空时 `build_provider()` 返回 None，端点返回 502 `AI_PROVIDER_ERROR`，前端诚实降级。
+- AI（Sprint 2 后端）**已落地**（PR #45 起）：`backend/app/ai/` 有 `contracts.py`（模型输出契约）、`factory.py`（按 `LLM_*` 配置构造 Provider）、`prompts.py`（版本化 Prompt + 注入分隔区）、`providers/openai_compatible.py`（OpenAI 兼容适配器 + 厂商错误码映射）；有 `POST /ai/ingredient-drafts`、`POST /ai/meal-plans` 两个端点与 `AIService`（只建草稿、不写库存）；`config.py` 的 `llm_*` 四项已真被读取。**真实厂商接入已用智谱免费模型核验通过（R-01，2026-12-11）**；仓库默认不带 Key —— `LLM_API_KEY`/`LLM_MODEL` 为空时 `build_provider()` 返回 None，端点返回 502 `AI_PROVIDER_ERROR`，前端诚实降级。
   - 想在没有真模型、不花钱的前提下验证**成功路径**：用仓里的 OpenAI 兼容测试替身 `frontend/tests/e2e/fake-llm.mjs`（见 `docs/specs/sprint1-manual-integration-checklist.md` 的「AI 成功路径」一节）—— AT-04/05/06 与 FR-018 的失败分支都已由 `frontend/tests/e2e/ai-core-loop.mjs`（45 条断言）实测通过。
-  - ⚠️ **服务端仍缺「禁忌冲突 → 拒绝」的业务校验**（台账 BUG-004）：过敏原/忌口只作为提示词文本传给模型，对模型输出不做任何校验；前端已加兜底（计划详情页命中过敏原须勾选「我已核对成分」才允许确认扣减）。
+  - ⚠️ ~~服务端仍缺「禁忌冲突 → 拒绝」的业务校验（台账 BUG-004）~~ → **已闭环**：`AIService.create_meal_plan_draft` 在落库前调用 `app/ai/validator.py::validate_meal_plan_allergens`，命中过敏原/忌口即 400 + `details.conflicts`，不建草稿（`tests/api/test_ai.py` 有断言）；前端「我已核对成分」兜底保留为第二道防线。
 - 已知坑（必须遵守）：**el-form 组件的 @submit 修饰符 .prevent 在 fallthrough 时丢失且浏览器原生校验会静默阻止提交** → 所有表单加 `novalidate` + 处理器显式 `event?.preventDefault()`；el-input-number 的 `:step` 会进入原生 step 校验（step 必须与 min 对齐或 0.01/1，否则提交被静默拦截）。jsdom 下 el-form 字段不注册（validate 恒 true）→ 提交门禁用确定性手动守卫。
 - 路线图与 Sprint 1 详设见 `docs/specs/2026-11-24-frontend-development-design.md`。
 
