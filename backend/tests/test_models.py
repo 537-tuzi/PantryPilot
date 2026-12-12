@@ -3,11 +3,12 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, inspect, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models import (
+    AIInvocation,
     IngredientCatalog,
     InventoryItem,
     InventoryTransaction,
@@ -233,3 +234,70 @@ def test_multiple_transactions_can_share_confirmation_operation(db_session: Sess
         .where(InventoryTransaction.operation_id == confirmation.id)
     )
     assert count == 2
+
+
+AI_INVOCATION_COLUMNS = {
+    "id",
+    "user_id",
+    "provider",
+    "model",
+    "prompt_name",
+    "prompt_version",
+    "prompt_checksum",
+    "structured_mode",
+    "request_hash",
+    "result_snapshot",
+    "input_tokens",
+    "output_tokens",
+    "usage_present",
+    "latency_ms",
+    "attempts",
+    "created_at",
+    "updated_at",
+}
+
+
+def test_ai_invocations_table_matches_design_contract() -> None:
+    """审计表列清单与设计文档 §4.3.1 一致，且按 (user_id, created_at) 建索引。"""
+    table = AIInvocation.__table__
+
+    assert table.name == "ai_invocations"
+    assert set(table.columns.keys()) == AI_INVOCATION_COLUMNS
+    assert [index.name for index in table.indexes] == ["ix_ai_invocations_user_id_created_at"]
+    user_fk = next(iter(table.columns["user_id"].foreign_keys))
+    assert user_fk.target_fullname == "users.id"
+    assert user_fk.ondelete == "RESTRICT"
+
+
+def test_ai_invocation_records_one_call(db_session: Session) -> None:
+    """审计行能落库并原样读回：token / 延迟 / 结构化档位 / 结果快照。"""
+    if not inspect(db_session.get_bind()).has_table("ai_invocations"):
+        pytest.skip("ai_invocations 未迁移到当前测试库，需先执行 alembic upgrade head")
+
+    user = create_user(db_session, "ai_audit")
+    db_session.add(
+        AIInvocation(
+            user_id=user.id,
+            provider="openai:gpt-4o-mini",
+            model="gpt-4o-mini",
+            prompt_name="meal_plan",
+            prompt_version="v1",
+            prompt_checksum="0" * 64,
+            structured_mode="json_object",
+            request_hash="request-hash",
+            result_snapshot={"recipes": [{"name": "番茄炒蛋"}]},
+            input_tokens=1200,
+            output_tokens=340,
+            usage_present=True,
+            latency_ms=830,
+            attempts=1,
+        )
+    )
+    db_session.flush()
+
+    stored = db_session.scalar(select(AIInvocation).where(AIInvocation.user_id == user.id))
+    assert stored is not None
+    assert stored.result_snapshot == {"recipes": [{"name": "番茄炒蛋"}]}
+    assert stored.input_tokens == 1200
+    assert stored.usage_present is True
+    assert stored.latency_ms == 830

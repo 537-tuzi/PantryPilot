@@ -11,6 +11,7 @@ from app.db.base import Base
 from app.models.common import TimestampMixin
 
 if TYPE_CHECKING:
+    from app.models.ai_invocation import AIInvocation
     from app.models.inventory import InventoryItem, InventoryTransaction
     from app.models.meal_plan import MealPlan
     from app.models.meal_plan_confirmation import MealPlanConfirmation
@@ -37,3 +38,4 @@ class User(TimestampMixin, Base):
     meal_plan_confirmations: Mapped[list[MealPlanConfirmation]] = relationship(
         back_populates="user"
     )
+    ai_invocations: Mapped[list[AIInvocation]] = relationship(back_populates="user")
