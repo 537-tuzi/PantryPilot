@@ -184,7 +184,7 @@ function onArchived(value: string | number | boolean): void {
       </el-button>
     </span>
     <span v-else-if="local.category" class="toolbar-hint">
-      分类筛选仅匹配<strong>已关联食材库</strong>的条目（手动新增与 AI 录入的条目没有分类）。
+      分类筛选仅匹配<strong>已关联食材库</strong>的条目（名称命中标准食材库会自动关联，未收录的自定义名称暂不参与分类筛选）。
     </span>
   </div>
 </template>

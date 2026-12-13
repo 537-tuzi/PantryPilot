@@ -520,9 +520,8 @@ it('包裹在 RouterView 中时跳转卸载组件仍触发 ElMessage.success；N
   }
 })
 
-it('超时/上游不可用时如实说明「重试会再生成一份」，不暗示服务端支持幂等去重', async () => {
-  // 服务端只在 POST /meal-plans/{id}/confirm 兑现 Idempotency-Key；
-  // POST /ai/meal-plans 根本不读它 → 重试并不能防重复，前端不能假装能。
+it('超时/上游不可用时告知重试沿用幂等键（不会重复创建），不再暗示服务端不支持幂等去重', async () => {
+  // PR #84 后后端已对 POST /ai/meal-plans 兑现 Idempotency-Key，前端继续复用同 Key 支持安全重试。
   vi.mocked(prefApi.getPreferences).mockResolvedValueOnce(makePrefs())
   vi.mocked(aiApi.createMealPlanDraft).mockRejectedValueOnce({
     code: 'AI_TIMEOUT',
@@ -537,11 +536,10 @@ it('超时/上游不可用时如实说明「重试会再生成一份」，不暗
   await flushPromises()
 
   const text = w.text()
-  expect(text).toContain('上一次请求可能已经生成了一份计划')
-  expect(text).toContain('重试会再生成一份')
-  expect(text).toContain('当前服务端不支持幂等去重')
-  // 并如实说明重复的只是草稿、不会重复扣库存
-  expect(text).toContain('不会重复扣减库存')
+  expect(text).toContain('点击「重试生成」将沿用本次请求幂等键')
+  expect(text).toContain('直接返回原草稿')
+  expect(text).toContain('不会重复创建或扣减库存')
+  expect(text).not.toContain('当前服务端不支持幂等去重')
 })
 
 it('400/422 这类「请求本身有问题」的失败不附加幂等说明（避免噪声）', async () => {
@@ -559,5 +557,155 @@ it('400/422 这类「请求本身有问题」的失败不附加幂等说明（�
   await flushPromises()
 
   expect(w.text()).toContain('未能准确识别内容')
-  expect(w.text()).not.toContain('重试会再生成一份')
+  expect(w.text()).not.toContain('点击「重试生成」将沿用本次请求幂等键')
+})
+
+it('BUG-004 400 + details.conflicts 展示 error 级冲突明细、轮换幂等键，并在编辑后清除', async () => {
+  vi.mocked(prefApi.getPreferences).mockResolvedValueOnce(makePrefs())
+  vi.mocked(aiApi.createMealPlanDraft)
+    .mockRejectedValueOnce({
+      code: 'VALIDATION_ERROR',
+      message: '命中过敏原或忌口，本次不生成膳食计划',
+      requestId: 'req-allergen-1',
+      status: 400,
+      details: {
+        conflicts: [
+          { allergen: '花生', source: '用料：花生（宫保鸡丁）' },
+          { allergen: '花生', source: '用料：花生（宫保鸡丁）' },
+          { allergen: '香菜', source: '菜谱：香菜拌牛肉' },
+        ],
+      },
+    })
+    .mockRejectedValueOnce({
+      code: 'VALIDATION_ERROR',
+      message: '命中过敏原或忌口，本次不生成膳食计划',
+      requestId: 'req-allergen-2',
+      status: 400,
+      details: {
+        conflicts: [{ allergen: '花生', source: '用料：花生（花式拌菜）' }],
+      },
+    })
+    .mockResolvedValueOnce({
+      id: VALID_PLAN_ID,
+      plan_date: '2026-11-30',
+      title: '无过敏原新计划',
+      status: 'draft',
+      ai_provider: 'gpt-4o-mini',
+      warnings: [],
+      constraint_notes: [],
+      requires_confirmation: true,
+      expires_at: null,
+    })
+
+  const { w, router } = await mountPlanner()
+  await w.find('textarea').setValue('少油')
+  await w.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
+  await flushPromises()
+
+  const errAlert = w
+    .findAllComponents({ name: 'ElAlert' })
+    .find((a) => String(a.props('title')).includes('过敏原或忌口'))
+  expect(errAlert).toBeDefined()
+  expect(errAlert?.props('type')).toBe('error')
+
+  const conflictText = w.text()
+  expect(conflictText).toContain('「花生」')
+  expect(conflictText).toContain('用料：花生（宫保鸡丁）')
+  expect(conflictText).toContain('「香菜」')
+  expect(conflictText).toContain('菜谱：香菜拌牛肉')
+  expect(conflictText).not.toContain('输入内容不符合要求')
+  expect(w.findAll('li').length).toBe(2)
+
+  // 编辑表单输入立即清除 400 冲突报错
+  await w.find('textarea').setValue('清淡少油')
+  await flushPromises()
+  expect(w.text()).not.toContain('过敏原或忌口')
+
+  // 400 VALIDATION_ERROR 清空了缓存幂等键：再次触发时换用新 UUID
+  await w.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
+  await flushPromises()
+  const keyAfterSecondCall = vi.mocked(aiApi.createMealPlanDraft).mock.calls[1][1]
+  expect(keyAfterSecondCall).not.toBe(vi.mocked(aiApi.createMealPlanDraft).mock.calls[0][1])
+
+  // 点「重试生成」也必须使用新 UUID（400 后不复用旧 Key）
+  await w.findAll('button').find((b) => b.text() === '重试生成')!.trigger('click')
+  await flushPromises()
+  const keyAfterRetry = vi.mocked(aiApi.createMealPlanDraft).mock.calls[2][1]
+  expect(keyAfterRetry).not.toBe(keyAfterSecondCall)
+  expect(router.currentRoute.value.fullPath).toBe(`/plans/${VALID_PLAN_ID}`)
+})
+
+it('BUG-004 冲突告警提供「调整个人偏好」跳转入口', async () => {
+  vi.mocked(prefApi.getPreferences).mockResolvedValueOnce(makePrefs())
+  vi.mocked(aiApi.createMealPlanDraft).mockRejectedValueOnce({
+    code: 'VALIDATION_ERROR',
+    message: '命中过敏原或忌口',
+    requestId: 'req-allergen-nav',
+    status: 400,
+    details: { conflicts: [{ allergen: '花生', source: '用料：花生（水煮花生）' }] },
+  })
+
+  const { w, router } = await mountPlanner()
+  await w.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
+  await flushPromises()
+
+  const prefBtn = w.findAll('button').find((b) => b.text() === '调整个人偏好')
+  expect(prefBtn).toBeDefined()
+  await prefBtn!.trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.name).toBe('preferences')
+})
+
+it('400 无有效 conflicts 且 409 STATE_CONFLICT 给出贴切提示并轮换幂等键', async () => {
+  vi.mocked(prefApi.getPreferences).mockResolvedValueOnce(makePrefs())
+  vi.mocked(aiApi.createMealPlanDraft)
+    .mockRejectedValueOnce({
+      code: 'VALIDATION_ERROR',
+      message: '命中过敏原',
+      requestId: 'req-400-plain',
+      status: 400,
+      details: { conflicts: [] },
+    })
+    .mockRejectedValueOnce({
+      code: 'STATE_CONFLICT',
+      message: 'Meal plan was already confirmed',
+      requestId: 'req-409',
+      status: 409,
+    })
+    .mockResolvedValueOnce({
+      id: VALID_PLAN_ID,
+      plan_date: '2026-11-30',
+      title: '新计划',
+      status: 'draft',
+      ai_provider: 'gpt-4o-mini',
+      warnings: [],
+      constraint_notes: [],
+      requires_confirmation: true,
+      expires_at: null,
+    })
+
+  const { w, router } = await mountPlanner()
+
+  // 1) 400 无有效 conflicts（即使 message 带过敏原）→ 走 warning 普通输入错误且无冲突列表/调整偏好按钮
+  await w.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
+  await flushPromises()
+  const warnAlert = w
+    .findAllComponents({ name: 'ElAlert' })
+    .find((a) => String(a.props('title')).includes('输入内容不符合要求'))
+  expect(warnAlert).toBeDefined()
+  expect(warnAlert?.props('type')).toBe('warning')
+  expect(w.find('.conflict-list').exists()).toBe(false)
+  expect(w.findAll('button').some((b) => b.text() === '调整个人偏好')).toBe(false)
+
+  // 2) 409 STATE_CONFLICT → 提示该计划已确认并清空幂等键，重试使用新 Key
+  await w.findAll('button').find((b) => b.text() === '重试生成')!.trigger('click')
+  await flushPromises()
+  expect(w.text()).toContain('对应的膳食计划已确认')
+  const keyAfter409 = vi.mocked(aiApi.createMealPlanDraft).mock.calls[1][1]
+
+  await w.findAll('button').find((b) => b.text() === '重试生成')!.trigger('click')
+  await flushPromises()
+  const keyRetry = vi.mocked(aiApi.createMealPlanDraft).mock.calls[2][1]
+  expect(keyRetry).not.toBe(keyAfter409)
+  expect(router.currentRoute.value.fullPath).toBe(`/plans/${VALID_PLAN_ID}`)
 })

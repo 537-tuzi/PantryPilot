@@ -12,7 +12,8 @@ import PlannerPrefsCard from '@/components/ai/PlannerPrefsCard.vue'
 import { useAiSettingsStore } from '@/stores/aiSettings'
 import type { MealPlanDraftRequest, UserPreferences } from '@/types/api'
 import { appToday } from '@/utils/appToday'
-import { mapAiErrorMessage, mapErrorMessage } from '@/utils/errorMap'
+import { extractAiConflicts, isAiValidationError, mapAiErrorMessage, mapErrorMessage } from '@/utils/errorMap'
+import type { AiAllergenConflictItem } from '@/utils/errorMap'
 import { stashPlanDraftNotices } from '@/utils/mealPlanSnapshot'
 import { generateUuidV4, isValidUuid } from '@/utils/uuid'
 
@@ -59,7 +60,11 @@ const servingsEdited = ref(false)
 const minutesEdited = ref(false)
 const validationError = ref('')
 const generating = ref(false)
-const generateError = ref<{ message: string; requestId?: string } | null>(null)
+const generateError = ref<{
+  message: string
+  requestId?: string
+  conflicts?: AiAllergenConflictItem[]
+} | null>(null)
 const lastCreatedPlanId = ref<string | null>(null)
 
 let prefsSeq = 0
@@ -317,27 +322,39 @@ async function onGenerate(event?: Event): Promise<void> {
       err.status === 404 ||
       err.status === 409 ||
       err.status === 422 ||
-      err.code === 'STATE_CONFLICT'
+      err.code === 'STATE_CONFLICT' ||
+      err.code === 'VALIDATION_ERROR'
     ) {
       cachedIdempotency = null
     }
-    // 可重试的失败（超时 / 上游不可用 / 网络断）**不能靠幂等键防重复**：
-    // 服务端只在 `POST /meal-plans/{id}/confirm` 兑现 `Idempotency-Key`，
-    // `POST /ai/meal-plans` 根本不读它。一次超时的请求可能已经建了草稿，
-    // 重试会再建一份 —— 这里如实告知，而不是让用户以为「重试是安全的」。
+    const conflicts = isAiValidationError(err) ? extractAiConflicts(err.details) : []
+    const isPlanConfirmedConflict = err.status === 409 || err.code === 'STATE_CONFLICT'
+    // PR #84 后，后端已为 `POST /ai/meal-plans` 兑现 `Idempotency-Key`（UUID 校验 + 事务级互斥锁）：
+    // 若因网络/超时等可重试原因未拿到响应而上次请求实际已落库草稿，点击「重试生成」沿用同一 Key
+    // 会直接重放同一份草稿，不会重复生成或扣减库存。
     const retryable =
       err.status === 502 ||
       err.status === 503 ||
       err.status === 504 ||
       err.code === 'AI_PROVIDER_ERROR' ||
       err.code === 'AI_TIMEOUT' ||
+      err.code === 'REQUEST_TIMEOUT' ||
+      err.code === 'GATEWAY_TIMEOUT' ||
+      err.code === 'SERVICE_UNAVAILABLE' ||
       err.code === 'NETWORK_ERROR' ||
-      err.status === 0
+      (err.status === 0 && err.code !== 'AI_DISABLED')
+    let message: string
+    if (isPlanConfirmedConflict) {
+      message = '该请求对应的膳食计划已确认，如需生成新计划请再次点击「生成膳食计划」。'
+    } else if (retryable) {
+      message = `${mapAiErrorMessage(err)}。点击「重试生成」将沿用本次请求幂等键，若上次请求已成功则会直接返回原草稿，不会重复创建或扣减库存。`
+    } else {
+      message = mapAiErrorMessage(err)
+    }
     generateError.value = {
-      message: retryable
-        ? `${mapAiErrorMessage(err)}。上一次请求可能已经生成了一份计划，重试会再生成一份（当前服务端不支持幂等去重）；重复的只是草稿，不会重复扣减库存。`
-        : mapAiErrorMessage(err),
+      message,
       requestId: err.requestId || undefined,
+      conflicts: conflicts.length > 0 ? conflicts : undefined,
     }
   } finally {
     if (!unmounted && mySeq === genSeq) {
@@ -406,6 +423,7 @@ function goCreatedPlan(): void {
                 max="9999-12-31"
                 :disabled="generating"
                 @input="clearFormErrors"
+                @change="clearFormErrors"
               />
             </el-form-item>
 
@@ -505,14 +523,27 @@ function goCreatedPlan(): void {
 
         <el-alert
           v-if="generateError"
-          type="warning"
+          :type="generateError.conflicts?.length ? 'error' : 'warning'"
           :title="generateError.message"
           :closable="false"
           class="section-alert"
         >
+          <ul v-if="generateError.conflicts && generateError.conflicts.length > 0" class="conflict-list">
+            <li v-for="(c, idx) in generateError.conflicts" :key="`${c.allergen}-${c.source}-${idx}`">
+              <strong>「{{ c.allergen }}」</strong>
+              <span v-if="c.source">（命中来源：{{ c.source }}）</span>
+            </li>
+          </ul>
           <div class="fallback-actions">
             <el-button v-if="!lastCreatedPlanId" size="small" :disabled="!canSubmit" @click="onGenerate()">
               重试生成
+            </el-button>
+            <el-button
+              v-if="generateError.conflicts && generateError.conflicts.length > 0"
+              size="small"
+              @click="goPreferences"
+            >
+              调整个人偏好
             </el-button>
             <el-button size="small" type="primary" @click="goInventory">
               查看食材库存
@@ -575,6 +606,18 @@ function goCreatedPlan(): void {
 .section-alert {
   margin-top: 12px;
   margin-bottom: 12px;
+}
+.section-alert :deep(.el-alert__content) {
+  min-width: 0;
+  flex: 1;
+}
+.conflict-list {
+  margin: 6px 0 8px;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .muted {
   color: var(--pp-muted);

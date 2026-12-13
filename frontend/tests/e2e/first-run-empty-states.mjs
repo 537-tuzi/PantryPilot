@@ -218,12 +218,21 @@ async function main() {
     // 数量与单位同屏
     record('数量与单位同时展示', afterAdd.includes('2盒'), '2 + 盒')
 
-    // 筛选：空态里加了条目后，分类筛选依然为空（BUG-010 的现场复现）
-    record(
-      '分类筛选对前端自建条目仍为空（BUG-010 现场，预期未修）',
-      !afterAdd.includes('乳制品'),
-      '这是已知的服务端缺陷，前端已加诚实提示',
-    )
+    // 筛选：自定义名称未收录在标准食材库，真实带分类参数筛选仍为空且页面给出诚实提示（BUG-010 已支持按标准名称自动关联）
+    const cats = await api('GET', '/inventory/categories', token)
+    if (cats.status === 200 && Array.isArray(cats.body) && cats.body.length > 0) {
+      await goto('/inventory?category=' + encodeURIComponent(cats.body[0]))
+      await sleep(500)
+      const filteredText = await pageText()
+      record(
+        '按分类筛选未收录食材库的自定义名称，页面给出诚实提示并显示空态',
+        filteredText.includes('已关联食材库') && filteredText.includes('没有符合筛选条件的食材'),
+        'category=' + cats.body[0],
+      )
+      await goto('/inventory')
+    } else {
+      notes.push('食材库尚无分类，跳过分类筛选验证')
+    }
 
     // 耗尽
     const consumed = await js(
@@ -262,7 +271,7 @@ async function main() {
   }
   notes.push(cleaned ? '已清理本次走查创建的条目' : '注意：本次走查条目自动清理未完成')
   console.log(
-    '\n注意：库存删除是**软归档**、采购删除是**软删除**，且**没有硬删除路径** —— ' +
+    '\n注意：库存删除是**软归档**（采购支持 ?hard=true 硬删除，但本脚本未建采购项） —— ' +
       '所以这次走查在库里留下的是「已归档」条目与一个一次性账号。彻底还原用：\n' +
       "  docker exec pantrypilot-db psql -U pantry -d pantrypilot -c \"\n" +
       "    DELETE FROM inventory_transactions WHERE inventory_item_id IN (\n" +

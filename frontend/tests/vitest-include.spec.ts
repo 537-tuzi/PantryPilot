@@ -16,7 +16,8 @@ import { expect, it } from 'vitest'
 //    node:fs/node:path/process 在 typecheck 下会报 TS2307/TS2591。
 // 3. 本说明用 // 注释：glob 里的 "**/" 序列会提前闭合块注释。
 const configSources = import.meta.glob('../vite.config.ts', {
-  as: 'raw',
+  query: '?raw',
+  import: 'default',
   eager: true,
 }) as Record<string, string>
 

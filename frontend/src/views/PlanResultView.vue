@@ -61,10 +61,9 @@ const detailState = useAsyncState<MealPlanDetail>(() => mealPlansApi.getDetail(p
 const plan = computed(() => detailState.data.value)
 
 // ── 用户偏好（过敏原 / 忌口）────────────────────────────────────────────
-// 服务端**没有**做「禁忌冲突 → 拒绝」的业务规则校验（台账 BUG-004）：
-// 模型返回含过敏原的菜品时，服务端照常建草稿、照常确认扣减。
-// 这里读用户偏好做前端兜底扫描，把冲突摆到确认按钮之前，
-// 让「用户确认」变成*知情的*确认。
+// 后端已在 PR #84 接入精确匹配硬拦截（BUG-004 闭环）：命中过敏原/忌口直接 400 拒绝建草稿；
+// 这里保留前端子串扫描与「我已核对成分」确认作为第二道防线（兜底「花生」对「花生酱」
+// 「花生拌黄瓜」等派生词/子串），让任何进入详情页的确认扣减都是知情确认。
 const prefs = ref<UserPreferences | null>(null)
 const prefsUnavailable = ref(false)
 const constraintAcknowledged = ref(false)

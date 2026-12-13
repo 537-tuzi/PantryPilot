@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 
-import { mapAiErrorMessage, mapErrorMessage } from '@/utils/errorMap'
+import { extractAiConflicts, mapAiErrorMessage, mapErrorMessage } from '@/utils/errorMap'
 
 /**
  * 错误码契约测试：后端会抛的**每一个**错误码都必须有中文映射。
@@ -14,7 +14,8 @@ import { mapAiErrorMessage, mapErrorMessage } from '@/utils/errorMap'
  * node:fs 在 vue-tsc --noEmit 下会报 TS2307。
  */
 const backendSources = import.meta.glob('../../backend/app/core/errors.py', {
-  as: 'raw',
+  query: '?raw',
+  import: 'default',
   eager: true,
 }) as Record<string, string>
 
@@ -59,4 +60,83 @@ it('超时与网关不可用错误在通用页与 AI 页均映射为可读中文
   expect(mapAiErrorMessage({ code: 'GATEWAY_TIMEOUT', message: '', status: 504 })).toContain('AI 响应较慢')
   expect(mapAiErrorMessage({ code: 'SERVICE_UNAVAILABLE', message: '', status: 502 })).toContain('AI 服务暂时不可用')
   expect(mapAiErrorMessage({ code: 'HTTP_ERROR', message: '', status: 503 })).toContain('AI 服务暂时不可用')
+})
+
+it('extractAiConflicts 与 mapAiErrorMessage：400 + details.conflicts 精确识别与防御性降级', () => {
+  const conflicts = extractAiConflicts({
+    conflicts: [
+      { allergen: '花生', source: '用料：花生（宫保鸡丁）' },
+      { allergen: '花生', source: '用料：花生（宫保鸡丁）' },
+      { allergen: '香菜', source: '菜谱：香菜拌牛肉' },
+      { allergen: '芝麻' },
+      { allergen: '大豆', source: 123 },
+      { allergen: 123, source: '菜谱：测试' },
+      { allergen: { bad: true }, source: '菜谱：测试' },
+      null,
+      [],
+      { allergen: '   ', source: '无效空名' },
+      { source: '缺少 allergen' },
+    ],
+  })
+  expect(conflicts).toEqual([
+    { allergen: '花生', source: '用料：花生（宫保鸡丁）' },
+    { allergen: '香菜', source: '菜谱：香菜拌牛肉' },
+    { allergen: '芝麻', source: '' },
+    { allergen: '大豆', source: '' },
+  ])
+
+  // 畸形与空值容错
+  expect(extractAiConflicts(undefined)).toEqual([])
+  expect(extractAiConflicts(null)).toEqual([])
+  expect(extractAiConflicts(['not-object'])).toEqual([])
+  expect(extractAiConflicts({ conflicts: 'not-array' })).toEqual([])
+  expect(extractAiConflicts({ conflicts: [] })).toEqual([])
+
+  // 400 + 有效 conflicts → 过敏原拦截中文提示
+  expect(
+    mapAiErrorMessage({
+      code: 'VALIDATION_ERROR',
+      message: 'Allergen conflict',
+      status: 400,
+      details: { conflicts: [{ allergen: '花生', source: '用料：花生' }] },
+    }),
+  ).toContain('过敏原或忌口')
+
+  // 空 conflicts / 畸形 details / 即使 message 带过敏原字样也不按文本分支 → 普通输入提示
+  for (const details of [undefined, { conflicts: [] }, { conflicts: [{ allergen: '' }] }, { conflicts: 'bad' }]) {
+    expect(
+      mapAiErrorMessage({
+        code: 'VALIDATION_ERROR',
+        message: '命中过敏原',
+        status: 400,
+        details: details as Record<string, unknown> | undefined,
+      }),
+    ).toBe('输入内容不符合要求，请调整后重试')
+  }
+
+  // 非 400 错误（含 502 / 409 / 矛盾 500+VALIDATION_ERROR）即使带 details.conflicts 也不误判为过敏原拦截
+  expect(
+    mapAiErrorMessage({
+      code: 'AI_PROVIDER_ERROR',
+      message: 'down',
+      status: 502,
+      details: { conflicts: [{ allergen: '花生', source: '菜谱：花生' }] },
+    }),
+  ).toContain('AI 服务暂时不可用')
+  expect(
+    mapAiErrorMessage({
+      code: 'STATE_CONFLICT',
+      message: 'confirmed',
+      status: 409,
+      details: { conflicts: [{ allergen: '花生', source: '菜谱：花生' }] },
+    }),
+  ).not.toContain('过敏原或忌口')
+  expect(
+    mapAiErrorMessage({
+      code: 'VALIDATION_ERROR',
+      message: 'server boom',
+      status: 500,
+      details: { conflicts: [{ allergen: '花生', source: '菜谱：花生' }] },
+    }),
+  ).not.toContain('过敏原或忌口')
 })
