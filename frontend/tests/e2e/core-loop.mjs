@@ -162,8 +162,14 @@ async function main() {
   const cleanup = async () => {
     const shopList = await listAllShopping()
     for (const it of shopList) {
-      if (it.display_name === shopName && it.status !== 'cancelled') {
-        await fetch(API + '/shopping-items/' + encodeURIComponent(it.id), {
+      if (it.display_name === shopName) {
+        if (it.status !== 'cancelled') {
+          await fetch(API + '/shopping-items/' + encodeURIComponent(it.id), {
+            method: 'DELETE',
+            headers: { Authorization: 'Bearer ' + token },
+          })
+        }
+        await fetch(API + '/shopping-items/' + encodeURIComponent(it.id) + '?hard=true', {
           method: 'DELETE',
           headers: { Authorization: 'Bearer ' + token },
         })

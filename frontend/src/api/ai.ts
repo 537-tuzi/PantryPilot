@@ -36,14 +36,9 @@ export async function createIngredientDrafts(text: string): Promise<AiIngredient
 /**
  * 生成膳食计划草稿。
  *
- * ⚠️ 关于 `idempotencyKey`：**服务端目前不读这个头**。
- * 全仓只有 `POST /meal-plans/{id}/confirm` 兑现 `Idempotency-Key`
- * （`backend/app/api/v1/endpoints/meal_plans.py:45`），
- * `POST /ai/meal-plans`（`backend/app/api/v1/endpoints/ai.py`）没有 Header 参数、没有幂等存储。
- *
- * 所以这个头**不提供任何去重保证**。这里仍然把它发出去，是为了服务端将来补上幂等时
- * 客户端无需改动；但**调用方不得依赖它防重复** —— 一次超时的请求可能已经建了草稿，
- * 重试会再建一份（重复的只是草稿，不会重复扣库存）。
+ * `idempotencyKey`（UUID）：PR #84 起后端已在 `POST /ai/meal-plans` 兑现 `Idempotency-Key`
+ * （校验 UUID 格式 + PostgreSQL 事务级互斥锁 + 持久化去重；详情接口会剥离内部存储字段）。
+ * 同一 Key 重复提交会直接返回原草稿，不重复调用模型；若原计划已确认则返回 409 `STATE_CONFLICT`。
  */
 export async function createMealPlanDraft(
   payload: MealPlanDraftRequest,

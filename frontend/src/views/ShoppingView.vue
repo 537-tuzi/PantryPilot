@@ -125,7 +125,7 @@ async function onCancel(item: ShoppingItem): Promise<void> {
   try {
     const ok = await useConfirm({
       title: '取消采购条目',
-      message: `将「${item.display_name}（${formatQuantityDisplay(item.quantity, item.unit)}）」标记为已取消后无法恢复，条目仍会保留在「已取消」记录中。确认取消？`,
+      message: `将「${item.display_name}（${formatQuantityDisplay(item.quantity, item.unit)}）」标记为已取消后无法恢复，条目会保留在「已取消」记录中，后续可在该记录中永久删除。确认取消？`,
       type: 'warning',
     })
     if (!ok || unmounted) {
@@ -147,6 +147,41 @@ async function onCancel(item: ShoppingItem): Promise<void> {
       removeFromFilteredPage(item.id)
     }
     ElMessage.success('已取消')
+  } catch (e) {
+    if (!unmounted) {
+      handleMutationError(e as NormalizedError, item.id)
+    }
+  } finally {
+    pendingIds.value.delete(item.id)
+  }
+}
+
+async function onPermanentDelete(item: ShoppingItem): Promise<void> {
+  if (item.status !== 'cancelled' || pendingIds.value.has(item.id)) {
+    return
+  }
+  pendingIds.value.add(item.id)
+  const filterAtStart = statusFilter.value
+  try {
+    const ok = await useConfirm({
+      title: '永久删除采购条目',
+      message: `确认永久删除已取消条目「${item.display_name}（${formatQuantityDisplay(item.quantity, item.unit)}）」？删除后记录将彻底移除且不可找回。`,
+      type: 'warning',
+      confirmText: '永久删除',
+    })
+    if (!ok || unmounted) {
+      return
+    }
+    await shoppingApi.remove(item.id, { hard: true })
+    if (unmounted) {
+      return
+    }
+    if (statusFilter.value !== filterAtStart) {
+      void refreshAndClampPage()
+    } else {
+      removeFromFilteredPage(item.id)
+    }
+    ElMessage.success('已永久删除')
   } catch (e) {
     if (!unmounted) {
       handleMutationError(e as NormalizedError, item.id)
@@ -207,6 +242,7 @@ function onRetry(): void {
           :pending="pendingIds.has(item.id)"
           @mark-purchased="onMarkPurchased"
           @cancel="onCancel"
+          @permanent-delete="onPermanentDelete"
         />
       </div>
       <el-pagination

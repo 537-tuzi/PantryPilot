@@ -74,7 +74,7 @@ describe('ShoppingItemRow & ShoppingView 状态机与软删除契约', () => {
     expect(shopApi.updateStatus).toHaveBeenCalledTimes(1)
   })
 
-  it('cancelled 条目禁用复选框、提供只读无障碍标签且不渲染恢复/取消/删除按钮', () => {
+  it('cancelled 条目禁用复选框、提供只读无障碍标签并渲染永久删除按钮', async () => {
     const cancelledItem = makeItem({ id: 's-c', status: 'cancelled' })
     const row = mount(ShoppingItemRow, { props: { item: cancelledItem } })
 
@@ -87,13 +87,20 @@ describe('ShoppingItemRow & ShoppingView 状态机与软删除契约', () => {
     const btnTexts = row.findAll('button').map((b) => b.text().trim())
     expect(btnTexts).not.toContain('恢复')
     expect(btnTexts).not.toContain('取消')
-    expect(btnTexts).not.toContain('删除')
-    expect(row.find('.shop-actions').classes()).toContain('shop-actions--empty')
+    expect(btnTexts).toContain('永久删除')
+    expect(row.find('.shop-actions--empty').exists()).toBe(false)
 
     // 即使通过子组件直接发射 change(true) 或 change(false)，disabled 守卫仍阻止发出 mark-purchased
     row.findComponent({ name: 'ElCheckbox' }).vm.$emit('change', true)
     row.findComponent({ name: 'ElCheckbox' }).vm.$emit('change', false)
     expect(row.emitted('mark-purchased')).toBeUndefined()
+
+    const delBtn = row.findAll('button').find((b) => b.text().trim() === '永久删除')!
+    await delBtn.trigger('click')
+    expect(row.emitted('permanent-delete')).toEqual([[cancelledItem]])
+
+    await row.setProps({ pending: true })
+    expect(delBtn.attributes('disabled')).toBeDefined()
   })
 
   it('pending 与 purchased 均允许二次确认后软取消，取消弹窗时零请求并恢复可用', async () => {
@@ -403,5 +410,176 @@ describe('ShoppingItemRow & ShoppingView 状态机与软删除契约', () => {
     await flushPromises()
     expect(ElMessage.info).toHaveBeenCalledWith('条目不存在，可能已被删除')
     expect(w.text()).not.toContain('待购萝卜')
+  })
+
+  it('BUG-007 cancelled 条目二次确认后永久删除（?hard=true），取消弹窗零请求，尾页清空自动回退', async () => {
+    const cAll = makeItem({ id: 'c-all', display_name: '番茄酱', quantity: '500.000', unit: 'g', status: 'cancelled' })
+    const cP1 = Array.from({ length: 20 }, (_, i) =>
+      makeItem({ id: `c1-${i}`, display_name: `已取消-${i}`, status: 'cancelled' }),
+    )
+    const cP2Last = makeItem({ id: 'c2-last', display_name: '尾页已取消牛奶', quantity: '2.000', unit: '盒', status: 'cancelled' })
+
+    vi.mocked(shopApi.list)
+      // 1) 全部页含 1 条已取消
+      .mockResolvedValueOnce({ items: [cAll], total: 1, page: 1, page_size: 20 })
+      // 2) 全部页硬删后刷新为空
+      .mockResolvedValueOnce({ items: [], total: 0, page: 1, page_size: 20 })
+      // 3) 切到已取消第 1 页
+      .mockResolvedValueOnce({ items: cP1, total: 21, page: 1, page_size: 20 })
+      // 4) 切到已取消第 2 页
+      .mockResolvedValueOnce({ items: [cP2Last], total: 21, page: 2, page_size: 20 })
+      // 5) 第 2 页硬删后自动回退第 1 页
+      .mockResolvedValueOnce({ items: cP1, total: 20, page: 1, page_size: 20 })
+    vi.mocked(shopApi.remove).mockResolvedValue(undefined)
+
+    const w = mount(ShoppingView)
+    await flushPromises()
+
+    // 1) 弹窗点取消：零请求、按钮恢复可用
+    vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel')
+    const delBtn = w.findAll('button').find((b) => b.text().trim() === '永久删除')!
+    await delBtn.trigger('click')
+    await flushPromises()
+    expect(vi.mocked(ElMessageBox.confirm)).toHaveBeenCalledWith(
+      expect.stringContaining('番茄酱（500g）'),
+      '永久删除采购条目',
+      expect.objectContaining({ type: 'warning', confirmButtonText: '永久删除' }),
+    )
+    expect(shopApi.remove).not.toHaveBeenCalled()
+    expect(delBtn.attributes('disabled')).toBeUndefined()
+
+    // 2) 全部页签确认永久删除：带 { hard: true }，立即移除并提示成功
+    await delBtn.trigger('click')
+    await flushPromises()
+    expect(shopApi.remove).toHaveBeenCalledWith('c-all', { hard: true })
+    expect(ElMessage.success).toHaveBeenCalledWith('已永久删除')
+    expect(w.text()).not.toContain('番茄酱')
+
+    // 3) 已取消页签第 2 页删光最后一项，自动回退第 1 页
+    await w.find('input[value="cancelled"]').setValue(true)
+    await flushPromises()
+    w.findComponent(ElPagination).vm.$emit('update:current-page', 2)
+    await flushPromises()
+    expect(w.text()).toContain('尾页已取消牛奶')
+
+    await w.findAll('button').find((b) => b.text().trim() === '永久删除')!.trigger('click')
+    await flushPromises()
+    expect(shopApi.remove).toHaveBeenCalledWith('c2-last', { hard: true })
+    expect(shopApi.list).toHaveBeenLastCalledWith({ page: 1, page_size: 20, status: 'cancelled' })
+    expect(w.text()).toContain('已取消-0')
+  })
+
+  it('BUG-007 永久删除并发锁、在途切页签隔离、卸载丢弃及 409/404/401 错误自愈', async () => {
+    const c1 = makeItem({ id: 'c-1', display_name: '已取消菜油', status: 'cancelled' })
+    const c2 = makeItem({ id: 'c-2', display_name: '已取消鸡蛋', status: 'cancelled' })
+    const pendingOther = makeItem({ id: 'p-1', display_name: '待购酱油', status: 'pending' })
+    let resolveConfirm!: (v: string) => void
+    let resolveRemove!: () => void
+
+    vi.mocked(shopApi.list)
+      // 1) 初次全部页
+      .mockResolvedValueOnce({ items: [c1, c2], total: 2, page: 1, page_size: 20 })
+      // 2) 切到待购
+      .mockResolvedValueOnce({ items: [pendingOther], total: 1, page: 1, page_size: 20 })
+      // 3) 切页期间硬删完成后刷新待购列表
+      .mockResolvedValueOnce({ items: [pendingOther], total: 1, page: 1, page_size: 20 })
+      // 4) 切回全部页测 409
+      .mockResolvedValueOnce({ items: [c2], total: 1, page: 1, page_size: 20 })
+      // 5) 409 刷新同步为 pending
+      .mockResolvedValueOnce({ items: [{ ...c2, status: 'pending' }], total: 1, page: 1, page_size: 20 })
+      // 6) 切到已取消页测 401 与 404
+      .mockResolvedValueOnce({ items: [c2], total: 1, page: 1, page_size: 20 })
+      // 7) 404 移出后刷新
+      .mockResolvedValueOnce({ items: [], total: 0, page: 1, page_size: 20 })
+
+    const w = mount(ShoppingView)
+    await flushPromises()
+
+    // 1) 确认弹窗在途禁止二次弹框；若期间切页到 pending，确认后只刷新当前页，不误删 pending 项
+    vi.mocked(ElMessageBox.confirm).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveConfirm = resolve
+        }) as unknown as ReturnType<typeof ElMessageBox.confirm>,
+    )
+    vi.mocked(shopApi.remove).mockResolvedValueOnce(undefined)
+
+    const delBtn = w.findAll('button').find((b) => b.text().trim() === '永久删除')!
+    await delBtn.trigger('click')
+    expect(delBtn.attributes('disabled')).toBeDefined()
+    w.findComponent(ShoppingItemRow).vm.$emit('permanent-delete', c1)
+    await flushPromises()
+    expect(ElMessageBox.confirm).toHaveBeenCalledTimes(1)
+
+    await w.find('input[value="pending"]').setValue(true)
+    await flushPromises()
+    expect(w.text()).toContain('待购酱油')
+
+    resolveConfirm('confirm')
+    await flushPromises()
+    expect(shopApi.remove).toHaveBeenCalledWith('c-1', { hard: true })
+    expect(shopApi.list).toHaveBeenLastCalledWith({ page: 1, page_size: 20, status: 'pending' })
+    expect(w.text()).toContain('待购酱油')
+
+    // 2) 切回全部页测 409 刷新同步，随后切已取消页测 401 与 404
+    await w.find('input[value="all"]').setValue(true)
+    await flushPromises()
+
+    vi.mocked(ElMessage.error).mockClear()
+    vi.mocked(shopApi.remove).mockRejectedValueOnce({
+      code: 'STATE_CONFLICT',
+      message: 'Only cancelled shopping items can be permanently deleted',
+      requestId: 'r-409',
+      status: 409,
+    })
+    await w.findAll('button').find((b) => b.text().trim() === '永久删除')!.trigger('click')
+    await flushPromises()
+    expect(ElMessage.error).toHaveBeenCalledWith('数据已被其他操作修改，请核对最新值后重试')
+    expect(w.findAll('button').filter((b) => b.text().trim() === '永久删除')).toHaveLength(0)
+
+    await w.find('input[value="cancelled"]').setValue(true)
+    await flushPromises()
+
+    vi.mocked(ElMessage.error).mockClear()
+    vi.mocked(shopApi.remove).mockRejectedValueOnce({
+      code: 'UNAUTHENTICATED',
+      message: 'unauth',
+      requestId: 'r-401',
+      status: 401,
+    })
+    await w.findAll('button').find((b) => b.text().trim() === '永久删除')!.trigger('click')
+    await flushPromises()
+    expect(ElMessage.error).not.toHaveBeenCalled()
+
+    vi.mocked(shopApi.remove).mockRejectedValueOnce({
+      code: 'RESOURCE_NOT_FOUND',
+      message: 'not found',
+      requestId: 'r-404',
+      status: 404,
+    })
+    await w.findAll('button').find((b) => b.text().trim() === '永久删除')!.trigger('click')
+    await flushPromises()
+    expect(ElMessage.info).toHaveBeenCalledWith('条目不存在，可能已被删除')
+    expect(w.text()).not.toContain('已取消鸡蛋')
+    w.unmount()
+
+    // 3) 卸载后丢弃迟到成功提示
+    vi.mocked(ElMessage.success).mockClear()
+    vi.mocked(shopApi.list).mockResolvedValueOnce({ items: [c1], total: 1, page: 1, page_size: 20 })
+    vi.mocked(shopApi.remove).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRemove = resolve
+        }),
+    )
+    const w2 = mount(ShoppingView)
+    await flushPromises()
+    const clickP = w2.findAll('button').find((b) => b.text().trim() === '永久删除')!.trigger('click')
+    await flushPromises()
+    w2.unmount()
+    resolveRemove()
+    await clickP
+    await flushPromises()
+    expect(ElMessage.success).not.toHaveBeenCalled()
   })
 })

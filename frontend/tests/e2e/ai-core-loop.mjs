@@ -67,6 +67,15 @@ async function goto(path) {
   await sleep(1500)
 }
 
+async function waitFor(fn, timeout = 6000) {
+  const deadline = Date.now() + timeout
+  while (Date.now() < deadline) {
+    if (await fn()) return true
+    await sleep(250)
+  }
+  return false
+}
+
 async function api(method, path, token, body, extraHeaders) {
   const res = await fetch(API + path, {
     method,
@@ -212,6 +221,21 @@ async function main() {
     JSON.stringify((before.body.items ?? []).map((i) => [i.id, i.quantity])) ===
     JSON.stringify((afterPlan.body.items ?? []).map((i) => [i.id, i.quantity]))
   record('生成计划后库存数量一个都没变（AI 不写库存）', sameStock)
+
+  // ── 2b. 生成幂等（BUG-005 闭环）：同 Idempotency-Key 重放同一份草稿 ──
+  const draftIdemKey = uuidv4()
+  const idemPayload = { plan_date: '2026-12-06', meals: 2, servings: 2 }
+  const idem1 = await api('POST', '/ai/meal-plans', token, idemPayload, {
+    'Idempotency-Key': draftIdemKey,
+  })
+  const idem2 = await api('POST', '/ai/meal-plans', token, idemPayload, {
+    'Idempotency-Key': draftIdemKey,
+  })
+  record(
+    '同 Idempotency-Key 重复生成膳食计划返回同一草稿（BUG-005）',
+    idem1.status === 201 && idem2.status === 201 && Boolean(idem1.body?.id) && idem1.body?.id === idem2.body?.id,
+    `status=${idem1.status}/${idem2.status}, id=${idem1.body?.id}/${idem2.body?.id}`,
+  )
 
   // ── 3. 计划详情：用料绑到真实库存批次 ────────────────────────────────
   const detail = await api('GET', `/meal-plans/${planId}`, token)
@@ -369,9 +393,7 @@ async function main() {
       record('未确认计划生成成功（用于校验待确认态）', false, 'HTTP ' + plan2.status)
     }
 
-    // ── 8. 过敏原兜底（BUG-004 的前端部分）────────────────────────────
-    // 服务端**没有**做「禁忌冲突 → 拒绝」的业务规则校验：用户把「花生」设为过敏原后，
-    // 含「花生」的菜品照样建草稿、照样确认扣减。前端这一层负责把冲突摆到确认按钮之前。
+    // ── 8. 过敏原双保险：服务端硬拦截（BUG-004 闭环）+ 前端二道防线 ─────
     const prefsBody = {
       dietary_preferences: [],
       allergens: ['花生'],
@@ -381,45 +403,114 @@ async function main() {
       default_cooking_minutes: 30,
     }
     await api('PUT', '/users/me/preferences', token, prefsBody)
-    const plan3 = await api('POST', '/ai/meal-plans', token, {
-      plan_date: '2026-12-08',
-      meals: 2,
-      servings: 2,
-      note: '#违禁',
-    })
-    record('服务端仍然接受含过敏原的计划（缺陷复现，非前端行为）', plan3.status === 201, 'HTTP ' + plan3.status)
-    if (plan3.status === 201) {
-      await goto('/plans/' + plan3.body.id)
-      const conflictText = await js('return document.body.innerText')
+    try {
+      // 8a. 服务端精确硬拦截（400 VALIDATION_ERROR + details.conflicts）
+      const blockedPlan = await api('POST', '/ai/meal-plans', token, {
+        plan_date: '2026-12-08',
+        meals: 2,
+        servings: 2,
+        note: '#违禁',
+      })
+      const blockedConflicts = Array.isArray(blockedPlan.body?.details?.conflicts)
+        ? blockedPlan.body.details.conflicts
+        : []
       record(
-        '页面把过敏原冲突摆到确认按钮之前',
-        conflictText.includes('过敏原') && conflictText.includes('花生'),
-        conflictText.slice(0, 60).replace(/\n/g, ' '),
+        '服务端拦截含精确过敏原的膳食计划并返回 400 VALIDATION_ERROR',
+        blockedPlan.status === 400 && blockedPlan.body?.code === 'VALIDATION_ERROR',
+        'HTTP ' + blockedPlan.status + ' ' + (blockedPlan.body?.code ?? ''),
       )
-      record('提醒文案不替用户断言成分', conflictText.includes('不能替你判断真实成分'))
-      const confirmDisabled = await js(
-        `const b=[...document.querySelectorAll('button')].find(x=>x.textContent.includes('扣减库存'));
+      record(
+        '400 响应 details.conflicts 包含命中过敏原「花生」',
+        blockedConflicts.some((c) => c?.allergen === '花生'),
+        JSON.stringify(blockedConflicts),
+      )
+
+      // 8a-UI. 浏览器端膳食规划页遇到 400 conflicts 时展示具体冲突而不笼统报“输入不符合要求”
+      await goto('/planner')
+      const readyToGenerate = await waitFor(
+        () =>
+          js(
+            `const b=[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='生成膳食计划');
+             return Boolean(b && !b.disabled);`,
+          ),
+        5000,
+      )
+      const boxed = readyToGenerate ? await setBox('#违禁') : false
+      const clickedGenerate =
+        readyToGenerate && boxed
+          ? await js(
+              `const b=[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='生成膳食计划' && !x.disabled);
+               if(!b) return false; b.click(); return true;`,
+            )
+          : false
+      const alertRendered = clickedGenerate
+        ? await waitFor(
+            () => js(`return Boolean(document.querySelector('.planner-card .el-alert--error'));`),
+            8000,
+          )
+        : false
+      const alertText = alertRendered
+        ? await js(`return document.querySelector('.planner-card .el-alert--error')?.innerText ?? '';`)
+        : ''
+      record(
+        '膳食规划页展示服务端过敏原拦截提示与冲突项（不吞为普通输入错误）',
+        Boolean(alertRendered) &&
+          alertText.includes('命中了您的过敏原或忌口') &&
+          alertText.includes('花生') &&
+          alertText.includes('命中来源：') &&
+          alertText.includes('调整个人偏好') &&
+          !alertText.includes('输入内容不符合要求'),
+        alertRendered
+          ? alertText.slice(0, 120).replace(/\n/g, ' ')
+          : `ready=${readyToGenerate}, clicked=${clickedGenerate}, no .el-alert--error`,
+      )
+
+      // 8b. 前端第二道防线（衍生词「花生拌黄瓜 / 花生酱」子串兜底）
+      const derivedPlan = await api('POST', '/ai/meal-plans', token, {
+        plan_date: '2026-12-08',
+        meals: 2,
+        servings: 2,
+        note: '#衍生过敏',
+      })
+      record(
+        '服务端对衍生词精确匹配放行建草稿（交由前端第二道防线提示核对）',
+        derivedPlan.status === 201,
+        'HTTP ' + derivedPlan.status,
+      )
+      if (derivedPlan.status === 201) {
+        await goto('/plans/' + derivedPlan.body.id)
+        const conflictText = await js('return document.body.innerText')
+        record(
+          '页面把过敏原冲突摆到确认按钮之前',
+          conflictText.includes('过敏原') && conflictText.includes('花生'),
+          conflictText.slice(0, 60).replace(/\n/g, ' '),
+        )
+        record('提醒文案不替用户断言成分', conflictText.includes('不能替你判断真实成分'))
+        const confirmDisabled = await js(
+          `const b=[...document.querySelectorAll('button')].find(x=>x.textContent.includes('扣减库存'));
          return b ? b.disabled : null;`,
-      )
-      record('未勾选「已核对成分」时确认按钮不可点', confirmDisabled === true, 'disabled=' + confirmDisabled)
-      const ack = await js(
-        `const c=document.querySelector('.el-checkbox input');
+        )
+        record('未勾选「已核对成分」时确认按钮不可点', confirmDisabled === true, 'disabled=' + confirmDisabled)
+        const ack = await js(
+          `const c=document.querySelector('.el-checkbox input');
          if(!c) return false;
          c.click(); return true;`,
-      )
-      record('存在「我已核对成分」勾选项', ack === true)
-      await sleep(700)
-      const afterAck = await js(
-        `const b=[...document.querySelectorAll('button')].find(x=>x.textContent.includes('扣减库存'));
+        )
+        record('存在「我已核对成分」勾选项', ack === true)
+        await sleep(700)
+        const afterAck = await js(
+          `const b=[...document.querySelectorAll('button')].find(x=>x.textContent.includes('扣减库存'));
          return b ? b.disabled : null;`,
-      )
-      record('勾选后确认按钮恢复可点', afterAck === false, 'disabled=' + afterAck)
+        )
+        record('勾选后确认按钮恢复可点', afterAck === false, 'disabled=' + afterAck)
+      }
+    } finally {
+      // 无论断言成功与否都复原偏好，避免污染后续运行
+      await api('PUT', '/users/me/preferences', token, {
+        ...prefsBody,
+        allergens: [],
+      }).catch(() => {})
     }
-    // 复原偏好，避免影响后续运行
-    await api('PUT', '/users/me/preferences', token, {
-      ...prefsBody,
-      allergens: [],
-    })
   } catch (e) {
     record('浏览器环节可运行（需 geckodriver 在 :4444）', false, e.message)
   }

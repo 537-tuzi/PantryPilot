@@ -447,31 +447,30 @@ async function main() {
   await shot('15-logged-out')
 
   // ── 清理：删掉自己创建的采购项与食材 ──────────────────────────────────
-  // ⚠️ 两个删除语义都不一样，**都留痕**：
-  //   - 库存 DELETE 是**软归档**（archived_at）→ 默认列表看不见，但「显示已删除」能翻出来；
-  //   - 采购 DELETE 是**软删除**（status='cancelled'），而且**已取消再删是 no-op**
-  //     → 一旦取消就**再也删不掉**，而采购列表默认显示全部 → 会留在演示画面上。
-  // 所以这里额外打印清理 SQL，让录制前能彻底还原演示账号。
+  //   - 采购 DELETE 先软删除为 status='cancelled'，再用 ?hard=true 永久删除（BUG-007 已闭环）；
+  //   - 库存 DELETE 仍是软归档（archived_at）→ 默认列表看不见，但「显示已删除」能翻出来。
   const cleanup = async () => {
     const shops = await apiGet('/shopping-items?page=1&page_size=100', token)
     for (const it of shops.items || []) {
       if (it.display_name === SHOPPING_NAME) {
-        await api('DELETE', '/shopping-items/' + it.id, token)
+        if (it.status !== 'cancelled') {
+          await api('DELETE', '/shopping-items/' + encodeURIComponent(it.id), token)
+        }
+        await api('DELETE', '/shopping-items/' + encodeURIComponent(it.id) + '?hard=true', token)
       }
     }
     const inv = await apiGet('/inventory?page=1&page_size=100', token)
     for (const it of inv.items || []) {
       if (it.display_name === ITEM_NAME) {
-        await api('DELETE', '/inventory/' + it.id, token)
+        await api('DELETE', '/inventory/' + encodeURIComponent(it.id), token)
       }
     }
   }
   await cleanup()
-  console.log('\n已清理本次抓帧创建的食材与采购项（库存→软归档、采购→已取消，均留痕）')
+  console.log('\n已清理本次抓帧创建的采购项（硬删除）与食材（软归档）')
   console.log(
-    '若要彻底还原演示账号（采购行删不掉、归档食材会被「显示已删除」翻出来），执行：\n' +
+    '若要彻底清掉演示账号下被软归档的历史食材（「显示已删除」中不再出现），可执行：\n' +
       "  docker exec pantrypilot-db psql -U pantry -d pantrypilot -c \"\n" +
-      "    DELETE FROM shopping_items WHERE display_name = '演示抓帧采购';\n" +
       "    DELETE FROM inventory_transactions WHERE inventory_item_id IN (\n" +
       "      SELECT id FROM inventory_items WHERE display_name = '演示抓帧食材');\n" +
       "    DELETE FROM inventory_items WHERE display_name = '演示抓帧食材';\"",

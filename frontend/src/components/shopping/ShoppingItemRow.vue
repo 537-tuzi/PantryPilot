@@ -9,6 +9,7 @@ const props = withDefaults(defineProps<{ item: ShoppingItem; pending?: boolean }
 const emit = defineEmits<{
   'mark-purchased': [item: ShoppingItem]
   cancel: [item: ShoppingItem]
+  'permanent-delete': [item: ShoppingItem]
 }>()
 
 const router = inject(routerKey, undefined)
@@ -69,7 +70,7 @@ function goSourcePlan(): void {
     </span>
     <span class="shop-qty"><QuantityText :quantity="item.quantity" :unit="item.unit" /></span>
     <span class="shop-status" :class="`shop-status--${item.status}`">{{ STATUS_TEXT[item.status] }}</span>
-    <span class="shop-actions" :class="{ 'shop-actions--empty': item.status === 'cancelled' }">
+    <span class="shop-actions">
       <el-button
         v-if="item.status !== 'cancelled'"
         size="small"
@@ -79,6 +80,16 @@ function goSourcePlan(): void {
         @click="emit('cancel', item)"
       >
         取消
+      </el-button>
+      <el-button
+        v-else
+        size="small"
+        type="danger"
+        plain
+        :disabled="pending"
+        @click="emit('permanent-delete', item)"
+      >
+        永久删除
       </el-button>
     </span>
   </div>
@@ -157,7 +168,9 @@ function goSourcePlan(): void {
 .shop-actions {
   display: flex;
   gap: 6px;
-  min-width: 56px;
+  min-width: 76px;
+  flex-shrink: 0;
+  white-space: nowrap;
   justify-content: flex-end;
 }
 @media (max-width: 960px) {
@@ -176,9 +189,6 @@ function goSourcePlan(): void {
   .shop-actions {
     grid-column: 1 / -1;
     justify-content: flex-start;
-  }
-  .shop-actions--empty {
-    display: none;
   }
 }
 </style>

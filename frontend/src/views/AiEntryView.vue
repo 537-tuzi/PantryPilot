@@ -15,7 +15,8 @@ import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useAiSettingsStore } from '@/stores/aiSettings'
 import type { AiIngredientDraft } from '@/types/api'
 import { compareDecimal, isValidDecimal } from '@/utils/decimal'
-import { mapAiErrorMessage, mapErrorMessage } from '@/utils/errorMap'
+import { extractAiConflicts, isAiValidationError, mapAiErrorMessage, mapErrorMessage } from '@/utils/errorMap'
+import type { AiAllergenConflictItem } from '@/utils/errorMap'
 
 const EXAMPLES = [
   '今天买了 2 盒牛奶放冷藏，3 天后到期，还有 500g 番茄放常温',
@@ -30,7 +31,11 @@ const aiSettings = useAiSettingsStore()
 const inputText = ref('')
 const inputError = ref('')
 const parsing = ref(false)
-const parseError = ref<{ message: string; requestId?: string } | null>(null)
+const parseError = ref<{
+  message: string
+  requestId?: string
+  conflicts?: AiAllergenConflictItem[]
+} | null>(null)
 const hasParsed = ref(false)
 const wasEmptyParse = ref(false)
 const parseWarnings = ref<string[]>([])
@@ -105,12 +110,17 @@ function toEditableCard(d: AiIngredientDraft): EditableDraftCard {
   }
 }
 
+function clearParseErrors(): void {
+  inputError.value = ''
+  parseError.value = null
+}
+
 function fillExample(text: string): void {
   if (anyBusy.value) {
     return
   }
   inputText.value = text
-  inputError.value = ''
+  clearParseErrors()
 }
 
 function validateCard(card: EditableDraftCard): string {
@@ -196,9 +206,11 @@ async function onParse(event?: Event): Promise<void> {
     if (err.code === 'UNAUTHENTICATED') {
       return
     }
+    const conflicts = isAiValidationError(err) ? extractAiConflicts(err.details) : []
     parseError.value = {
       message: mapAiErrorMessage(err),
       requestId: err.requestId || undefined,
+      conflicts: conflicts.length > 0 ? conflicts : undefined,
     }
   } finally {
     if (!unmounted && mySeq === parseSeq) {
@@ -484,6 +496,7 @@ function goPreferences(): void {
               show-word-limit
               :disabled="anyBusy"
               placeholder="例如：今天买了 2 盒牛奶放冷藏，3 天后到期，还有 500g 番茄"
+              @input="clearParseErrors"
             />
           </el-form-item>
           <div class="example-row">
@@ -513,14 +526,27 @@ function goPreferences(): void {
 
         <el-alert
           v-if="parseError"
-          type="warning"
+          :type="parseError.conflicts?.length ? 'error' : 'warning'"
           :title="parseError.message"
           :closable="false"
           class="section-alert"
         >
+          <ul v-if="parseError.conflicts && parseError.conflicts.length > 0" class="conflict-list">
+            <li v-for="(c, idx) in parseError.conflicts" :key="`${c.allergen}-${c.source}-${idx}`">
+              <strong>「{{ c.allergen }}」</strong>
+              <span v-if="c.source">（命中来源：{{ c.source }}）</span>
+            </li>
+          </ul>
           <div class="fallback-actions">
             <el-button size="small" :disabled="anyBusy" @click="onParse()">
               重试识别
+            </el-button>
+            <el-button
+              v-if="parseError.conflicts && parseError.conflicts.length > 0"
+              size="small"
+              @click="goPreferences"
+            >
+              调整个人偏好
             </el-button>
             <el-button size="small" type="primary" @click="goManualCreate">
               改用手动录入
@@ -645,6 +671,10 @@ function goPreferences(): void {
   margin-top: 12px;
   margin-bottom: 12px;
 }
+.section-alert :deep(.el-alert__content) {
+  min-width: 0;
+  flex: 1;
+}
 .drafts-section {
   margin-top: 16px;
 }
@@ -665,6 +695,14 @@ function goPreferences(): void {
   margin: 4px 0 0;
   padding-left: 18px;
   font-size: 12px;
+}
+.conflict-list {
+  margin: 6px 0 8px;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .muted {
   color: var(--pp-muted);

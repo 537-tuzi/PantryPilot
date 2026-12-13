@@ -3,6 +3,42 @@ import { ElMessage } from 'element-plus'
 
 import type { NormalizedError } from '@/api/client'
 
+export interface AiAllergenConflictItem {
+  allergen: string
+  source: string
+}
+
+/** 从 AI 400 details 中防御性提取结构化过敏原/忌口冲突列表（仅基于字段结构，不解析 message 文本）。 */
+export function extractAiConflicts(details: unknown): AiAllergenConflictItem[] {
+  if (!details || typeof details !== 'object' || Array.isArray(details)) {
+    return []
+  }
+  const raw = (details as Record<string, unknown>).conflicts
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return []
+  }
+  const seen = new Set<string>()
+  const result: AiAllergenConflictItem[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      continue
+    }
+    const rec = item as Record<string, unknown>
+    const allergen = typeof rec.allergen === 'string' ? rec.allergen.trim() : ''
+    if (!allergen) {
+      continue
+    }
+    const source = typeof rec.source === 'string' ? rec.source.trim() : ''
+    const key = `${allergen}\u0000${source}`
+    if (seen.has(key)) {
+      continue
+    }
+    seen.add(key)
+    result.push({ allergen, source })
+  }
+  return result
+}
+
 const MESSAGE_MAP: Record<string, string> = {
   VALIDATION_ERROR: '输入信息不符合要求，请检查后重试',
   UNAUTHENTICATED: '登录已过期，请重新登录',
@@ -34,12 +70,18 @@ export function mapErrorMessage(err: { code: string; message: string; requestId?
   return MESSAGE_MAP[err.code] ?? (err.message.trim() || '操作失败，请稍后重试')
 }
 
-/** AI 端点专用错误映射（严格按 status/code 分支）。 */
+/** 判断错误是否为 400 校验类错误（5xx 即使误带 VALIDATION_ERROR 也不归为此类）。 */
+export function isAiValidationError(err: { code: string; status?: number }): boolean {
+  return err.status === 400 || (!err.status && err.code === 'VALIDATION_ERROR')
+}
+
+/** AI 端点专用错误映射（严格按 status/code 与结构化 details 分支）。 */
 export function mapAiErrorMessage(err: {
   code: string
   message: string
   status?: number
   requestId?: string
+  details?: Record<string, unknown>
 }): string {
   if (err.code === 'AI_DISABLED') {
     return MESSAGE_MAP.AI_DISABLED
@@ -69,7 +111,10 @@ export function mapAiErrorMessage(err: {
   ) {
     return 'AI 响应较慢，请稍后重试或改用手动操作'
   }
-  if (err.status === 400 || err.code === 'VALIDATION_ERROR') {
+  if (isAiValidationError(err)) {
+    if (extractAiConflicts(err.details).length > 0) {
+      return '本次 AI 建议命中了您的过敏原或忌口，系统已自动拦截且未生成草稿'
+    }
     return '输入内容不符合要求，请调整后重试'
   }
   return mapErrorMessage(err)
