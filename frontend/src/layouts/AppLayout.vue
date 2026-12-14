@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { onMounted } from 'vue'
-import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
+import { onMounted, watch } from 'vue'
+import { RouterLink, RouterView, useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 import { ArrowDown } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 
 import { useAuthStore } from '@/stores/auth'
+import { clearPlannerSession, usePlannerSessionStore } from '@/stores/plannerSession'
 import { clearAppError } from '@/utils/appError'
 import { clearAllPlanDraftNotices } from '@/utils/mealPlanSnapshot'
 
 const auth = useAuthStore()
+const plannerSession = usePlannerSessionStore()
 const router = useRouter()
 const route = useRoute()
 
@@ -31,6 +33,26 @@ function isNavActive(itemName: string): boolean {
   return typeof route.name === 'string' && names.includes(route.name)
 }
 
+function navTarget(itemName: string): RouteLocationRaw {
+  if (
+    itemName === 'planner' &&
+    route.name !== 'plan-result' &&
+    route.name !== 'planner' &&
+    plannerSession.activePlanId
+  ) {
+    return { name: 'plan-result', params: { id: plannerSession.activePlanId } }
+  }
+  return { name: itemName }
+}
+
+watch(
+  [() => auth.token, () => auth.user?.id],
+  () => {
+    plannerSession.syncOwner()
+  },
+  { immediate: true },
+)
+
 onMounted(() => {
   if (auth.token && !auth.user) {
     auth.fetchMe().catch(() => {})
@@ -50,6 +72,7 @@ function onCommand(command: string): void {
     auth.logout()
     clearAppError()
     clearAllPlanDraftNotices()
+    clearPlannerSession()
     void router.replace({ name: 'login' }).catch(() => {})
     ElMessage.success('已退出登录')
   }
@@ -89,7 +112,7 @@ function onCommand(command: string): void {
         <RouterLink
           v-for="item in navItems"
           :key="item.name"
-          :to="{ name: item.name }"
+          :to="navTarget(item.name)"
           class="nav"
           :class="{ 'nav-active': isNavActive(item.name) }"
           :aria-current="isNavActive(item.name) ? 'page' : undefined"

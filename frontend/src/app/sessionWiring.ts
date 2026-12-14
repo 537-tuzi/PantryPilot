@@ -5,6 +5,7 @@ import { resetUnauthorizedFlag, setUnauthorizedHandler } from '@/api/client'
 import { useConfirm } from '@/composables/useConfirm'
 import { sanitizeRedirect } from '@/router/guards'
 import { setExternalSessionChangeHandler, useAuthStore } from '@/stores/auth'
+import { clearPlannerSession, syncPlannerSessionOwner } from '@/stores/plannerSession'
 import { clearAppError } from '@/utils/appError'
 import { clearAllPlanDraftNotices } from '@/utils/mealPlanSnapshot'
 
@@ -31,6 +32,7 @@ export function setupSessionHandlers(
     auth.clear()
     clearAppError()
     clearAllPlanDraftNotices()
+    clearPlannerSession()
     if (hadToken) {
       ElMessage.warning('登录已过期，请重新登录')
     }
@@ -54,6 +56,12 @@ export function setupSessionHandlers(
   setExternalSessionChangeHandler((loggedOut, userChanged) => {
     clearAppError()
     clearAllPlanDraftNotices()
+    if (loggedOut || userChanged) {
+      clearPlannerSession()
+      if (!loggedOut) {
+        syncPlannerSessionOwner()
+      }
+    }
     const cur = router.currentRoute.value
     if (loggedOut) {
       invalidatePendingSwitchModal()
