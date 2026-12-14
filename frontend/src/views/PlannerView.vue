@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { routeLocationKey, routerKey } from 'vue-router'
 import { ElMessage } from 'element-plus'
 
@@ -10,8 +10,9 @@ import AiPrivacyNotice from '@/components/AiPrivacyNotice.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import PlannerPrefsCard from '@/components/ai/PlannerPrefsCard.vue'
 import { useAiSettingsStore } from '@/stores/aiSettings'
+import { useAuthStore } from '@/stores/auth'
+import { usePlannerSessionStore } from '@/stores/plannerSession'
 import type { MealPlanDraftRequest, UserPreferences } from '@/types/api'
-import { appToday } from '@/utils/appToday'
 import { extractAiConflicts, isAiValidationError, mapAiErrorMessage, mapErrorMessage } from '@/utils/errorMap'
 import type { AiAllergenConflictItem } from '@/utils/errorMap'
 import { stashPlanDraftNotices } from '@/utils/mealPlanSnapshot'
@@ -26,6 +27,9 @@ const MAX_NOTE_LENGTH = 500
 const route = inject(routeLocationKey, undefined)
 const router = inject(routerKey, undefined)
 const aiSettings = useAiSettingsStore()
+const auth = useAuthStore()
+const plannerSession = usePlannerSessionStore()
+plannerSession.syncOwner()
 
 const prefsLoading = ref(false)
 const prefsLoaded = ref(false)
@@ -39,25 +43,7 @@ const clampNotes = computed(() =>
   [servingsClampNote.value, minutesClampNote.value].filter(Boolean),
 )
 
-const form = reactive<{
-  plan_date: string
-  meals: number | null
-  servings: number | null
-  limitCookingTime: boolean
-  max_cooking_minutes: number | null
-  use_expiring_first: boolean
-  note: string
-}>({
-  plan_date: appToday(),
-  meals: 3,
-  servings: 2,
-  limitCookingTime: true,
-  max_cooking_minutes: 30,
-  use_expiring_first: true,
-  note: '',
-})
-const servingsEdited = ref(false)
-const minutesEdited = ref(false)
+const form = computed(() => plannerSession.draft)
 const validationError = ref('')
 const generating = ref(false)
 const generateError = ref<{
@@ -71,6 +57,13 @@ let prefsSeq = 0
 let genSeq = 0
 let unmounted = false
 let cachedIdempotency: { fingerprint: string; key: string } | null = null
+
+onMounted(() => {
+  plannerSession.syncOwner()
+  // 一旦用户主动来到规划表单页，清除“上次激活计划”，避免后续切换标签再点「AI 膳食规划」时被强制拉回旧计划；
+  // 旧计划仍保留在下方「最近膳食计划」列表中随时可点开。
+  plannerSession.clearActivePlan()
+})
 
 onBeforeUnmount(() => {
   unmounted = true
@@ -93,50 +86,65 @@ function clearFormErrors(): void {
 }
 
 function onServingsEdit(): void {
-  servingsEdited.value = true
+  plannerSession.draft.servingsEdited = true
   servingsClampNote.value = ''
   clearFormErrors()
 }
 
 function onMinutesEdit(): void {
-  minutesEdited.value = true
+  plannerSession.draft.minutesEdited = true
   minutesClampNote.value = ''
   clearFormErrors()
 }
 
+function applyPreferencesToForm(p: UserPreferences): void {
+  const draft = plannerSession.draft
+  if (!draft.servingsEdited) {
+    if (p.default_servings > MAX_SERVINGS) {
+      draft.servings = MAX_SERVINGS
+      servingsClampNote.value = `个人偏好默认人数为 ${p.default_servings} 人，已按规划上限调整为 ${MAX_SERVINGS} 人`
+    } else if (p.default_servings >= 1) {
+      draft.servings = p.default_servings
+      servingsClampNote.value = ''
+    }
+  }
+  if (!draft.minutesEdited) {
+    if (p.default_cooking_minutes > MAX_COOKING_MINUTES) {
+      draft.max_cooking_minutes = MAX_COOKING_MINUTES
+      minutesClampNote.value = `个人偏好默认时长为 ${p.default_cooking_minutes} 分钟，已按规划上限调整为 ${MAX_COOKING_MINUTES} 分钟`
+    } else if (p.default_cooking_minutes >= 1) {
+      draft.max_cooking_minutes = p.default_cooking_minutes
+      minutesClampNote.value = ''
+    }
+  }
+}
+
 async function loadPreferences(): Promise<void> {
+  const sessionCtx = plannerSession.captureSessionContext()
   const mySeq = ++prefsSeq
   prefsLoading.value = true
   prefsError.value = null
   try {
     const p = await preferencesApi.getPreferences()
-    if (unmounted || mySeq !== prefsSeq || !aiSettings.aiEnabled) {
+    if (
+      unmounted ||
+      mySeq !== prefsSeq ||
+      !aiSettings.aiEnabled ||
+      !plannerSession.isSessionContextValid(sessionCtx)
+    ) {
       return
     }
     preferences.value = p
     prefsFirstRun.value = false
     prefsLoaded.value = true
-
-    if (!servingsEdited.value) {
-      if (p.default_servings > MAX_SERVINGS) {
-        form.servings = MAX_SERVINGS
-        servingsClampNote.value = `个人偏好默认人数为 ${p.default_servings} 人，已按规划上限调整为 ${MAX_SERVINGS} 人`
-      } else if (p.default_servings >= 1) {
-        form.servings = p.default_servings
-        servingsClampNote.value = ''
-      }
-    }
-    if (!minutesEdited.value) {
-      if (p.default_cooking_minutes > MAX_COOKING_MINUTES) {
-        form.max_cooking_minutes = MAX_COOKING_MINUTES
-        minutesClampNote.value = `个人偏好默认时长为 ${p.default_cooking_minutes} 分钟，已按规划上限调整为 ${MAX_COOKING_MINUTES} 分钟`
-      } else if (p.default_cooking_minutes >= 1) {
-        form.max_cooking_minutes = p.default_cooking_minutes
-        minutesClampNote.value = ''
-      }
-    }
+    applyPreferencesToForm(p)
   } catch (e) {
-    if (unmounted || mySeq !== prefsSeq || !aiSettings.aiEnabled) {
+    if (
+      unmounted ||
+      mySeq !== prefsSeq ||
+      !aiSettings.aiEnabled ||
+      !plannerSession.isSessionContextValid(sessionCtx)
+    ) {
       return
     }
     const err = e as NormalizedError
@@ -186,6 +194,29 @@ watch(
   { immediate: true },
 )
 
+watch(
+  () => plannerSession.sessionEpoch,
+  () => {
+    prefsSeq += 1
+    genSeq += 1
+    prefsLoading.value = false
+    prefsLoaded.value = false
+    prefsFirstRun.value = false
+    prefsError.value = null
+    preferences.value = null
+    servingsClampNote.value = ''
+    minutesClampNote.value = ''
+    validationError.value = ''
+    generating.value = false
+    generateError.value = null
+    lastCreatedPlanId.value = null
+    cachedIdempotency = null
+    if (aiSettings.aiEnabled && route && auth.isAuthenticated) {
+      void loadPreferences()
+    }
+  },
+)
+
 const canSubmit = computed(
   () =>
     aiSettings.aiEnabled &&
@@ -196,42 +227,44 @@ const canSubmit = computed(
 )
 
 function buildPayload(): MealPlanDraftRequest {
-  const noteTrimmed = form.note.trim()
+  const draft = plannerSession.draft
+  const noteTrimmed = draft.note.trim()
   return {
-    plan_date: form.plan_date.trim(),
-    meals: form.meals as number,
-    servings: form.servings as number,
-    max_cooking_minutes: form.limitCookingTime ? (form.max_cooking_minutes as number) : null,
-    use_expiring_first: form.use_expiring_first,
+    plan_date: draft.plan_date.trim(),
+    meals: draft.meals as number,
+    servings: draft.servings as number,
+    max_cooking_minutes: draft.limitCookingTime ? (draft.max_cooking_minutes as number) : null,
+    use_expiring_first: draft.use_expiring_first,
     note: noteTrimmed || null,
   }
 }
 
 function validateForm(): string {
-  if (!isValidCalendarDate(form.plan_date.trim())) {
+  const draft = plannerSession.draft
+  if (!isValidCalendarDate(draft.plan_date.trim())) {
     return '请选择有效的计划日期（YYYY-MM-DD）'
   }
-  if (form.meals === null || !Number.isInteger(form.meals) || form.meals < 1 || form.meals > MAX_MEALS) {
+  if (draft.meals === null || !Number.isInteger(draft.meals) || draft.meals < 1 || draft.meals > MAX_MEALS) {
     return `规划餐数需为 1~${MAX_MEALS} 的整数`
   }
   if (
-    form.servings === null ||
-    !Number.isInteger(form.servings) ||
-    form.servings < 1 ||
-    form.servings > MAX_SERVINGS
+    draft.servings === null ||
+    !Number.isInteger(draft.servings) ||
+    draft.servings < 1 ||
+    draft.servings > MAX_SERVINGS
   ) {
     return `用餐人数需为 1~${MAX_SERVINGS} 的整数`
   }
   if (
-    form.limitCookingTime &&
-    (form.max_cooking_minutes === null ||
-      !Number.isInteger(form.max_cooking_minutes) ||
-      form.max_cooking_minutes < 1 ||
-      form.max_cooking_minutes > MAX_COOKING_MINUTES)
+    draft.limitCookingTime &&
+    (draft.max_cooking_minutes === null ||
+      !Number.isInteger(draft.max_cooking_minutes) ||
+      draft.max_cooking_minutes < 1 ||
+      draft.max_cooking_minutes > MAX_COOKING_MINUTES)
   ) {
     return `最长烹饪时间需为 1~${MAX_COOKING_MINUTES} 分钟的整数`
   }
-  if (form.note.trim().length > MAX_NOTE_LENGTH) {
+  if (draft.note.trim().length > MAX_NOTE_LENGTH) {
     return `补充要求不得超过 ${MAX_NOTE_LENGTH} 字`
   }
   return ''
@@ -270,13 +303,19 @@ async function onGenerate(event?: Event): Promise<void> {
     return
   }
 
+  const sessionCtx = plannerSession.captureSessionContext()
   const payload = buildPayload()
   const key = resolveIdempotencyKey(payload)
   const mySeq = ++genSeq
   generating.value = true
   try {
     const res = await aiApi.createMealPlanDraft(payload, key)
-    if (unmounted || mySeq !== genSeq || !aiSettings.aiEnabled) {
+    if (
+      unmounted ||
+      mySeq !== genSeq ||
+      !aiSettings.aiEnabled ||
+      !plannerSession.isSessionContextValid(sessionCtx)
+    ) {
       return
     }
     if (typeof res?.id !== 'string' || !isValidUuid(res.id)) {
@@ -287,6 +326,13 @@ async function onGenerate(event?: Event): Promise<void> {
       return
     }
     cachedIdempotency = null
+    plannerSession.recordPlan({
+      id: res.id,
+      title: res.title,
+      plan_date: res.plan_date,
+      status: res.status,
+      ai_provider: res.ai_provider,
+    })
     stashPlanDraftNotices(res.id, {
       warnings: res.warnings,
       constraintNotes: res.constraint_notes,
@@ -294,14 +340,17 @@ async function onGenerate(event?: Event): Promise<void> {
     if (router) {
       try {
         const failure = await router.push({ name: 'plan-result', params: { id: res.id } })
+        if (!plannerSession.isSessionContextValid(sessionCtx)) {
+          return
+        }
         if (!failure) {
           ElMessage.success('膳食计划已生成，请核对用量后确认')
-        } else if (!unmounted) {
+        } else if (!unmounted && mySeq === genSeq) {
           lastCreatedPlanId.value = res.id
           generateError.value = { message: '膳食计划已生成，但页面跳转未完成，请点击下方按钮前往查看' }
         }
       } catch {
-        if (!unmounted) {
+        if (!unmounted && mySeq === genSeq && plannerSession.isSessionContextValid(sessionCtx)) {
           lastCreatedPlanId.value = res.id
           generateError.value = { message: '膳食计划已生成，但页面跳转失败，请点击下方按钮前往查看' }
         }
@@ -310,7 +359,12 @@ async function onGenerate(event?: Event): Promise<void> {
       ElMessage.success('膳食计划已生成，请核对用量后确认')
     }
   } catch (e) {
-    if (unmounted || mySeq !== genSeq || !aiSettings.aiEnabled) {
+    if (
+      unmounted ||
+      mySeq !== genSeq ||
+      !aiSettings.aiEnabled ||
+      !plannerSession.isSessionContextValid(sessionCtx)
+    ) {
       return
     }
     const err = e as NormalizedError
@@ -375,6 +429,22 @@ function goExpiry(): void {
 function goCreatedPlan(): void {
   if (lastCreatedPlanId.value) {
     void router?.push({ name: 'plan-result', params: { id: lastCreatedPlanId.value } }).catch(() => {})
+  }
+}
+function openRecentPlan(planId: string): void {
+  void router?.push({ name: 'plan-result', params: { id: planId } }).catch(() => {})
+}
+function onResetDraft(): void {
+  plannerSession.resetDraft()
+  servingsClampNote.value = ''
+  minutesClampNote.value = ''
+  lastCreatedPlanId.value = null
+  cachedIdempotency = null
+  clearFormErrors()
+  if (preferences.value) {
+    applyPreferencesToForm(preferences.value)
+  } else if (aiSettings.aiEnabled && route && !prefsLoading.value) {
+    void loadPreferences()
   }
 }
 </script>
@@ -515,6 +585,9 @@ function goCreatedPlan(): void {
             >
               生成膳食计划
             </el-button>
+            <el-button :disabled="generating" @click="onResetDraft">
+              重置条件
+            </el-button>
             <el-button :disabled="generating" @click="goExpiry">
               查看临期食材
             </el-button>
@@ -567,6 +640,44 @@ function goCreatedPlan(): void {
             </el-button>
           </div>
         </el-alert>
+      </el-card>
+
+      <el-card
+        v-if="plannerSession.recentPlans.length > 0"
+        shadow="never"
+        class="planner-card recent-plans-card"
+      >
+        <template #header>
+          <div class="recent-plans-header">
+            <span>最近膳食计划</span>
+            <span class="muted">仅保留在当前登录会话中，方便随时切回查看</span>
+          </div>
+        </template>
+        <ul class="recent-plan-list">
+          <li v-for="plan in plannerSession.recentPlans" :key="plan.id" class="recent-plan-item">
+            <div class="recent-plan-main">
+              <div class="recent-plan-title">
+                {{ plan.title }}
+              </div>
+              <div class="recent-plan-meta">
+                <span v-if="plan.plan_date">{{ plan.plan_date }}</span>
+                <el-tag size="small" :type="plan.status === 'confirmed' ? 'success' : 'info'">
+                  {{ plan.status === 'confirmed' ? '已确认' : '草稿待确认' }}
+                </el-tag>
+                <span v-if="plan.ai_provider" class="muted">{{ plan.ai_provider }}</span>
+              </div>
+            </div>
+            <el-button
+              size="small"
+              type="primary"
+              plain
+              :disabled="generating"
+              @click="openRecentPlan(plan.id)"
+            >
+              查看计划
+            </el-button>
+          </li>
+        </ul>
       </el-card>
     </template>
   </div>
@@ -623,6 +734,56 @@ function goCreatedPlan(): void {
   color: var(--pp-muted);
   font-size: 12px;
 }
+.recent-plans-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.recent-plan-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.recent-plan-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--el-border-color-lighter, #ebeef5);
+  border-radius: 6px;
+}
+.recent-plan-main {
+  min-width: 0;
+  flex: 1;
+  max-width: 100%;
+}
+.recent-plan-title {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.recent-plan-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--pp-muted);
+  min-width: 0;
+  max-width: 100%;
+}
+.recent-plan-meta > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
 @media (max-width: 960px) {
   .planner-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -631,6 +792,13 @@ function goCreatedPlan(): void {
 @media (max-width: 640px) {
   .planner-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .recent-plan-item {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .recent-plan-main {
+    width: 100%;
   }
 }
 </style>

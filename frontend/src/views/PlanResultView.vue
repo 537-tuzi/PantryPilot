@@ -21,6 +21,8 @@ import type { DraftIngredientRow } from '@/components/mealPlan/PlanDishCard.vue'
 import { useAsyncState } from '@/composables/useAsyncState'
 import { useConfirm } from '@/composables/useConfirm'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
+import { useAuthStore } from '@/stores/auth'
+import { usePlannerSessionStore } from '@/stores/plannerSession'
 import type {
   MealPlanConfirmItem,
   MealPlanConfirmResult,
@@ -50,6 +52,9 @@ const MAX_CONFIRM_ITEMS = 200
 // 使用带默认值的 inject 避免无 router 挂载（如 aiPrivacy.spec.ts）产生 Vue 告警。
 const route = inject(routeLocationKey, undefined)
 const router = inject(routerKey, undefined)
+const auth = useAuthStore()
+const plannerSession = usePlannerSessionStore()
+plannerSession.syncOwner()
 
 const planId = computed(() => {
   const raw = route?.params?.id
@@ -69,10 +74,19 @@ const prefsUnavailable = ref(false)
 const constraintAcknowledged = ref(false)
 
 async function loadPreferences(): Promise<void> {
+  const sessionCtx = plannerSession.captureSessionContext()
+  const opSeq = viewSeq
   prefsUnavailable.value = false
   try {
-    prefs.value = await preferencesApi.getPreferences()
+    const p = await preferencesApi.getPreferences()
+    if (opSeq !== viewSeq || !plannerSession.isSessionContextValid(sessionCtx)) {
+      return
+    }
+    prefs.value = p
   } catch (e) {
+    if (opSeq !== viewSeq || !plannerSession.isSessionContextValid(sessionCtx)) {
+      return
+    }
     const err = e as NormalizedError
     if (err.code === 'UNAUTHENTICATED') {
       prefs.value = null
@@ -304,11 +318,29 @@ async function loadPlan(): Promise<void> {
   if (!hasValidPlanId.value) {
     return
   }
+  const sessionCtx = plannerSession.captureSessionContext()
+  const currentId = planId.value
   const opSeq = viewSeq
   const detail = await detailState.execute()
-  if (opSeq !== viewSeq || !detail) {
+  if (opSeq !== viewSeq || !plannerSession.isSessionContextValid(sessionCtx)) {
     return
   }
+  if (!detail) {
+    if (detailState.error.value?.code === 'RESOURCE_NOT_FOUND') {
+      plannerSession.removePlan(currentId)
+    }
+    return
+  }
+  plannerSession.recordPlan(
+    {
+      id: detail.id,
+      title: detail.title,
+      plan_date: detail.plan_date,
+      status: detail.status,
+      ai_provider: detail.ai_provider,
+    },
+    detail.status === 'draft',
+  )
   if (detail.status === 'draft') {
     hydrateDraftRows(detail)
     draftNotices.value = readPlanDraftNotices(detail.id)
@@ -329,8 +361,24 @@ watch(
   { immediate: true },
 )
 
+watch(
+  () => plannerSession.sessionEpoch,
+  () => {
+    resetAllState()
+    prefs.value = null
+    prefsUnavailable.value = false
+    if (auth.isAuthenticated) {
+      void loadPreferences()
+      if (hasValidPlanId.value) {
+        void loadPlan()
+      }
+    }
+  },
+)
+
 // 偏好与计划无关，取一次即可；失败时如实提示「没能核对过敏原」。
 onMounted(() => {
+  plannerSession.syncOwner()
   void loadPreferences()
 })
 
@@ -552,6 +600,7 @@ async function onExecuteConfirm(): Promise<void> {
     confirmDialogVisible.value = false
     return
   }
+  const sessionCtx = plannerSession.captureSessionContext()
   const opSeq = viewSeq
   const targetPlanId = plan.value.id
   const items = buildConfirmPayload()
@@ -560,11 +609,23 @@ async function onExecuteConfirm(): Promise<void> {
   confirmError.value = null
   try {
     const result = await mealPlansApi.confirm(targetPlanId, { items }, key)
-    if (opSeq !== viewSeq) {
+    if (opSeq !== viewSeq || !plannerSession.isSessionContextValid(sessionCtx)) {
       return
     }
     confirmResult.value = result
     applyConfirmedSnapshot(result, items)
+    if (plan.value) {
+      plannerSession.recordPlan(
+        {
+          id: plan.value.id,
+          title: plan.value.title,
+          plan_date: plan.value.plan_date,
+          status: plan.value.status,
+          ai_provider: plan.value.ai_provider,
+        },
+        false,
+      )
+    }
     clearDraftWorkingState(targetPlanId)
     confirmDialogVisible.value = false
     cachedIdempotency = null
@@ -572,7 +633,7 @@ async function onExecuteConfirm(): Promise<void> {
     // 非破坏性后台同步：若刷新失败不覆盖已成功的扣减结果；切页后丢弃过期响应。
     try {
       const fresh = await mealPlansApi.getDetail(targetPlanId)
-      if (opSeq !== viewSeq) {
+      if (opSeq !== viewSeq || !plannerSession.isSessionContextValid(sessionCtx)) {
         return
       }
       if (fresh.status === 'confirmed') {
@@ -580,13 +641,13 @@ async function onExecuteConfirm(): Promise<void> {
       }
       refreshWarning.value = ''
     } catch {
-      if (opSeq !== viewSeq) {
+      if (opSeq !== viewSeq || !plannerSession.isSessionContextValid(sessionCtx)) {
         return
       }
       refreshWarning.value = '库存扣减已成功，但刷新最新详情失败，可稍后手动刷新页面。'
     }
   } catch (e) {
-    if (opSeq !== viewSeq) {
+    if (opSeq !== viewSeq || !plannerSession.isSessionContextValid(sessionCtx)) {
       return
     }
     const err = e as NormalizedError
@@ -604,12 +665,22 @@ async function onExecuteConfirm(): Promise<void> {
     if (err.code === 'STATE_CONFLICT') {
       try {
         const fresh = await mealPlansApi.getDetail(targetPlanId)
-        if (opSeq !== viewSeq) {
+        if (opSeq !== viewSeq || !plannerSession.isSessionContextValid(sessionCtx)) {
           return
         }
         detailState.data.value = fresh
         if (fresh.status === 'confirmed') {
           cachedIdempotency = null
+          plannerSession.recordPlan(
+            {
+              id: fresh.id,
+              title: fresh.title,
+              plan_date: fresh.plan_date,
+              status: fresh.status,
+              ai_provider: fresh.ai_provider,
+            },
+            false,
+          )
           clearDraftWorkingState(fresh.id)
           ElMessage.info('该计划已被确认，已同步最新状态')
           return
@@ -622,7 +693,7 @@ async function onExecuteConfirm(): Promise<void> {
           requestId: err.requestId,
         }
       } catch {
-        if (opSeq !== viewSeq) {
+        if (opSeq !== viewSeq || !plannerSession.isSessionContextValid(sessionCtx)) {
           return
         }
         cachedIdempotency = null
@@ -702,10 +773,16 @@ function goInventoryCreate(): void {
   <div>
     <AiPrivacyNotice compact />
     <PageHeader
-      :title="plan ? plan.title : '膳食计划详情'"
+      :title="plan ? (plan.title.trim() || 'AI 膳食计划') : '膳食计划详情'"
       description="核对菜谱与食材用量，确认后将同步扣减库存"
       page-id="UI-08"
-    />
+    >
+      <template #actions>
+        <el-button @click="goPlanner">
+          新建膳食规划
+        </el-button>
+      </template>
+    </PageHeader>
 
     <el-empty v-if="!hasValidPlanId" description="未找到该膳食计划，请从膳食规划或首页进入。">
       <div class="empty-actions">

@@ -12,6 +12,7 @@ import {
 import * as authApi from '@/api/auth'
 import * as usersApi from '@/api/users'
 import type { UserResponse } from '@/types/api'
+import { extractTokenSubject } from '@/utils/jwt'
 
 export type { TokenResponse, UserResponse } from '@/types/api'
 
@@ -115,7 +116,8 @@ export const useAuthStore = defineStore('auth', () => {
     }
     // 先记住旧账号与当前版本：刷新页面前要判断「是不是换了人」——
     // 同一个账号在别的标签页重新登录，数据没变，不该刷新（更不该丢掉未保存的输入）。
-    const previousUserId = user.value?.id ?? null
+    const previousUserId = user.value?.id ?? (token.value ? extractTokenSubject(token.value) : null)
+    const nextTokenSub = nextToken ? extractTokenSubject(nextToken) : null
     sessionVersion += 1
     authGeneration += 1
     const versionAtSync = sessionVersion
@@ -126,7 +128,7 @@ export const useAuthStore = defineStore('auth', () => {
       return
     }
     resetUnauthorizedFlag()
-    // 先取新账号身份，再决定要不要刷新；取不到就按「换了人」保守处理。
+    // 先取新账号身份，再决定要不要刷新；取不到时仅当 JWT sub 一致才按同账号保留输入。
     void fetchMe()
       .then((me) => {
         if (!me || sessionVersion !== versionAtSync) {
@@ -141,7 +143,9 @@ export const useAuthStore = defineStore('auth', () => {
         if (sessionVersion !== versionAtSync) {
           return
         }
-        externalSessionChangeHandler?.(false, true)
+        const sameSubject =
+          previousUserId !== null && nextTokenSub !== null && previousUserId === nextTokenSub
+        externalSessionChangeHandler?.(false, !sameSubject)
       })
   }
 
