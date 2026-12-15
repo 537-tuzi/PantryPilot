@@ -32,7 +32,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 库存 PATCH 必带 `expected_version`（乐观锁，409→refetch 保留输入不自动重发）；任何有效变更必带方向正确的 `reason`（add>0/consume<0/adjust）；编辑**按值 diff 省略未改键**；unit 创建后不可改。耗尽=PATCH quantity 0（条目保留）vs 删除=DELETE 软归档（隐藏、幂等）。
 - `/inventory/expiring` 是**裸数组无分页**，含过期项、排除 archived+qty0。`/dashboard/summary` 只给计数（过滤 qty>0），与 `/inventory` 列表 total（不过滤 qty）口径不同 —— 这是**有意保留**（前端详设 D2：首页卡已带脚注「不含已用完的食材」），不是待修的缺陷。
 - 偏好 GET 404=首次设置态（非错误）；PUT 全量替换 upsert（首次也 200），**漏传列表=静默清空 → 永远六字段整表提交**。
-- 采购 DELETE 是**软删除**（置 `status='cancelled'`）**且幂等**（已取消再删直接返回、不报错）；status 含 `cancelled`；勾选只改状态不自动入库/下单。**采购条目一旦取消就再也删不掉**，`seed.py` 也不清采购数据 → 演示/测试账号会累积「已取消」行，录制前需手工清。
+- 采购 DELETE 默认是**软删除**（置 `status='cancelled'`）**且幂等**（已取消再删直接返回、不报错）；status 含 `cancelled`；勾选只改状态不自动入库/下单。**已取消的条目可以永久删除**：`DELETE /shopping-items/{id}?hard=true`（前端 `api/shopping.ts` 已封装；非 cancelled 状态硬删会 409 `STATE_CONFLICT`）。`seed.py` 仍不清采购数据 → 演示/测试账号会累积「已取消」行，录制前需手工清。
 - confirm（Sprint 3）需头 `Idempotency-Key`(UUID) + 行级 `meal_plan_ingredient_id`（ADR-0002，05 §7 示例缺此字段是 P0 文档错误）。
 
 ## 5. 运行与协作
