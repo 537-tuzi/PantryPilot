@@ -71,20 +71,27 @@ const plan = computed(() => detailState.data.value)
 // 「花生拌黄瓜」等派生词/子串），让任何进入详情页的确认扣减都是知情确认。
 const prefs = ref<UserPreferences | null>(null)
 const prefsUnavailable = ref(false)
+/** 偏好正在加载 —— 过敏原核对**没做完**，此时确认扣减必须挡住（fail-closed）。 */
+const prefsLoading = ref(false)
 const constraintAcknowledged = ref(false)
+/** 只认最新一次偏好请求，避免旧请求把 loading 标志提前清掉。 */
+let prefsLoadSeq = 0
 
 async function loadPreferences(): Promise<void> {
   const sessionCtx = plannerSession.captureSessionContext()
-  const opSeq = viewSeq
+  const mySeq = ++prefsLoadSeq
   prefsUnavailable.value = false
+  prefsLoading.value = true
   try {
     const p = await preferencesApi.getPreferences()
-    if (opSeq !== viewSeq || !plannerSession.isSessionContextValid(sessionCtx)) {
+    // 偏好是**账号级**的，不是计划级的 → 只按「会话是否还是同一个」丢弃，
+    // 不能再按 viewSeq 丢弃：切个计划就把偏好丢掉，过敏原门禁会**静默失效**。
+    if (!plannerSession.isSessionContextValid(sessionCtx)) {
       return
     }
     prefs.value = p
   } catch (e) {
-    if (opSeq !== viewSeq || !plannerSession.isSessionContextValid(sessionCtx)) {
+    if (!plannerSession.isSessionContextValid(sessionCtx)) {
       return
     }
     const err = e as NormalizedError
@@ -96,6 +103,10 @@ async function loadPreferences(): Promise<void> {
     // 其他错误要如实告知「没能核对」，不能静默当作无冲突。
     prefs.value = null
     prefsUnavailable.value = err.code !== 'RESOURCE_NOT_FOUND'
+  } finally {
+    if (mySeq === prefsLoadSeq) {
+      prefsLoading.value = false
+    }
   }
 }
 
@@ -481,7 +492,17 @@ const blockReason = computed<string>(() => {
   if (!plan.value.ai_provider || !plan.value.ai_provider.trim()) {
     return '该计划信息不完整，暂无法确认扣减，请重新生成计划。'
   }
-  // 过敏原冲突是安全项：必须先在上方核对成分并勾选确认，才能继续扣减。
+  // 过敏原核对是**安全项**，三条都要 fail-closed：
+  //   ① 偏好还在加载 → 还没核对完，不能确认；
+  //   ② 偏好读取失败 → 核对没做成，不能确认（上方告警里有「重试核对」）；
+  //   ③ 核对出冲突 → 必须勾选「我已核对成分」。
+  // 服务端只在**建草稿时**按精确名硬拦截，confirm() 不复核 → 这里一旦放开门禁就没有第二道。
+  if (prefsLoading.value) {
+    return '正在核对过敏原设置，请稍候…'
+  }
+  if (prefsUnavailable.value) {
+    return '未能读取你的个人偏好，无法完成过敏原核对，请重试后再确认扣减。'
+  }
   if (hasAllergen.value && !constraintAcknowledged.value) {
     return '计划中出现了你设置的过敏原，请先核对成分并勾选确认后再执行扣减。'
   }
@@ -872,9 +893,16 @@ function goInventoryCreate(): void {
           v-if="prefsUnavailable && plan.status === 'draft'"
           type="warning"
           :closable="false"
-          title="未能读取你的个人偏好，本次没有做过敏原核对，请自行确认菜品成分。"
+          title="未能读取你的个人偏好，本次没有做过敏原核对。"
           class="plan-banner"
-        />
+        >
+          <div class="prefs-retry">
+            <span>为避免漏掉过敏原，确认扣减已暂停。</span>
+            <el-button size="small" :loading="prefsLoading" @click="loadPreferences">
+              重试核对
+            </el-button>
+          </div>
+        </el-alert>
 
         <PlanConstraintAlert
           v-if="plan.status === 'draft'"
@@ -957,6 +985,13 @@ function goInventoryCreate(): void {
 <style scoped>
 .plan-banner {
   margin-bottom: 12px;
+}
+.prefs-retry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
 }
 .draft-notice {
   border: 1px solid var(--pp-line);

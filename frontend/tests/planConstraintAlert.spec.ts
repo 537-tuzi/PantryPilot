@@ -213,4 +213,57 @@ describe('PlanResultView 的过敏原兜底', () => {
     expect(w.text()).not.toContain('没有做过敏原核对')
     expect(w.text()).not.toContain('过敏原')
   })
+  describe('过敏原门禁 fail-closed', () => {
+    it('偏好还在加载时：确认扣减被拦住（不能因为「还没核对」就放行）', async () => {
+      // 偏好请求悬而未决
+      vi.mocked(preferencesApi.getPreferences).mockImplementation(() => new Promise(() => {}))
+      const { w } = await mountView(plan([item({ recipe_snapshot: { name: '花生拌黄瓜' } })]))
+      await flushPromises()
+      expect(w.text()).toContain('正在核对过敏原设置')
+    })
+
+    it('偏好读取失败时：确认扣减被拦住，并给出「重试核对」入口', async () => {
+      vi.mocked(preferencesApi.getPreferences).mockRejectedValue({
+        code: 'INTERNAL_SERVER_ERROR',
+        message: 'boom',
+        requestId: 'r',
+        status: 500,
+      })
+      const { w } = await mountView(plan([item({ recipe_snapshot: { name: '花生拌黄瓜' } })]))
+      await flushPromises()
+      expect(w.text()).toContain('未能读取你的个人偏好')
+      expect(w.text()).toContain('无法完成过敏原核对')
+      expect(w.text()).toContain('重试核对')
+    })
+
+    it('切换计划时偏好不被丢弃：换号才丢，换计划不丢（否则门禁静默失效）', async () => {
+      // 回归：偏好是**账号级**的。原来它跟着 viewSeq 走，切个计划就把偏好丢掉 →
+      // prefs 变 null → 没有约束 → 过敏原门禁**静默失效**，连告警都不显示。
+      let release!: (v: UserPreferences) => void
+      vi.mocked(preferencesApi.getPreferences).mockImplementation(
+        () => new Promise<UserPreferences>((resolve) => { release = resolve }),
+      )
+      const { w } = await mountView(plan([item({ recipe_snapshot: { name: '花生拌黄瓜' } })]))
+      await flushPromises()
+      // 计划切换（planId 变化 → viewSeq 递增）
+      const router = w.vm.$router
+      await router.push({ name: 'plan-result', params: { id: '22222222-2222-4222-8222-222222222222' } })
+      await flushPromises()
+      // 偏好这时才回来
+      release(prefs({ allergens: ['花生'] }))
+      await flushPromises()
+      expect(w.text()).toContain('过敏原')
+      expect(w.text()).toContain('请先核对成分并勾选确认')
+    })
+  })
+
 })
+
+/**
+ * 过敏原门禁必须 **fail-closed**。
+ *
+ * 为什么这么要紧：服务端只在**建草稿时**按规范化名称精确匹配硬拦截，
+ * `meal_plan_service.confirm()` **不复核**过敏原 —— 所以「花生」对「花生酱」
+ * 「花生拌黄瓜」这类派生词，全靠前端这一道防线。
+ * 一旦这道防线因为「偏好还没加载 / 没读到 / 被丢弃」而**静默放行**，就没有第二道了。
+ */
