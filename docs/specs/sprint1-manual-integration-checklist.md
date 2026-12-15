@@ -89,7 +89,7 @@ C 组的 Provider 工厂在 PR #45 接上之后，`/ai/*` 有了**成功分支**
 | 文件 | 作用 |
 |---|---|
 | `fake-llm.mjs` | 扮演一个 **OpenAI 兼容的 `/chat/completions`**：按提示词里的库存行生成**逐字匹配**的用料（服务端靠 `(名称, 单位)` 绑定库存批次），并支持故障注入 |
-| `ai-core-loop.mjs` | AI 闭环验收脚本，**35 条断言** |
+| `ai-core-loop.mjs` | AI 闭环验收脚本，**45 条断言**（2026-12-16 实跑数出来的） |
 
 ### 跑法
 
@@ -97,23 +97,26 @@ C 组的 Provider 工厂在 PR #45 接上之后，`/ai/*` 有了**成功分支**
 # 1) 起假模型（宿主机）
 node frontend/tests/e2e/fake-llm.mjs --port 8899
 
-# 2) 后端指向假模型（.env 是本机未跟踪文件，不入库）
-LLM_BASE_URL=http://172.18.0.1:8899/v1   # 172.18.0.1 = compose 网络网关 → 宿主机
-LLM_API_KEY=fake-local-key
-LLM_MODEL=fake-model
-
-# 3) ⚠️ 必须重建后端镜像：Provider 代码在镜像里，env_file 变化**不会**触发重编译
-bash scripts/dev.sh up            # 或 docker compose -f deploy/docker-compose.yml up -d --build backend
-
-# 4) 起前端与浏览器驱动
+# 2) 起前端与浏览器驱动
 cd frontend && npm run dev         # :5200
 geckodriver --port 4444 --host 127.0.0.1 &
 
-# 5) 跑验收
-node frontend/tests/e2e/ai-core-loop.mjs
+# 3) 跑验收 —— 用 with-fake-llm.sh 包起来：
+#    它用 **compose 的 override 文件** 覆盖容器环境（environment: 段优先级高于 env_file:），
+#    **完全不碰 .env**，跑完自动按 .env 重建容器恢复。
+bash frontend/tests/e2e/with-fake-llm.sh \
+  node frontend/tests/e2e/ai-core-loop.mjs
 ```
 
-### 实测结论（35 条断言全绿）
+> ⚠️ **不要手改 `.env` 去指向假模型**：那会**覆盖掉你自己配好的 key**，
+> 而且 `docker compose restart` **不会重读 `env_file`**（只有 `up -d --force-recreate` 才会）。
+> `with-fake-llm.sh` 把这两件事都做对了（2026-12-16 新增）。
+>
+> 需要**长期**用真模型时，直接把 `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` 写进 `.env`
+> 然后 `docker compose -f deploy/docker-compose.yml up -d --force-recreate backend`（**要 force-recreate**）。
+> 上游若回 402 `insufficient_balance_error`，那是**账户余额不足**，不是配置问题。
+
+### 实测结论（45 条断言全绿）
 
 - **AT-04 AI 录入**：草稿非空；`requires_confirmation=true`；`quantity` 是 **3 位小数的 JSON 字符串**
   （`"2.000"`），不是 number；每条草稿都带 `uncertainties`；浏览器实测渲染出草稿卡片并标注「待确认」。
