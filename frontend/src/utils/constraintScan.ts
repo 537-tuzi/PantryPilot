@@ -65,7 +65,11 @@ export function containsConstraintTerm(haystack: string, term: string): boolean 
 
 /** 取菜名：优先用关联菜谱，其次用 AI 快照（JSONB，需运行时守卫）。 */
 function dishNameOf(item: MealPlanDetail['items'][number]): string | null {
-  return item.recipe?.name || parseRecipeSnapshot(item.recipe_snapshot).name
+  if (!item || typeof item !== 'object') {
+    return null
+  }
+  const name = item.recipe?.name || parseRecipeSnapshot(item.recipe_snapshot).name
+  return typeof name === 'string' && name.trim() ? name : null
 }
 
 /**
@@ -92,14 +96,20 @@ export function scanConstraintConflicts(
       continue
     }
     const hits: ConstraintConflictHit[] = []
-    for (const item of plan.items) {
+    // 数组字段也要运行时守卫：这个函数在 computed 里被反复求值，
+    // 一次 `for...of undefined` 就会让**每次访问都抛** → 整个计划详情页崩。
+    // （`recipe_snapshot` 已有守卫，数组此前漏了。）
+    const items = Array.isArray(plan.items) ? plan.items : []
+    for (const item of items) {
       const dishName = dishNameOf(item)
       if (dishName && containsConstraintTerm(dishName, trimmed)) {
         hits.push({ label: dishName, where: 'dish' })
       }
-      for (const ing of item.ingredients) {
-        if (containsConstraintTerm(ing.display_name, trimmed)) {
-          hits.push({ label: ing.display_name, where: 'ingredient' })
+      const ingredients = Array.isArray(item?.ingredients) ? item.ingredients : []
+      for (const ing of ingredients) {
+        const label = typeof ing?.display_name === 'string' ? ing.display_name : ''
+        if (label && containsConstraintTerm(label, trimmed)) {
+          hits.push({ label, where: 'ingredient' })
         }
       }
     }
