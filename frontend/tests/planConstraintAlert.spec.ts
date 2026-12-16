@@ -255,6 +255,81 @@ describe('PlanResultView 的过敏原兜底', () => {
       expect(w.text()).toContain('过敏原')
       expect(w.text()).toContain('请先核对成分并勾选确认')
     })
+
+    it('旧偏好请求后到的失败，不会把已读到的偏好清空', async () => {
+      // 回归：loadPreferences 的成功/失败两条路径原先**没有**序号守卫，
+      // 只有 finally 用了 seq。结果：请求 A（较旧）后到的失败会把请求 B
+      // （较新）已经读到的偏好清成 null → 过敏原门禁 fail-closed →
+      // **用户明明读到了偏好却仍被挡住，无法确认扣减**。
+      //
+      // 两次加载并发是怎么来的：点「重试核对」时 `prefsUnavailable` 被置 false，
+      // 告警要到**下一次渲染**才消失 —— 这中间再来一次加载，两次 loadPreferences
+      // 就在途了，且两次的**会话上下文完全相同**（没有换号、没有 epoch 变化），
+      // 所以只有序号守卫能区分新旧。
+      //
+      // 说明：会话上下文检查（`isSessionContextValid`）已经挡住了「换号/换 epoch」
+      // 带来的并发；这条守的是**同一次会话内**的乱序，属于纵深防御。
+      vi.mocked(preferencesApi.getPreferences).mockRejectedValueOnce({
+        code: 'INTERNAL_SERVER_ERROR',
+        message: 'boom',
+        requestId: 'r-1',
+        status: 500,
+      })
+      const { w } = await mountView()
+      await flushPromises()
+      expect(w.text()).toContain('重试核对')
+
+      // 第 2 次加载挂起，第 3 次成功
+      let rejectOlder!: (reason: unknown) => void
+      vi.mocked(preferencesApi.getPreferences)
+        .mockImplementationOnce(
+          () => new Promise<UserPreferences>((_resolve, reject) => { rejectOlder = reject }),
+        )
+        .mockResolvedValueOnce(prefs({ allergens: ['花生'] }))
+      const vm = w.vm as unknown as { loadPreferences?: () => Promise<void> }
+      expect(typeof vm.loadPreferences).toBe('function')
+      const btn = w.findAll('button').find((b) => b.text().includes('重试核对'))
+      expect(btn).toBeTruthy()
+      // 两次都**不 await** —— 第二次必须与第一次同时在途，才构成乱序
+      void vm.loadPreferences!()
+      void vm.loadPreferences!()
+      await flushPromises()
+      // 新请求已成功
+      expect(w.text()).not.toContain('没有做过敏原核对')
+      // 旧请求这时才失败 —— 不该把偏好清掉
+      rejectOlder({ code: 'INTERNAL_ERROR', message: 'boom', requestId: 'r-old', status: 500 })
+      await flushPromises()
+      expect(w.text()).not.toContain('没有做过敏原核对')
+      expect(w.text()).not.toContain('未能读取你的个人偏好')
+      w.unmount()
+    })
+  })
+
+  it('items[].ingredients 不是数组时页面照样渲染，不出现「用量行一片空白」', async () => {
+    // 回归：hydrateDraftRows 的调用链上**没有 try/catch**，
+    // `for (const ing of item.ingredients)` 遇到 undefined 会抛
+    // `undefined is not iterable` → 页面「半渲染」：标题出来了、
+    // 用量行一片空白，用户一行都勾不上，连 fetchBoundStocks 都不执行。
+    vi.mocked(preferencesApi.getPreferences).mockResolvedValue(prefs())
+    const broken = {
+      ...plan([item()]),
+      items: [{ ...item(), ingredients: undefined }],
+    } as unknown as MealPlanDetail
+    const { w } = await mountView(broken)
+    await flushPromises()
+    // 标题还在（说明没被整页异常吞掉）
+    expect(w.text()).toContain('本周家常晚餐')
+    expect(w.text()).not.toContain('应用发生异常')
+    w.unmount()
+  })
+
+  it('plan.items 不是数组时同样不崩', async () => {
+    vi.mocked(preferencesApi.getPreferences).mockResolvedValue(prefs())
+    const broken = { ...plan([item()]), items: undefined } as unknown as MealPlanDetail
+    const { w } = await mountView(broken)
+    await flushPromises()
+    expect(w.text()).not.toContain('应用发生异常')
+    w.unmount()
   })
 
 })

@@ -250,4 +250,24 @@ describe('畸形数组不能把扫描搞崩', () => {
     expect(() => scanConstraintConflicts(broken, prefs({ allergens: ['花生'] }))).not.toThrow()
     expect(scanConstraintConflicts(broken, prefs({ allergens: ['花生'] }))).toEqual([])
   })
+
+  it('prefs.allergens 不是数组时返回空冲突而不是抛错', () => {
+    // 回归：`prefs` 直接来自接口响应，前端不做运行时校验。
+    // 上一版写的是 `prefs.allergens ?? []` —— `??` 只挡 null/undefined，
+    // 挡不住「字段类型漂移成字符串」：`"花生".map` 抛 TypeError，
+    // 而这个函数在 computed 里被反复求值 → 整个计划详情页崩，
+    // **过敏原 fail-closed 门禁一并失效**。
+    const brokenPrefs = { ...prefs(), allergens: '花生' } as unknown as UserPreferences
+    expect(() => scanConstraintConflicts(plan([item()]), brokenPrefs)).not.toThrow()
+    expect(scanConstraintConflicts(plan([item()]), brokenPrefs)).toEqual([])
+  })
+
+  it('prefs.disliked_ingredients 不是数组时同样不抛错', () => {
+    const brokenPrefs = {
+      ...prefs(),
+      disliked_ingredients: { a: '香菜' },
+    } as unknown as UserPreferences
+    expect(() => scanConstraintConflicts(plan([item()]), brokenPrefs)).not.toThrow()
+    expect(scanConstraintConflicts(plan([item()]), brokenPrefs)).toEqual([])
+  })
 })
