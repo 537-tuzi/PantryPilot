@@ -3,6 +3,7 @@ import type {
   InventoryItem,
   MealPlanConfirmItem,
   MealPlanIngredientDetail,
+  MealPlanItemDetail,
   ShoppingImportResult,
 } from '@/types/api'
 import {
@@ -36,6 +37,31 @@ export type StockLookupState =
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/**
+ * 从计划条目里安全地取用料数组。
+ *
+ * 为什么需要：计划详情来自服务端，前端**不做运行时校验**。后端某次发布把
+ * `items[].ingredients` 变成可空时，`for (const ing of item.ingredients)` 直接抛
+ * `undefined is not iterable` —— 而这条调用链上**没有 try/catch**，
+ * 页面会「半渲染」：标题与元信息出来了，**用量行一片空白**，用户一行都勾不上，
+ * 连 `fetchBoundStocks` 都不会执行。
+ *
+ * 与 `utils/constraintScan.ts` 里同源的守卫保持一致：守卫加在**真正渲染用量的地方**，
+ * 不只是加在扫描那一层。
+ */
+export function safeIngredients(
+  item: { ingredients?: unknown } | null | undefined,
+): MealPlanIngredientDetail[] {
+  return Array.isArray(item?.ingredients) ? (item.ingredients as MealPlanIngredientDetail[]) : []
+}
+
+/** 从计划里安全地取条目数组 —— 与 {@link safeIngredients} 同理。 */
+export function safePlanItems(
+  detail: { items?: unknown } | null | undefined,
+): MealPlanItemDetail[] {
+  return Array.isArray(detail?.items) ? (detail.items as MealPlanItemDetail[]) : []
 }
 
 function asNonEmptyString(value: unknown): string | null {

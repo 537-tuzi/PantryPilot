@@ -12,7 +12,7 @@
  *   - 命中一律只作**提醒**，不替用户断言成分 —— 文案由组件负责。
  */
 import type { MealPlanDetail, UserPreferences } from '@/types/api'
-import { parseRecipeSnapshot } from '@/utils/mealPlanSnapshot'
+import { parseRecipeSnapshot, safeIngredients, safePlanItems } from '@/utils/mealPlanSnapshot'
 
 export type ConstraintConflictKind = 'allergen' | 'dislike'
 
@@ -84,9 +84,15 @@ export function scanConstraintConflicts(
   if (!plan || !prefs) {
     return []
   }
+  // 偏好数组也要运行时守卫：`prefs` 直接来自接口响应，前端不做运行时校验。
+  // `?? []` 只能挡住 null/undefined，挡不住「字段类型漂移成字符串」——
+  // `"花生".map` 会抛 TypeError，而这个函数在 computed 里被反复求值，
+  // 一次抛错就崩掉整个计划详情页，**过敏原 fail-closed 门禁也一并失效**。
+  const allergens = Array.isArray(prefs.allergens) ? prefs.allergens : []
+  const dislikes = Array.isArray(prefs.disliked_ingredients) ? prefs.disliked_ingredients : []
   const candidates: { kind: ConstraintConflictKind; term: string }[] = [
-    ...(prefs.allergens ?? []).map((term) => ({ kind: 'allergen' as const, term })),
-    ...(prefs.disliked_ingredients ?? []).map((term) => ({ kind: 'dislike' as const, term })),
+    ...allergens.map((term) => ({ kind: 'allergen' as const, term })),
+    ...dislikes.map((term) => ({ kind: 'dislike' as const, term })),
   ]
 
   const conflicts: ConstraintConflict[] = []
@@ -99,14 +105,14 @@ export function scanConstraintConflicts(
     // 数组字段也要运行时守卫：这个函数在 computed 里被反复求值，
     // 一次 `for...of undefined` 就会让**每次访问都抛** → 整个计划详情页崩。
     // （`recipe_snapshot` 已有守卫，数组此前漏了。）
-    const items = Array.isArray(plan.items) ? plan.items : []
+    // 取数组统一走 `safePlanItems` / `safeIngredients` —— 与真正渲染用量的地方同一套守卫。
+    const items = safePlanItems(plan)
     for (const item of items) {
       const dishName = dishNameOf(item)
       if (dishName && containsConstraintTerm(dishName, trimmed)) {
         hits.push({ label: dishName, where: 'dish' })
       }
-      const ingredients = Array.isArray(item?.ingredients) ? item.ingredients : []
-      for (const ing of ingredients) {
+      for (const ing of safeIngredients(item)) {
         const label = typeof ing?.display_name === 'string' ? ing.display_name : ''
         if (label && containsConstraintTerm(label, trimmed)) {
           hits.push({ label, where: 'ingredient' })

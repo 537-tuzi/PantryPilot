@@ -43,6 +43,8 @@ import {
   isUnquantifiedMissingIngredient,
   parseRequestConstraints,
   readPlanDraftNotices,
+  safeIngredients,
+  safePlanItems,
 } from '@/utils/mealPlanSnapshot'
 import type { PlanDraftNotices, StockLookupState } from '@/utils/mealPlanSnapshot'
 import { generateUuidV4, isValidUuid } from '@/utils/uuid'
@@ -63,7 +65,26 @@ const planId = computed(() => {
 const hasValidPlanId = computed(() => isValidUuid(planId.value))
 
 const detailState = useAsyncState<MealPlanDetail>(() => mealPlansApi.getDetail(planId.value))
-const plan = computed(() => detailState.data.value)
+
+/**
+ * 计划详情 —— 在**唯一入口**把 `items` / `items[].ingredients` 归一成「一定是数组」。
+ *
+ * 为什么：前端不做运行时校验。后端某次发布把 `items[].ingredients` 变成可空时，
+ * 下游每一个 `item.ingredients.map(...)`、模板里的 `item.ingredients.length`
+ * 都会抛 `Cannot read properties of undefined` —— 而计划详情页的加载链路
+ * **没有 try/catch**，页面会「半渲染」：标题出来了，**用量行一片空白**，
+ * 用户一行都勾不上。归一一次，下游（含 `PlanDishCard` 组件）就都拿到安全形状。
+ */
+const plan = computed<MealPlanDetail | null>(() => {
+  const raw = detailState.data.value
+  if (!raw) {
+    return null
+  }
+  return {
+    ...raw,
+    items: safePlanItems(raw).map((item) => ({ ...item, ingredients: safeIngredients(item) })),
+  }
+})
 
 // ── 用户偏好（过敏原 / 忌口）────────────────────────────────────────────
 // 后端已在 PR #84 接入精确匹配硬拦截（BUG-004 闭环）：命中过敏原/忌口直接 400 拒绝建草稿；
@@ -74,7 +95,7 @@ const prefsUnavailable = ref(false)
 /** 偏好正在加载 —— 过敏原核对**没做完**，此时确认扣减必须挡住（fail-closed）。 */
 const prefsLoading = ref(false)
 const constraintAcknowledged = ref(false)
-/** 只认最新一次偏好请求，避免旧请求把 loading 标志提前清掉。 */
+/** 只认最新一次偏好请求：旧请求既不能提前清掉 loading 标志，也不能覆盖新请求读到的偏好。 */
 let prefsLoadSeq = 0
 
 async function loadPreferences(): Promise<void> {
@@ -89,9 +110,20 @@ async function loadPreferences(): Promise<void> {
     if (!plannerSession.isSessionContextValid(sessionCtx)) {
       return
     }
+    // 只认**最新一次**偏好请求：旧请求后到的失败不能把已经读到的偏好清空。
+    // 会话上下文检查（上面那行）已经挡住「换号 / epoch 变化」带来的并发；
+    // 这一道守的是**同一次会话内**的乱序（例如「重试核对」被连点两次，
+    // 两次加载都在途），属于纵深防御 —— 但没有它，旧请求的失败会把
+    // 新请求读到的偏好清成 null，用户明明读到了偏好却仍被门禁挡住。
+    if (mySeq !== prefsLoadSeq) {
+      return
+    }
     prefs.value = p
   } catch (e) {
     if (!plannerSession.isSessionContextValid(sessionCtx)) {
+      return
+    }
+    if (mySeq !== prefsLoadSeq) {
       return
     }
     const err = e as NormalizedError
@@ -145,7 +177,7 @@ const allIngredients = computed<MealPlanIngredientDetail[]>(() => {
   if (!plan.value) {
     return []
   }
-  return plan.value.items.flatMap((it) => it.ingredients)
+  return safePlanItems(plan.value).flatMap((it) => safeIngredients(it))
 })
 
 const hasBindableIngredient = computed<boolean>(() =>
@@ -191,8 +223,8 @@ if (route) {
 function hydrateDraftRows(detail: MealPlanDetail): void {
   const next: Record<string, DraftIngredientRow> = {}
   const base: Record<string, DraftIngredientRow> = {}
-  for (const item of detail.items) {
-    for (const ing of item.ingredients) {
+  for (const item of safePlanItems(detail)) {
+    for (const ing of safeIngredients(item)) {
       const canBind = ing.inventory_item_id !== null && hasValidPlanUnit(ing.unit)
       const hasValidActual = isPositiveDecimal3(ing.actual_quantity)
       const rawQty = hasValidActual ? (ing.actual_quantity as string).trim() : ing.required_quantity
@@ -218,7 +250,7 @@ function applyStockUnavailability(detail: MealPlanDetail, targetIds?: ReadonlySe
   if (detail.status !== 'draft') {
     return
   }
-  for (const ing of detail.items.flatMap((it) => it.ingredients)) {
+  for (const ing of safePlanItems(detail).flatMap((it) => safeIngredients(it))) {
     if (!ing.inventory_item_id || userTouchedIds.value.has(ing.id)) {
       continue
     }
@@ -242,8 +274,8 @@ function applyStockUnavailability(detail: MealPlanDetail, targetIds?: ReadonlySe
 async function fetchBoundStocks(detail: MealPlanDetail): Promise<void> {
   const uniqueIds = Array.from(
     new Set(
-      detail.items
-        .flatMap((it) => it.ingredients)
+      safePlanItems(detail)
+        .flatMap((it) => safeIngredients(it))
         .map((ing) => ing.inventory_item_id)
         .filter((id): id is string => id !== null),
     ),
@@ -586,9 +618,9 @@ function applyConfirmedSnapshot(result: MealPlanConfirmResult, submitted: MealPl
   }
   const submittedById = new Map(submitted.map((s) => [s.meal_plan_ingredient_id, s]))
   const missingIds = new Set(result.missing.map((m) => m.meal_plan_ingredient_id))
-  const updatedItems = cur.items.map((item) => ({
+  const updatedItems = safePlanItems(cur).map((item) => ({
     ...item,
-    ingredients: item.ingredients.map((ing) => {
+    ingredients: safeIngredients(item).map((ing) => {
       const sub = submittedById.get(ing.id)
       return {
         ...ing,
