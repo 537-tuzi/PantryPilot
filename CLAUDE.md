@@ -133,7 +133,7 @@ FastAPI 路由 (app/api/v1/endpoints/*.py)     —— 薄：取 current_user.id�
 - 客户端 PATCH 必须回传 `expected_version`（`ge=1`，必填）。
 - 更新用一条条件 UPDATE：`UPDATE ... SET version = expected_version + 1 WHERE id=? AND user_id=? AND version = expected_version`；`rowcount == 0` → **409 `STATE_CONFLICT`**。前端的 `version` 预检查只是快路径，**rowcount 才是权威判定**。
 - 计划确认扣减走 `SELECT ... FOR UPDATE` 行锁；**多个批次按 `inventory_item_id` 升序依次加锁**（`sorted(totals, key=str)`）——这是防死锁约定，别改顺序。
-- 删除库存是**软删除**（置 `archived_at`），**流水必须保留**；重复归档幂等且保留首次时间戳。采购清单的删除也是**软删除**（置 `status='cancelled'`），同样幂等 —— 且**没有硬删除路径**，取消后不可再删。
+- 删除库存是**软删除**（置 `archived_at`），**流水必须保留**；重复归档幂等且保留首次时间戳。采购清单的删除**默认也是软删除**（置 `status='cancelled'`）且幂等；但**已取消**的条目可以经 `DELETE /shopping-items/{id}?hard=true` **永久删除**（非 cancelled 状态硬删会 409 `STATE_CONFLICT`）。
 
 ### 幂等（`POST /api/v1/meal-plans/{id}/confirm`）
 

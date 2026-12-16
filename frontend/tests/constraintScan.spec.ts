@@ -207,3 +207,47 @@ describe('scanConstraintConflicts', () => {
     expect(conflicts).toEqual([])
   })
 })
+
+describe('畸形数组不能把扫描搞崩', () => {
+  // 回归：这个函数在 computed 里被反复求值，
+  // 一次 `for...of undefined` 就会让**每次访问都抛** → 整个计划详情页崩。
+  it('plan.items 不是数组时返回空冲突而不是抛错', () => {
+    const broken = { ...plan([item()]), items: undefined } as unknown as MealPlanDetail
+    expect(() => scanConstraintConflicts(broken, prefs({ allergens: ['花生'] }))).not.toThrow()
+    expect(scanConstraintConflicts(broken, prefs({ allergens: ['花生'] }))).toEqual([])
+  })
+
+  it('item.ingredients 不是数组时跳过该条目而不是抛错', () => {
+    const broken = {
+      ...plan([item()]),
+      items: [{ ...item(), ingredients: undefined }],
+    } as unknown as MealPlanDetail
+    expect(() => scanConstraintConflicts(broken, prefs({ allergens: ['花生'] }))).not.toThrow()
+    expect(scanConstraintConflicts(broken, prefs({ allergens: ['花生'] }))).toEqual([])
+  })
+
+  it('菜名/用料名不是字符串时跳过，不把 undefined 当成命中', () => {
+    const broken = {
+      ...plan([item()]),
+      items: [
+        {
+          ...item(),
+          recipe_snapshot: null,
+          ingredients: [
+            {
+              id: 'x',
+              inventory_item_id: null,
+              display_name: undefined,
+              required_quantity: '1.000',
+              actual_quantity: null,
+              unit: '个',
+              is_missing: false,
+            },
+          ],
+        },
+      ],
+    } as unknown as MealPlanDetail
+    expect(() => scanConstraintConflicts(broken, prefs({ allergens: ['花生'] }))).not.toThrow()
+    expect(scanConstraintConflicts(broken, prefs({ allergens: ['花生'] }))).toEqual([])
+  })
+})
