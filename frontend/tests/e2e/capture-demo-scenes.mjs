@@ -312,6 +312,13 @@ async function main() {
       const consumeText = await pageText()
       record('耗尽确认框有专属文案', consumeText.includes('耗尽食材'), '「耗尽食材」')
       record('耗尽框提供「一键耗尽」', consumeText.includes('一键耗尽'))
+      // 破坏性操作的确认界面必须带单位（规范 §5.3「数量必须与单位同时展示」）。
+      // 演示脚本场景 6 逐字引用了「目标数量（盒）」，两边必须一起变。
+      record(
+        '耗尽的目标数量带单位',
+        consumeText.includes('（盒）'),
+        '演示脚本场景 6 引用了「目标数量（盒）」',
+      )
       await shot('07-consume-dialog')
       await clickText('取消')
       await sleep(500)
@@ -331,6 +338,13 @@ async function main() {
       const deleteText = await pageText()
       record('删除确认框有专属文案', deleteText.includes('删除食材'), '「删除食材」')
       record('删除框展示条目名称与单位', deleteText.includes(ITEM_NAME) && deleteText.includes('盒'))
+      // 后端是**软归档**：文案若说「从列表移除」，开了「显示已删除」的用户会发现它还在 →
+      // 演示脚本场景 6 逐字引用了这句话，两边必须一起变。这里把它钉住。
+      record(
+        '删除确认文案与「显示已删除」自洽（不是「从列表移除」）',
+        deleteText.includes('将从列表隐藏') && deleteText.includes('历史流水保留'),
+        '演示脚本场景 6 逐字引用了这句话',
+      )
       await shot('08-delete-dialog')
       await clickText('取消')
       await sleep(500)
