@@ -115,6 +115,21 @@
 - **偏好加载加乱序守卫**（台账 BUG-016）：`loadPreferences` 声明了 `prefsLoadSeq` 却在成功/失败
   两条路径上没用它（只有 `finally` 用了）→ 旧请求后到的失败会把新请求已读到的偏好清空 →
   **用户明明读到了偏好却仍被挡住、无法确认扣减**。
+- **真实厂商成功路径打通（2026-12-19）**：用 **MiniMax 订阅 Key**（`sk-cp-…`）实测
+  `POST /ai/ingredient-drafts` **5/5 成功、1.8~2.2 秒**。
+  顺带查清两件会浪费大量时间的事，已写进
+  `docs/specs/sprint1-manual-integration-checklist.md`：
+  - **MiniMax 有两种互不通用的 Key** ——「账户管理 > 接口密钥」是**按量计费** Key（扣账户余额），
+    「订阅管理 > M Plan」是**订阅 Key**（扣套餐额度+积分包）。用错 Key 就会 402
+    `insufficient_balance_error`(1008)，**哪怕账号额度是满的**（额度查询可用
+    `GET https://api.minimax.cn/backend/account/token_plan/remains_percent` 自查）；
+  - **`/v1/models` 列出的模型不代表可用** —— `MiniMax-M4-Highspeed`、`MiniMax-M2.5`
+    在订阅 Key 下实测 400 unknown model，选模型要实测。
+- **Provider 无法正确支撑「思考型模型」**（台账 BUG-019，S1，服务端待修）：
+  膳食规划生成约 **1/3 概率失败**（超时 / JSON 被截断）。四个缺口全在 Provider 层：
+  不发 `max_completion_tokens`（输出被截断）、不发 thinking 控制、`_extract_json` 不剥离内联的
+  `<think>…`（M2.7 系把思考文本塞进 `content`）、`llm_timeout_seconds` 默认 20 秒远小于实测的
+  13.7~76.7 秒。**实测结论**：`MiniMax-M2.7-highspeed` 只要修好第 3 点就是**3.8 秒、零思考、最稳**的组合。
 - **临期页不再把「临期」说成「全部」**（台账 BUG-017）：`/inventory/expiring` 返回过期 + 临期合计，
   但「到库存页查看全部」跳的是 `status=expiring`（**不含已过期项**）→ 横幅写「共 140 项」，
   用户点进去却找不到那 20 项已过期。按钮改为「到库存页查看临期项」，
