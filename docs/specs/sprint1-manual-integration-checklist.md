@@ -79,6 +79,54 @@
 等 C 组的 AI 端点上线后，本节需重跑：届时 `/ai/*` 应返回结构化草稿而不是 404，
 且超时（504）/ 服务不可用（502）/ 输出不合规（422）/ 限流（429）各对应一条提示。
 
+### ⚠️ 配了模型却报 402：MiniMax 的**两种 Key**（2026-12-19 实测）
+
+**这是最容易浪费半小时的一个坑。** MiniMax 开放平台有**两类互不通用**的 Key
+（官方 FAQ 原文：「订阅 Key 与普通按量计费 API Key 相互独立，不能混用」）：
+
+| | 普通开放平台 API Key | M Plan 订阅 Key |
+|---|---|---|
+| 获取位置 | 账户管理 > 接口密钥 | 订阅管理 > M Plan |
+| 扣什么 | **账户余额**（按量计费） | **M Plan 套餐额度 + 积分包** |
+| 额度用尽时 | 402 `insufficient_balance_error`（1008） | 套餐额度耗尽 / 速率限制 |
+
+**症状**：明明订阅了 M Plan（额度查询显示 5 小时窗口只用了 64%、周窗口 16%，`status=1` 正常），
+但一调 `/ai/*` 就 402，响应体是
+`{"error":{"type":"insufficient_balance_error","message":"insufficient balance (1008)"}}`。
+
+**原因**：`.env` 里放的是**按量计费 Key**，它只认账户余额（0），够不着 M Plan 额度。
+
+**解决**：把 `.env` 的 `LLM_API_KEY` 换成「订阅管理 > M Plan」里的**订阅 Key**。
+**本仓的 Provider 是 OpenAI 兼容的**，而 M Plan 明确「支持 OpenAI 兼容或 Anthropic 兼容协议的 AI 工具」，
+所以 `LLM_BASE_URL` / `LLM_MODEL` **都不用改**，只换 key 即可。
+
+**自查**（用任一 Key 都能查，是账号级接口）：
+
+```bash
+curl -s "https://api.minimax.cn/backend/account/token_plan/remains_percent" \
+  -H "Authorization: Bearer $LLM_API_KEY"   # ← 额度窗口与已用百分比
+```
+
+### MiniMax 官方错误码表（做「厂商错误码可区分」时的依据）
+
+来源：<https://platform.minimax.cn/docs/api-reference/errorcode.md>（2026-12-19 核对）
+
+| 码 | 含义 | 官方解决方案 | 对本仓的含义 |
+|---|---|---|---|
+| **1008** | **余额不足** | 检查账户余额 | 充值，或改用 M Plan 订阅 Key |
+| 2053 | 积分不足 | 购买积分或升级套餐 | 同上 |
+| 2067 | 套餐额度已用完，且未开启积分自动消耗 | 升级套餐，或购买积分**并开启积分自动消耗** | 可提示「开启积分自动消耗」 |
+| 2062 | 超出 M Plan 速率限制；查询用量时也可能表示未订阅 M Plan | 降低频率并发，或**改用按量付费 API** | 与 1002 合并处理 |
+| 2056 | 超出 M Plan 资源限制 | 等待资源释放 | 归入「稍后重试」 |
+| 1001 | 请求超时 | — | 已有 `AITimeoutError` |
+| 1002 | 请求频率超限 | — | 已有 `RateLimitedError` |
+| 1004 | 未授权 / Token 不匹配 | — | **新增**：key 无效，不是「登录过期」 |
+| 2013 | 参数错误 | — | 归入 `AIOutputInvalidError` |
+
+> 厂商错误体形如 `{"type":"error","error":{"type":"insufficient_balance_error","message":"... (1008)"}}` ——
+> **结构化字段** `error.type` 可以用来分支（不违反「不按 message 文本分支」的规范）。
+> 详见台账 **BUG-013** 的「修复」栏，那里给了到行级的改法。
+
 ## AI 成功路径（假模型端到端，2026-12-06 新增）
 
 C 组的 Provider 工厂在 PR #45 接上之后，`/ai/*` 有了**成功分支**，但仓库里没有配置
