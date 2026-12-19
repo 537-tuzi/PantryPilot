@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 
 import type { NormalizedError } from '@/api/client'
 import * as inventoryApi from '@/api/inventory'
+import { MAX_ITEM_NAME } from '@/constants/limits'
 import { UNIT_PRESETS } from '@/constants/units'
 import DecimalInput from '@/components/DecimalInput.vue'
 import FourState from '@/components/FourState.vue'
@@ -294,7 +295,8 @@ async function onSubmit(event?: Event): Promise<void> {
   }
   validationError.value = ''
   const name = form.display_name.trim()
-  const nameMax = isEdit.value ? 200 : 80
+  // 后端 display_name 允许 200（创建与更新都是），前端不再自己加严
+  const nameMax = MAX_ITEM_NAME
   if (name.length < 1 || name.length > nameMax) {
     validationError.value = `名称需 1~${nameMax} 字`
     return
@@ -459,7 +461,7 @@ defineExpose({ form, onSubmit, dirty, validationError, loadItem, conflict, apply
       </template>
       <el-form label-position="top" novalidate class="ingredient-form" @submit.prevent="onSubmit">
         <el-form-item label="名称" required>
-          <el-input v-model="form.display_name" :maxlength="isEdit ? 200 : 80" show-word-limit />
+          <el-input v-model="form.display_name" :maxlength="MAX_ITEM_NAME" show-word-limit />
         </el-form-item>
         <el-form-item label="数量" required>
           <DecimalInput v-model="form.quantity" />
