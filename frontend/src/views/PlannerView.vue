@@ -592,6 +592,12 @@ function onResetDraft(): void {
               查看临期食材
             </el-button>
           </div>
+          <!-- 生成可能要等很久（实测真实厂商 13.7~76.7 秒，见台账 BUG-019），
+               不给提示用户会以为页面卡死而刷新 —— 刷新会丢掉刚填的条件。
+               这里只说明「正在做什么、要等多久」，不承诺结果。 -->
+          <p v-if="generating" class="generating-hint">
+            正在生成草稿，模型通常需要 20~60 秒，请不要刷新页面。
+          </p>
         </el-form>
 
         <el-alert
@@ -708,6 +714,12 @@ function onResetDraft(): void {
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 8px;
+}
+.generating-hint {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--el-text-color-secondary);
 }
 .planner-actions :deep(.el-button + .el-button),
 .fallback-actions :deep(.el-button + .el-button),
