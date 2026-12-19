@@ -99,6 +99,24 @@ it('加载偏好 200 展示饮食偏好并安全 clamp 越界默认人数与时�
   expect(router.currentRoute.value.fullPath).toBe(`/plans/${VALID_PLAN_ID}`)
 })
 
+it('生成中给出等待提示（真实厂商实测要 13.7~76.7 秒，不提示用户会以为卡死而刷新）', async () => {
+  vi.mocked(prefApi.getPreferences).mockResolvedValueOnce(makePrefs())
+  // 让生成请求一直悬着 —— 真实厂商单次实测 13.7~76.7 秒（台账 BUG-019）
+  vi.mocked(aiApi.createMealPlanDraft).mockImplementation(
+    () => new Promise(() => {}) as never,
+  )
+
+  const { w } = await mountPlanner()
+  expect(w.text()).not.toContain('正在生成草稿')
+
+  await w.findAll('button').find((b) => b.text() === '生成膳食计划')!.trigger('click')
+  await flushPromises()
+
+  expect(w.text()).toContain('正在生成草稿')
+  expect(w.text()).toContain('请不要刷新页面')
+  w.unmount()
+})
+
 it('偏好 404 为正常首设态允许按默认生成；偏好 500 阻断生成防止静默丢过敏原', async () => {
   // 1) 500 阻断生成，重试成功后解锁
   vi.mocked(prefApi.getPreferences)
