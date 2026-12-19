@@ -119,6 +119,14 @@
   但「到库存页查看全部」跳的是 `status=expiring`（**不含已过期项**）→ 横幅写「共 140 项」，
   用户点进去却找不到那 20 项已过期。按钮改为「到库存页查看临期项」，
   横幅合计拆开说成「共 N 项（已过期 X · 临期 Y）」。
+- **名称长度上限改成镜像后端**（台账 BUG-018）：前端把食材「新增」表单的名称限成 **80** 字，
+  而后端 `InventoryCreatePayload.display_name` 允许 **200** 字（DB 列是 `Text`，无上限）→
+  用户填 91 字被前端误拒「名称需 1~80 字」，而服务端**实测接受**（HTTP 201）；
+  偏偏同一个名称在「编辑」表单里能填（限 200）→ 应用自己前后不一致。
+  违反 CLAUDE.md §4「前端客户端校验必须完整镜像后端规则」。
+  现在长度上限集中到 `src/constants/limits.ts`（一处定义，注释写明对应后端 schema 哪一行），
+  并新增 `tests/fieldLimitsContract.spec.ts` —— **直接读后端 schema 源码**提取 `max_length`
+  与前端常量逐项比对，后端一改上限前端立刻红（守卫带方向性断言：前端不得严于后端）。
 - `opentelemetry-api` 钳定 `<1.46`：1.46.0 把 `get_logger()` 的第 2/3 参数改成 keyword-only，
   而 fastapi 0.165.x 仍按位置参数调用 → **所有 PR 的 CI 后端 job 全挂**。
 - 前端 Dockerfile 改用 `npm ci` + 必需的 lockfile，镜像构建可重现（与 CI 一致）。
