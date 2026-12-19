@@ -8,8 +8,22 @@ import type {
   MealPlanDraftResponse,
 } from '@/types/api'
 
-// 后端 LLM 单次超时 20s、总预算 60s；此处显式覆盖 client 默认 15s 超时，防止客户端提前截断。
-export const AI_REQUEST_TIMEOUT_MS = 65000
+/**
+ * AI 请求的客户端超时 —— 必须**大于**后端的模型调用超时，否则客户端会先于服务端放弃：
+ * 服务端其实还在算（甚至已经建好草稿），用户却只看到笼统的「请求超时」，
+ * 拿不到服务端那条更准确的「AI 响应较慢」。
+ *
+ * 后端的超时由 `backend/app/core/config.py` 的 `llm_timeout_seconds` 决定，
+ * **部署时被 `.env` 的 `LLM_TIMEOUT_SECONDS` 覆盖**（.env 里当前是 60；
+ * 思考型模型的真实耗时实测 13.7~76.7 秒，见台账 BUG-019）。
+ *
+ * 所以两边的关系是：**后端 < 前端**。后端把超时调大时，这里必须同步抬。
+ * `tests/aiTimeoutContract.spec.ts` 会读后端源码里的**默认值**做守卫 ——
+ * 后端改了默认值而前端没跟上，前端 CI 立刻红。
+ *
+ * 另外这个值也要**大于** client 的默认 15s（axios 默认），否则客户端会提前截断。
+ */
+export const AI_REQUEST_TIMEOUT_MS = 75000
 
 function assertAiEnabled(): void {
   if (!isAiEnabled()) {
