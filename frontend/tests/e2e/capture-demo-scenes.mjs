@@ -222,9 +222,32 @@ async function main() {
   record('首页标注统计口径「不含已用完的食材」', homeText.includes('不含已用完的食材'))
   record('首页显示统计日期', homeText.includes('统计日期'))
   // 演示数据的预期数字（scripts/seed.py 灌的是 1 过期 3 临期）
-  record('首页统计数字符合演示数据（在库 6 / 临期 3 / 过期 1）',
-    /当前在库\s*\n?\s*6/.test(homeText.replace(/ /g, '')) || homeText.includes('6'),
-    '在库 6 / 临期 3 / 过期 1')
+  //
+  // ⚠️ 这里必须**逐张卡**取值，不能用 `homeText.includes('6')` 那种兜底 ——
+  // 那是**空断言**：页面上任何地方出现数字 6 都会通过，等于没有校验。
+  //
+  // 为什么要严格校验三个数：seed 的临期样例是 `today+1/+2/+3` 天，
+  // **只在 3 天窗口内是「临期」**，之后全部变成「过期」。
+  // 录制时若隔了几天才重跑 seed，页面数字就会是 6/0/4 —— 与脚本写的
+  // 「临期 3 / 过期 1」对不上，录出来的视频会跟脚本打架。
+  // 这个断言就是那道**过期探测器**：红了就说明该重跑 `bash scripts/dev.sh seed`。
+  const homeStats = await js(`
+    const out = {}
+    for (const card of Array.from(document.querySelectorAll('.stat-card'))) {
+      const label = (card.querySelector('.stat-label')?.textContent || '').trim()
+      const value = (card.querySelector('.stat-value')?.textContent || '').trim()
+      if (label) out[label] = value
+    }
+    return out
+  `)
+  const demoStatsOk =
+    homeStats?.['当前在库'] === '6' && homeStats?.['临期'] === '3' && homeStats?.['过期'] === '1'
+  record('首页统计数字符合演示数据（在库 6 / 临期 3 / 过期 1）', demoStatsOk,
+    demoStatsOk
+      ? '在库 6 / 临期 3 / 过期 1'
+      : `实际 在库 ${homeStats?.['当前在库']} / 临期 ${homeStats?.['临期']} / 过期 ${homeStats?.['过期']}` +
+        ' —— 演示数据的临期样例只有 3 天窗口（seed 灌的是 today+1/+2/+3）。' +
+        '录制前先 `bash scripts/dev.sh seed` 重灌，别带着过期的数字去录。')
   await shot('02-home')
 
   // ── 场景 3 · 新增食材 ─────────────────────────────────────────────────
@@ -357,7 +380,14 @@ async function main() {
   console.log('场景 7 · 临期管理')
   await goto('/expiry')
   const expiryText = await pageText()
-  record('临期页显示过期/临期统计', /已过期\s*\d+\s*项/.test(expiryText) || expiryText.includes('已过期'))
+  // 同样逐字校验两个数字 —— 演示脚本场景 7 写死了「已过期 1 项 · 临期 3 项」，
+  // 数字对不上时录出来的视频会跟脚本打架（详见首页统计那条断言的说明）。
+  record('临期页显示过期/临期统计（演示数据 1 过期 3 临期）',
+    /已过期\s*1\s*项/.test(expiryText) && /临期\s*3\s*项/.test(expiryText),
+    /已过期\s*1\s*项/.test(expiryText) && /临期\s*3\s*项/.test(expiryText)
+      ? '已过期 1 项 · 临期 3 项'
+      : `实际：${(expiryText.match(/已过期\s*\d+\s*项\s*·\s*临期\s*\d+\s*项/) || ['（没读到摘要）'])[0]}` +
+        ' —— 录制前先 `bash scripts/dev.sh seed` 重灌（临期样例只有 3 天窗口）。')
   record('临期页出现剩余天数与状态', expiryText.includes('到期'))
   await shot('09-expiry')
 
@@ -377,7 +407,11 @@ async function main() {
       'AI 不可用时诚实降级（中文提示，非原始英文）',
       degraded.includes('AI 服务暂时不可用') &&
         !/not configured|Internal Server Error|AI provider is/i.test(degraded),
-      degraded.includes('AI 服务暂时不可用') ? '提示「AI 服务暂时不可用」' : degraded.slice(0, 60),
+      degraded.includes('AI 服务暂时不可用')
+        ? '提示「AI 服务暂时不可用」'
+        : '没找到降级提示 —— 多半是 AI **实际调用成功了**（环境里配了可用的模型）。' +
+          '场景 8 要拍的是降级画面，录制环境需让 AI 调用失败：见演示脚本「录制前准备」。' +
+          `当前页面文本：${degraded.slice(0, 60)}`,
     )
     record('降级仍给出「重试识别」「改用手动录入」出路', degraded.includes('重试') || degraded.includes('手动'))
   }

@@ -74,4 +74,14 @@ describe('演示脚本逐字引用的文案与应用实际显示的一致', () =
   it('前端代码本身也不该再出现那句旧文案', () => {
     expect(plannerView).not.toContain('当前服务端不支持幂等去重')
   })
+
+  it('脚本不再说「服务端不做禁忌校验」—— 服务端早已接入硬校验', () => {
+    // 台账 BUG-004 已闭环（PR #84）：服务端在落库前按规范化名称精确匹配过敏原/忌口，
+    // 命中即 400 + details.conflicts、**不建草稿**。
+    // 脚本若还按旧口径念「服务端目前仍不做禁忌校验」，录出来的视频就在**说反**。
+    expect(demoScript).not.toContain('服务端目前仍不做禁忌校验')
+    expect(demoScript).not.toContain('服务端仍不做禁忌')
+    // 前端那一层仍是必要的：精确匹配拦不住「花生」对「花生酱」这类派生词
+    expect(demoScript).toContain('派生词')
+  })
 })
