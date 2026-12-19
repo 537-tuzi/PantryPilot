@@ -111,6 +111,30 @@ it('创建合法提交', async () => {
   expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ display_name: '牛奶', quantity: '1.000', unit: '盒' }))
 })
 
+it('创建接受后端允许的长名称（91 字）—— 前端不再自己加严到 80', async () => {
+  // 回归（2026-12-19 实测）：前端曾把名称限成 80 字，而后端
+  // `InventoryCreatePayload.display_name` 允许 **200** 字（DB 列是 Text）→
+  // 用户填 91 字被前端误拒「名称需 1~80 字」，而服务端**实测接受**（HTTP 201）。
+  // 同一个名称在「编辑」表单里却能填（限 200）→ 应用自己前后不一致。
+  vi.mocked(api.create).mockResolvedValue(item())
+  const { vm } = await mountForm('ingredient-form')
+  const longName = '长'.repeat(91)
+  vm.form.display_name = longName
+  vm.form.quantity = '1.000'
+  vm.form.unit = '盒'
+  await vm.onSubmit()
+  expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ display_name: longName }))
+})
+
+it('创建仍然拒绝超过后端上限的名称（201 字）', async () => {
+  const { vm } = await mountForm('ingredient-form')
+  vm.form.display_name = '长'.repeat(201)
+  vm.form.quantity = '1.000'
+  vm.form.unit = '盒'
+  await vm.onSubmit()
+  expect(api.create).not.toHaveBeenCalled()
+})
+
 it('编辑仅发送变更字段且带 expected_version 与 reason', async () => {
   vi.mocked(api.get).mockResolvedValue(item())
   vi.mocked(api.update).mockResolvedValue(item({ quantity: '0.500', version: 2 }))

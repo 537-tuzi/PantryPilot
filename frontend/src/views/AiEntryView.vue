@@ -6,6 +6,7 @@ import { ElMessage } from 'element-plus'
 import * as aiApi from '@/api/ai'
 import type { NormalizedError } from '@/api/client'
 import * as inventoryApi from '@/api/inventory'
+import { MAX_ITEM_NAME, MAX_STORAGE_LOCATION, MAX_UNIT } from '@/constants/limits'
 import AiPrivacyNotice from '@/components/AiPrivacyNotice.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import AiDraftCard from '@/components/ai/AiDraftCard.vue'
@@ -125,19 +126,19 @@ function fillExample(text: string): void {
 
 function validateCard(card: EditableDraftCard): string {
   const name = card.display_name.trim()
-  if (name.length < 1 || name.length > 80) {
-    return '名称需 1~80 字'
+  if (name.length < 1 || name.length > MAX_ITEM_NAME) {
+    return `名称需 1~${MAX_ITEM_NAME} 字`
   }
   const q = card.quantity.trim()
   if (!isValidDecimal(q, 3, 9) || compareDecimal(q, '0') <= 0) {
     return '请填写大于 0 的数量（最多 3 位小数）'
   }
   const unit = card.unit.trim()
-  if (unit.length < 1 || unit.length > 32) {
-    return '单位必填且需 1~32 字'
+  if (unit.length < 1 || unit.length > MAX_UNIT) {
+    return `单位必填且需 1~${MAX_UNIT} 字`
   }
-  if (card.storage_location.trim().length > 100) {
-    return '存储位置不得超过 100 字'
+  if (card.storage_location.trim().length > MAX_STORAGE_LOCATION) {
+    return `存储位置不得超过 ${MAX_STORAGE_LOCATION} 字`
   }
   if (card.purchase_date.trim() && !ISO_DATE_RE.test(card.purchase_date.trim())) {
     return '购买日期格式需为 YYYY-MM-DD'
