@@ -12,7 +12,9 @@ include = ["app*"]
 dev = [
     "pytest>=8.0",
     "pytest-cov>=5.0",
-    "ruff>=0.5",
+    # 与 requirements-dev.txt 保持一致：ruff 的格式化输出在补丁版本间会变，
+    # 锁版本才能保证「本地过 = CI 过」（见 requirements-dev.txt 里的说明）
+    "ruff==0.17.8",
     "mypy>=1.10",
 ]
 

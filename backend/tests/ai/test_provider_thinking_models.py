@@ -107,9 +107,9 @@ def test_strips_multiple_think_blocks() -> None:
 def test_ignores_leading_prose_around_json() -> None:
     """厂商在 JSON 前后加解释性文字时也要能解析（兜底取最外层 {...}）。"""
     content = (
-        '好的，这是结果：\n'
+        "好的，这是结果：\n"
         '{"drafts": [{"name": "牛奶", "quantity": "1", "unit": "盒"}]}\n'
-        '希望有用。'
+        "希望有用。"
     )
 
     def handler(request: httpx.Request) -> httpx.Response:
