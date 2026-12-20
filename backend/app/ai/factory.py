@@ -29,4 +29,5 @@ def build_provider() -> AIProvider | None:
         timeout_seconds=settings.llm_timeout_seconds,
         max_completion_tokens=settings.llm_max_completion_tokens,
         thinking_type=settings.llm_thinking_type,
+        reasoning_effort=settings.llm_reasoning_effort,
     )

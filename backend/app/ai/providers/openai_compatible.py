@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import logging
+from decimal import Decimal
 from typing import Any
 
 import httpx
@@ -43,6 +45,48 @@ _AUTH_ERROR_TYPES = (
 )
 
 
+logger = logging.getLogger(__name__)
+
+
+def _normalize_quantities(raw: Any) -> tuple[Any, list[str]]:
+    """把「数量写成了非数字」的字段归一为空，并记下被归一的项。
+
+    为什么：契约自己写着「**字段不确定时必须留空或写入 uncertainties，不得猜测**」。
+    而模型给「需要采购的食材」写数量时经常写成「适量」「2-3 个」这类 —— Decimal 解析不了，
+    于是**整份计划**被判不合规（422）被丢掉，用户只能重试（实测约 1/10 概率）。
+
+    数量本来就是**可空**字段，留空后前端会显示「适量（未定量）」让用户自己填 ——
+    这正是契约想要的行为；而「数量未知」这件事本身要**告诉用户**，所以记进 warnings。
+    """
+    notes: list[str] = []
+
+    def walk(node: Any, path: str) -> None:
+        if isinstance(node, dict):
+            for key, value in list(node.items()):
+                if key == "quantity" and value is not None and not isinstance(value, bool):
+                    if not _is_decimal_like(value):
+                        node[key] = None
+                        label = path or "quantity"
+                        notes.append(f"{label} 的数量无法解析（{value}），已留空待填")
+                else:
+                    walk(value, f"{path}.{key}" if path else key)
+        elif isinstance(node, list):
+            for index, value in enumerate(node):
+                walk(value, f"{path}[{index}]")
+
+    walk(raw, "")
+    return raw, notes
+
+
+def _is_decimal_like(value: Any) -> bool:
+    """判断这个值能不能解析成一个有限的小数（NaN / Infinity 不算）。"""
+    try:
+        parsed = Decimal(str(value))
+    except Exception:
+        return False
+    return parsed.is_finite()
+
+
 class OpenAICompatibleProvider(AIProvider):
     """对接任意 OpenAI 兼容的 /chat/completions 端点。"""
 
@@ -57,6 +101,7 @@ class OpenAICompatibleProvider(AIProvider):
         timeout_seconds: float = 20.0,
         max_completion_tokens: int = 16384,
         thinking_type: str = "",
+        reasoning_effort: str = "",
         client: httpx.Client | None = None,
     ) -> None:
         if not base_url or not model:
@@ -68,6 +113,10 @@ class OpenAICompatibleProvider(AIProvider):
         # 思考控制：默认**不发**（各厂商默认行为不同，乱发会被拒）。
         # 显式配置后才带 thinking 参数，且不支持时自动降级去掉。
         self._thinking_type = thinking_type.strip()
+        # 思考强度（reasoning_effort）。实测 MiniMax 的 M3.1-Flash：
+        # 默认（自适应）单次要 46.4 秒、思考 19256 字；`low` 只要 **5.2 秒**、思考 890 字，
+        # 而模型还是同一个。厂商不接受该参数时会自动降级去掉。
+        self._reasoning_effort = reasoning_effort.strip()
         # 最近一次调用的结构化输出档位与尝试次数，供审计表记录（不参与业务判断）
         self._structured_mode = "json_object"
         self._attempts = 0
@@ -102,24 +151,46 @@ class OpenAICompatibleProvider(AIProvider):
         """把自然语言解析为待确认的录入草稿，不写数据库。"""
         system, user = ingredient_draft_messages(text)
         raw = self._chat_json(system, user)
+        raw, notes = _normalize_quantities(raw)
+        if notes:
+            # 录入路径没有 warnings 通道，先记日志（数量留空时用户会看到空值，自己补）
+            logger.warning("AI ingredient output had non-numeric quantities: %s", notes)
         drafts = raw.get("drafts") if isinstance(raw, dict) else None
         if not isinstance(drafts, list):
             raise AIOutputInvalidError("AI ingredient output missing 'drafts' list")
         try:
             return [IngredientDraft.model_validate(item) for item in drafts]
         except ValidationError as exc:
-            raise AIOutputInvalidError("AI ingredient output did not match the schema") from exc
+            fields = sorted({".".join(str(part) for part in err["loc"]) for err in exc.errors()})
+            logger.warning("AI ingredient output did not match the schema: fields=%s", fields)
+            raise AIOutputInvalidError(
+                "AI ingredient output did not match the schema",
+                details={"fields": fields},
+            ) from exc
 
     def generate_meal_plan(self, context: MealPlanContext) -> MealPlan:
         """生成候选膳食计划，不写数据库、不扣库存。"""
         system, user = meal_plan_messages(context)
         raw = self._chat_json(system, user)
+        raw, notes = _normalize_quantities(raw)
         if not isinstance(raw, dict):
             raise AIOutputInvalidError("AI meal plan output must be a JSON object")
         try:
-            return MealPlan.model_validate(raw)
+            plan = MealPlan.model_validate(raw)
         except ValidationError as exc:
-            raise AIOutputInvalidError("AI meal plan output did not match the schema") from exc
+            # 记下**失败的字段路径**（不含模型输出的具体值）——
+            # 否则线上只看到一句「did not match the schema」，无从判断是
+            # 份数越界、分钟数为 0，还是数量写成了「适量」。
+            fields = sorted({".".join(str(part) for part in err["loc"]) for err in exc.errors()})
+            logger.warning("AI meal plan output did not match the schema: fields=%s", fields)
+            raise AIOutputInvalidError(
+                "AI meal plan output did not match the schema",
+                details={"fields": fields},
+            ) from exc
+        if notes:
+            # 被归一的项要让用户知道（数量留空需要人来填）
+            plan.warnings = [*plan.warnings, *notes]
+        return plan
 
     def close(self) -> None:
         """关闭自己创建的 HTTP 客户端；外部注入的客户端由调用方管理。"""
@@ -149,6 +220,8 @@ class OpenAICompatibleProvider(AIProvider):
         }
         if self._thinking_type:
             payload["thinking"] = {"type": self._thinking_type}
+        if self._reasoning_effort:
+            payload["reasoning_effort"] = self._reasoning_effort
         response = self._post(payload)
         self._attempts = 1
         self._structured_mode = "json_object"
@@ -227,7 +300,12 @@ def _vendor_error_type(response: httpx.Response) -> str:
 
 
 # 可以被厂商拒绝、因而去掉后重试的可选参数（顺序即降级优先级）。
-_REJECTABLE_PARAMS = ("thinking", "max_completion_tokens", "response_format")
+_REJECTABLE_PARAMS = (
+    "thinking",
+    "reasoning_effort",
+    "max_completion_tokens",
+    "response_format",
+)
 
 
 def _rejected_parameter(response: httpx.Response) -> str | None:
