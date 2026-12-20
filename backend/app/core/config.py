@@ -53,6 +53,10 @@ class Settings(BaseSettings):
     # 思考控制（thinking.type）。默认**空 = 不发**（各厂商默认行为不同，乱发会被拒）；
     # 显式配置后才带，且厂商不支持时会自动降级去掉该参数。
     llm_thinking_type: str = ""
+    # 思考强度（reasoning_effort）。默认**空 = 不发**（用厂商默认）。
+    # 实测 MiniMax M3.1-Flash：自适应思考单次 46.4 秒（思考 19256 字），
+    # `low` 只要 **5.2 秒**（思考 890 字）—— **同一个高级模型**，只是少想一点。
+    llm_reasoning_effort: str = ""
 
     # 允许来源，逗号分隔
     cors_origins: str = "http://localhost:5200,http://localhost"

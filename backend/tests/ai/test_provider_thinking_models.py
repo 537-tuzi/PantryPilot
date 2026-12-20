@@ -21,10 +21,14 @@
 from __future__ import annotations
 
 import json
+from datetime import date
+from decimal import Decimal
+from uuid import uuid4
 
 import httpx
 import pytest
 
+from app.ai.provider import InventoryContextItem, MealPlanContext, PreferenceContext
 from app.ai.providers.openai_compatible import OpenAICompatibleProvider
 from app.core.errors import AIAuthError, AIProviderError, AIQuotaExceededError
 
@@ -41,6 +45,29 @@ def _provider(handler: object, **kwargs: object) -> OpenAICompatibleProvider:
         model="mock-model",
         client=client,
         **kwargs,  # type: ignore[arg-type]
+    )
+
+
+def _meal_context() -> MealPlanContext:
+    def item(name: str, qty: str, unit: str, expiry: str | None) -> InventoryContextItem:
+        return InventoryContextItem(
+            id=uuid4(),
+            display_name=name,
+            quantity=Decimal(qty),
+            unit=unit,
+            expiry_date=date.fromisoformat(expiry) if expiry else None,
+            status="expiring",
+        )
+
+    return MealPlanContext(
+        plan_date=date(2026, 12, 21),
+        meals=1,
+        servings=2,
+        max_cooking_minutes=40,
+        use_expiring_first=True,
+        note="少油",
+        inventory=[item("鸡蛋", "2.000", "盒", "2026-12-22")],
+        preferences=PreferenceContext([], [], [], 2, Decimal("50.00"), 30),
     )
 
 
@@ -226,3 +253,75 @@ def test_configured_thinking_is_dropped_when_vendor_rejects_it() -> None:
     assert calls[0]["thinking"] == {"type": "adaptive"}
     assert "thinking" not in calls[1]
     assert drafts[0].name == "鸡蛋"
+
+
+# ── 5. 数量归一：模型把数量写成「适量」时不该丢掉整份计划 ──────────────────
+
+
+def _meal_plan_response(plan: dict) -> httpx.Response:
+    return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(plan)}}]})
+
+
+def test_non_numeric_quantity_is_normalised_to_none_instead_of_rejecting_the_plan() -> None:
+    """实测（2026-12-20）：模型给「要采购的食材」写「适量」→ Decimal 解析不了 →
+    整份计划被判不合规（422）被丢掉，约 1/10 概率。
+
+    契约自己写着「字段不确定时必须留空」—— 数量本来就是可空字段，
+    留空后前端显示「适量（未定量）」让用户自己填，并把这件事记进 warnings。
+    """
+    plan = {
+        "title": "测试计划",
+        "recipes": [
+            {
+                "name": "番茄炒蛋",
+                "servings": 2,
+                "estimated_minutes": 20,
+                "ingredients": [
+                    {"name": "鸡蛋", "quantity": "2", "unit": "个"},
+                    {"name": "盐", "quantity": "适量", "unit": None},
+                ],
+                "steps": ["打蛋"],
+            }
+        ],
+        "missing_items": [{"name": "香菜", "quantity": "适量", "unit": "把"}],
+        "constraint_notes": [],
+        "warnings": [],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return _meal_plan_response(plan)
+
+    provider = _provider(handler)
+    result = provider.generate_meal_plan(_meal_context())
+    # 数字字符串要保留
+    assert result.recipes[0].ingredients[0].quantity == Decimal("2")
+    # 非数字数量 → 留空
+    assert result.recipes[0].ingredients[1].quantity is None
+    assert result.missing_items[0].quantity is None
+    # 且要告诉用户「数量留空了」
+    assert any("数量" in w for w in result.warnings), result.warnings
+
+
+def test_nan_and_infinity_quantities_are_normalised_to_none() -> None:
+    """NaN / Infinity 能被 Decimal 解析，但不是有限值 → 同样要留空。"""
+    plan = {
+        "title": "测试计划",
+        "recipes": [
+            {
+                "name": "炒蛋",
+                "servings": 2,
+                "estimated_minutes": 10,
+                "ingredients": [{"name": "鸡蛋", "quantity": "NaN", "unit": "个"}],
+                "steps": ["炒"],
+            }
+        ],
+        "missing_items": [],
+        "constraint_notes": [],
+        "warnings": [],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return _meal_plan_response(plan)
+
+    result = _provider(handler).generate_meal_plan(_meal_context())
+    assert result.recipes[0].ingredients[0].quantity is None
