@@ -35,7 +35,8 @@ function backendDefaultTimeoutSeconds(): number | null {
 }
 
 it('读到了后端的超时默认值（测试自身的前置条件）', () => {
-  expect(backendDefaultTimeoutSeconds()).toBe(20)
+  // 后端默认 60 秒（台账 BUG-019：思考型模型实测要 13.7~76.7 秒，20 秒会误伤）
+  expect(backendDefaultTimeoutSeconds()).toBe(60)
 })
 
 it('前端 AI 超时必须大于后端默认值（否则客户端会先于服务端放弃）', () => {

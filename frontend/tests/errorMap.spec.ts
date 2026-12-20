@@ -62,6 +62,36 @@ it('超时与网关不可用错误在通用页与 AI 页均映射为可读中文
   expect(mapAiErrorMessage({ code: 'HTTP_ERROR', message: '', status: 503 })).toContain('AI 服务暂时不可用')
 })
 
+it('额度不足与鉴权失败要**单独**提示（重试没有用，台账 BUG-013）', () => {
+  // 厂商回 402（余额不足）/ 401（key 失效）时，后端已映射成专属错误码。
+  // 这两种情况「稍后重试」**没有用** —— 要充值或换 key。
+  const quota = mapAiErrorMessage({
+    code: 'AI_QUOTA_EXHAUSTED',
+    message: '模型服务额度或余额不足',
+    status: 402,
+  })
+  expect(quota).toContain('额度')
+  expect(quota).toContain('充值')
+  expect(quota).not.toContain('稍后重试')
+
+  const auth = mapAiErrorMessage({
+    code: 'AI_AUTH_FAILED',
+    message: '模型服务鉴权失败',
+    status: 502,
+  })
+  expect(auth).toContain('API Key')
+  expect(auth).not.toContain('登录')
+  expect(auth).not.toContain('稍后重试')
+
+  // 普通的「服务不可用」仍然保留「稍后重试」的建议
+  const generic = mapAiErrorMessage({
+    code: 'AI_PROVIDER_ERROR',
+    message: 'AI provider returned HTTP 500',
+    status: 502,
+  })
+  expect(generic).toContain('稍后重试')
+})
+
 it('extractAiConflicts 与 mapAiErrorMessage：400 + details.conflicts 精确识别与防御性降级', () => {
   const conflicts = extractAiConflicts({
     conflicts: [

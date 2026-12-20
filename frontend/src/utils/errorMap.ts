@@ -52,6 +52,10 @@ const MESSAGE_MAP: Record<string, string> = {
   AI_OUTPUT_INVALID: '智能识别结果不完整，请重试或改用手动操作',
   RATE_LIMITED: '操作过于频繁，请稍后再试',
   AI_PROVIDER_ERROR: 'AI 服务暂时不可用，请稍后重试或改用手动操作',
+  // 额度/余额不足：重试**没有用**，要充值或换服务商 —— 不能复用「稍后重试」的文案
+  AI_QUOTA_EXHAUSTED: 'AI 服务商额度不足，请充值或更换服务商后重试',
+  // 模型服务商的 key 失效：与用户登录状态无关，别跳登录页
+  AI_AUTH_FAILED: 'AI 服务商鉴权失败，请检查模型服务的 API Key 是否有效',
   AI_TIMEOUT: 'AI 响应较慢，请稍后重试或改用手动操作',
   REQUEST_TIMEOUT: '请求超时，请稍后重试',
   GATEWAY_TIMEOUT: '服务响应超时，请稍后重试',
@@ -94,6 +98,13 @@ export function mapAiErrorMessage(err: {
   }
   if (err.status === 429 || err.code === 'RATE_LIMITED') {
     return '请求过于频繁，请稍后再试'
+  }
+  // 额度不足与鉴权失败要**单独**提示：它们都不是「稍后重试」能解决的
+  if (err.code === 'AI_QUOTA_EXHAUSTED') {
+    return MESSAGE_MAP.AI_QUOTA_EXHAUSTED
+  }
+  if (err.code === 'AI_AUTH_FAILED') {
+    return MESSAGE_MAP.AI_AUTH_FAILED
   }
   if (
     err.status === 502 ||
