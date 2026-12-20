@@ -130,6 +130,23 @@
   不发 `max_completion_tokens`（输出被截断）、不发 thinking 控制、`_extract_json` 不剥离内联的
   `<think>…`（M2.7 系把思考文本塞进 `content`）、`llm_timeout_seconds` 默认 20 秒远小于实测的
   13.7~76.7 秒。**实测结论**：`MiniMax-M2.7-highspeed` 只要修好第 3 点就是**3.8 秒、零思考、最稳**的组合。
+- **AI Provider 支持思考型模型，厂商错误码可区分，幂等重放带回告警**（台账 BUG-019 / BUG-013 / BUG-014，均为服务端）：
+  - **Provider**（`backend/app/ai/providers/`）：显式下发 `max_completion_tokens`（避免「思考 + JSON」被截断）、
+    新增可配的 thinking 控制并按阶梯降级重试、把内联 `<think>…</think>` 的剥离放到唯一该放的地方
+    （`app/ai/parser.py`，并删掉 Provider 自己那份重复实现）、单次超时默认 20 → **60 秒**
+    （实测思考型模型单次要 13.7~76.7 秒）。
+    **实测**：`MiniMax-M2.7-highspeed` 的膳食规划从 0/6（必解析失败）→ **3/3 成功、8.4~9.4 秒**；
+    `MiniMax-M3.1-Flash` 的 AI 录入 5/5、1.8~2.2 秒。
+  - **厂商错误码**（`backend/app/ai/errors_map.py` —— 该模块本就是「厂商错误 → 本仓错误的唯一映射点」，
+    此前是**死代码**、Provider 另有一份内联实现，现在只有一份）：新增 `AIQuotaExceededError`
+    （HTTP **402** / `AI_QUOTA_EXHAUSTED`）与 `AIAuthError`（HTTP **502** / `AI_AUTH_FAILED`，
+    **刻意不用 401** —— 那会让前端跳登录页，而「模型服务商的 key 失效」与用户登录无关）；
+    前端据此提示「充值 / 换 key」而不是「稍后重试」（后者对这两种情况**没有用**）。
+  - **幂等重放**（`backend/app/services/ai_service.py`）：模型的 `warnings` / `constraint_notes`
+    随草稿持久化（私有键，**不需要迁移**），重放时原样回放 → **实测响应体逐字节一致**。
+- **ruff 精确锁版本**（`==0.17.8`）：0.17.6 → 0.17.8 的格式化输出就变了（含非 ASCII 字符串的引号归一化），
+  而 CI 装的是「最新 ruff」→ 同一个文件本地过、CI 挂。锁定后本地与 CI 一定一致
+  （与本仓钳 `opentelemetry-api` 是同一类问题的同一类修法）。
 - **409 冲突后再点保存不再把别人的修改静默改回去**（台账 BUG-020，P1）：
   `buildDiff()` 原先把「**按值 diff 的基准**」与「**乐观锁版本号**」共用同一个 `snapshot`，
   而 409 的冲突处理会覆盖 `snapshot` → 用户**没碰过**的字段被当成改动一起发回去，
