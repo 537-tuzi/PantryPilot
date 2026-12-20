@@ -196,9 +196,20 @@ def test_meal_plan_idempotency_key_replays_same_draft(
     after = db_session.scalar(select(func.count()).select_from(MealPlanModel))
     assert after == before + 1
 
+    # 幂等重放必须与首次返回**逐字节一致**（ADR-0002 对 confirm 的同一条要求）：
+    # 模型的告警与约束说明要一并回放，否则用户重试后拿到的草稿**少了风险提示**
+    # （台账 BUG-014）。
+    assert first.json()["warnings"] == ["测试提醒"], first.text
+    assert first.json()["constraint_notes"] == ["少油"], first.text
+    assert second.json()["warnings"] == first.json()["warnings"], second.text
+    assert second.json()["constraint_notes"] == first.json()["constraint_notes"], second.text
+
     detail = client.get(f"/api/v1/meal-plans/{first.json()['id']}", headers=authorization(token))
     assert detail.status_code == 200, detail.text
+    # 内部存储字段不对外暴露
     assert "_idempotency_key" not in detail.json()["request_constraints"]
+    assert "_ai_warnings" not in detail.json()["request_constraints"]
+    assert "_ai_constraint_notes" not in detail.json()["request_constraints"]
 
 
 def test_meal_plan_rejects_invalid_idempotency_key(

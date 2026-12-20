@@ -120,7 +120,9 @@ class MealPlanService:
             )
 
         constraints = dict(plan.request_constraints or {})
-        constraints.pop("_idempotency_key", None)
+        # 内部存储字段不对外暴露（幂等键、AI 告警的存档）
+        for internal_key in ("_idempotency_key", "_ai_warnings", "_ai_constraint_notes"):
+            constraints.pop(internal_key, None)
 
         return MealPlanDetailResponse(
             id=plan.id,

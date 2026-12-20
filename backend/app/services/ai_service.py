@@ -59,6 +59,13 @@ def get_ai_provider() -> AIProvider | None:
     return build_provider()
 
 
+def _string_list(value: object) -> list[str]:
+    """把存起来的值安全地读回字符串列表（数据来自 JSONB，可能被外部改过）。"""
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, str)]
+
+
 class AIService:
     def __init__(
         self,
@@ -151,6 +158,12 @@ class AIService:
 
         self._validate_meal_plan(ai_plan)
         self._validate_allergens(ai_plan, context)
+
+        # 把模型的告警/约束说明随草稿一起存下来（私有键，详情响应会剥离）。
+        # 不存的话，**幂等重放**同一草稿时这两项就丢了（台账 BUG-014）：
+        # 用户重试拿到的是同一份草稿，却看不到当初的风险提示。
+        constraints["_ai_warnings"] = list(ai_plan.warnings)
+        constraints["_ai_constraint_notes"] = list(ai_plan.constraint_notes)
 
         plan = MealPlanModel(
             user_id=user_id,
@@ -316,16 +329,23 @@ class AIService:
 
     @staticmethod
     def _replay_draft(plan: MealPlanModel) -> MealPlanDraftResponse:
+        """重放同一份草稿（同 Idempotency-Key 重复提交时）。
+
+        必须与首次返回**逐字节一致**（ADR-0002 对 confirm 的同一条要求）：
+        模型当初给的告警与约束说明要一并回放，否则用户重试后拿到的草稿
+        **少了风险提示**（台账 BUG-014）。
+        """
         if plan.status != "draft":
             raise StateConflictError("Meal plan was already confirmed")
+        stored = dict(plan.request_constraints or {})
         return MealPlanDraftResponse(
             id=plan.id,
             plan_date=plan.plan_date,
             title=plan.title,
             status="draft",
             ai_provider=plan.ai_provider,
-            warnings=[],
-            constraint_notes=[],
+            warnings=_string_list(stored.get("_ai_warnings")),
+            constraint_notes=_string_list(stored.get("_ai_constraint_notes")),
             requires_confirmation=True,
             expires_at=None,
         )

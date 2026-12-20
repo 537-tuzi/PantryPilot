@@ -27,4 +27,6 @@ def build_provider() -> AIProvider | None:
         api_key=settings.llm_api_key,
         model=settings.llm_model,
         timeout_seconds=settings.llm_timeout_seconds,
+        max_completion_tokens=settings.llm_max_completion_tokens,
+        thinking_type=settings.llm_thinking_type,
     )

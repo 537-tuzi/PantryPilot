@@ -97,6 +97,29 @@ class AIProviderError(AppError):
     code = "AI_PROVIDER_ERROR"
 
 
+class AIQuotaExceededError(AppError):
+    """模型服务商的额度/余额不足（如厂商 402 insufficient_balance）。
+
+    单独成一个错误码，是因为它与「服务暂时不可用」的处理方式**完全不同**：
+    余额不足时「稍后重试」没有用（要充值或换服务商），而普通的服务不可用才适合重试。
+    前端按 code 分支给出可执行提示（见 frontend/src/utils/errorMap.ts）。
+    """
+
+    status_code = 402
+    code = "AI_QUOTA_EXHAUSTED"
+
+
+class AIAuthError(AppError):
+    """模型服务商的鉴权失败（key 无效 / 无权限）。
+
+    ⚠️ **刻意不用 401**：前端的全局 401 处理器会「登录已过期」并跳登录页，
+    而「模型服务商的 key 失效」跟用户登录状态毫无关系，跳登录页是错的。
+    """
+
+    status_code = 502
+    code = "AI_AUTH_FAILED"
+
+
 class AITimeoutError(AppError):
     status_code = 504
     code = "AI_TIMEOUT"

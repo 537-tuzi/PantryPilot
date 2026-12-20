@@ -21,8 +21,10 @@ from app.ai.provider import (
 )
 from app.ai.providers import OpenAICompatibleProvider
 from app.core.errors import (
+    AIAuthError,
     AIOutputInvalidError,
     AIProviderError,
+    AIQuotaExceededError,
     AITimeoutError,
     RateLimitedError,
 )
@@ -121,7 +123,9 @@ def test_generate_meal_plan_happy_path() -> None:
         (429, RateLimitedError),
         (504, AITimeoutError),
         (500, AIProviderError),
-        (401, AIProviderError),
+        # 401 是「模型服务商的 key 失效」，与用户登录状态无关 → 专属错误码（BUG-013）
+        (401, AIAuthError),
+        (402, AIQuotaExceededError),
     ],
 )
 def test_http_errors_are_mapped(status: int, expected: type[Exception]) -> None:

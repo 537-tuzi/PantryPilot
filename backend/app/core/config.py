@@ -43,7 +43,16 @@ class Settings(BaseSettings):
     llm_base_url: str = ""
     llm_api_key: str = ""
     llm_model: str = ""
-    llm_timeout_seconds: int = 20
+    # 单次模型调用超时。实测思考型模型（M3.1-Flash）单次要 13.7~76.7 秒，
+    # 20 秒会让约 1/3 的请求必然超时（台账 BUG-019）。
+    # 前端客户端超时是 75 秒（frontend/src/api/ai.ts），这里必须**小于**它。
+    llm_timeout_seconds: int = 60
+    # 显式下发给厂商的 token 上限。厂商默认值偏小时，「思考 + JSON」会被截断
+    # （finish_reason=length → JSON 不完整 → AIOutputInvalidError）。
+    llm_max_completion_tokens: int = 16384
+    # 思考控制（thinking.type）。默认**空 = 不发**（各厂商默认行为不同，乱发会被拒）；
+    # 显式配置后才带，且厂商不支持时会自动降级去掉该参数。
+    llm_thinking_type: str = ""
 
     # 允许来源，逗号分隔
     cors_origins: str = "http://localhost:5200,http://localhost"

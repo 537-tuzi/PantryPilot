@@ -15,6 +15,10 @@ from pydantic import BaseModel, ValidationError
 from app.core.errors import AIOutputInvalidError
 
 _FENCE_RE = re.compile(r"^\x60{3}(?:json)?\s*(.*?)\s*\x60{3}$", re.DOTALL | re.IGNORECASE)
+# 部分厂商把**思考文本内联进 content**（实测 MiniMax M2.7 系：
+# "<think>…思考…</think>{JSON}"；而 M3.1 放在 reasoning_content 字段）。
+# 不先剥掉，后面「第一个 { 到最后一个 }」会把思考里的括号也括进来 → 解析失败。
+_THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _MAX_FEEDBACK_CHARS = 600
 _MAX_FEEDBACK_ERRORS = 8
 
@@ -27,8 +31,11 @@ def _reject_constant(name: str) -> None:
 
 
 def extract_json_payload(raw_text: str) -> str:
-    """从可能带围栏或前后说明文字的响应中提取 JSON 片段。"""
+    """从可能带围栏、前后说明文字或**内联思考**的响应中提取 JSON 片段。"""
     text = raw_text.strip()
+    # 先剥掉内联的思考块（可能有多个）
+    if "<think>" in text.lower():
+        text = _THINK_RE.sub("", text).strip()
     fence = _FENCE_RE.match(text)
     if fence:
         return fence.group(1).strip()
