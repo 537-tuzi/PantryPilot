@@ -130,6 +130,17 @@
   不发 `max_completion_tokens`（输出被截断）、不发 thinking 控制、`_extract_json` 不剥离内联的
   `<think>…`（M2.7 系把思考文本塞进 `content`）、`llm_timeout_seconds` 默认 20 秒远小于实测的
   13.7~76.7 秒。**实测结论**：`MiniMax-M2.7-highspeed` 只要修好第 3 点就是**3.8 秒、零思考、最稳**的组合。
+- **高级模型不用降级用**（实测 MiniMax M3.1-Flash）：新增 `reasoning_effort` 参数
+  （`LLM_REASONING_EFFORT`）—— 同一个模型，默认自适应思考单次 **46.4 秒**（思考 19256 字），
+  `low` 只要 **5~6 秒**（思考约 900 字）。⚠️ `none` 会被上游 400 拒绝（`requires adaptive thinking`），
+  **`low` 才是可用档位**。
+- **数量归一，不再因为「适量」丢掉整份计划**：模型给「要采购的食材」写数量时会写
+  「适量」「2-3 个」这类 → `Decimal` 解析不了 → 整份计划被判不合规（422）丢掉（实测约 1/10 概率）。
+  契约自己写着「字段不确定时必须留空」，数量本就是可空字段 → 现在**归一为留空**并记进 `warnings`
+  告诉用户（`NaN` / `Infinity` 同样归一）。
+- **契约校验失败可诊断**：把**失败的字段路径**记进日志与 `details.fields`（不含模型输出值）。
+  以前线上只有一句「did not match the schema」，无从判断是份数越界、分钟数为 0 还是数量写成了
+  「适量」—— 这次的间歇失败就是因此才定位到的。
 - **AI Provider 支持思考型模型，厂商错误码可区分，幂等重放带回告警**（台账 BUG-019 / BUG-013 / BUG-014，均为服务端）：
   - **Provider**（`backend/app/ai/providers/`）：显式下发 `max_completion_tokens`（避免「思考 + JSON」被截断）、
     新增可配的 thinking 控制并按阶梯降级重试、把内联 `<think>…</think>` 的剥离放到唯一该放的地方
