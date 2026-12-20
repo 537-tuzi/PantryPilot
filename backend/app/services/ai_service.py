@@ -27,8 +27,8 @@ from app.ai.provider import (
 )
 from app.ai.validator import validate_meal_plan_allergens
 from app.core.errors import (
+    AINotConfiguredError,
     AIOutputInvalidError,
-    AIProviderError,
     StateConflictError,
     ValidationError,
 )
@@ -224,7 +224,10 @@ class AIService:
 
     def _require_provider(self) -> AIProvider:
         if self._provider is None:
-            raise AIProviderError("AI provider is not configured")
+            # 「本实例没配模型」与「配了但调用失败」要分开：
+            # 前端据此给运营者一条能照着做的指引，而不是让终端用户对着
+            # 「稍后重试」干等 —— 没配的话，重试一万次也没用。
+            raise AINotConfiguredError("AI provider is not configured")
         return self._provider
 
     def _record_audit(

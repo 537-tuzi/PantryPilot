@@ -109,6 +109,18 @@ class AIQuotaExceededError(AppError):
     code = "AI_QUOTA_EXHAUSTED"
 
 
+class AINotConfiguredError(AppError):
+    """本实例**根本没有配置**模型服务商。
+
+    与「配了但调用失败」必须分开：前者要**运营者**去 `.env` 配 LLM_* 三项，
+    后者要查余额/密钥/网络 —— 两者给用户看的提示完全不同。
+    终端用户看到的是「本实例未启用 AI」，不该让他以为「稍后重试」就有用。
+    """
+
+    status_code = 502
+    code = "AI_NOT_CONFIGURED"
+
+
 class AIAuthError(AppError):
     """模型服务商的鉴权失败（key 无效 / 无权限）。
 

@@ -327,7 +327,9 @@ def test_ai_returns_502_when_provider_is_not_configured(
     )
 
     assert response.status_code == 502
-    assert response.json()["code"] == "AI_PROVIDER_ERROR"
+    # 「本实例没配模型」要**专属**错误码：前端据此给运营者一条能照着做的指引
+    # （去 .env 配 LLM_*），而不是让终端用户对着「稍后重试」干等。
+    assert response.json()["code"] == "AI_NOT_CONFIGURED"
 
 
 def test_invalid_meal_plan_output_returns_422(

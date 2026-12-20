@@ -54,6 +54,9 @@ const MESSAGE_MAP: Record<string, string> = {
   AI_PROVIDER_ERROR: 'AI 服务暂时不可用，请稍后重试或改用手动操作',
   // 额度/余额不足：重试**没有用**，要充值或换服务商 —— 不能复用「稍后重试」的文案
   AI_QUOTA_EXHAUSTED: 'AI 服务商额度不足，请充值或更换服务商后重试',
+  // 本实例**根本没配**模型服务商：要动的是**运营者**（在 .env 配 LLM_* 三项），
+  // 不是终端用户能自己解决的 —— 所以不能复用「稍后重试或改用手动操作」。
+  AI_NOT_CONFIGURED: '本实例尚未配置 AI 模型服务，请管理员在 .env 设置 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL',
   // 模型服务商的 key 失效：与用户登录状态无关，别跳登录页
   AI_AUTH_FAILED: 'AI 服务商鉴权失败，请检查模型服务的 API Key 是否有效',
   AI_TIMEOUT: 'AI 响应较慢，请稍后重试或改用手动操作',
@@ -99,7 +102,11 @@ export function mapAiErrorMessage(err: {
   if (err.status === 429 || err.code === 'RATE_LIMITED') {
     return '请求过于频繁，请稍后再试'
   }
-  // 额度不足与鉴权失败要**单独**提示：它们都不是「稍后重试」能解决的
+  // 「本实例没配模型」「额度不足」「鉴权失败」都要**单独**提示：
+  // 它们都不是「稍后重试」能解决的 —— 给错建议比不给更糟。
+  if (err.code === 'AI_NOT_CONFIGURED') {
+    return MESSAGE_MAP.AI_NOT_CONFIGURED
+  }
   if (err.code === 'AI_QUOTA_EXHAUSTED') {
     return MESSAGE_MAP.AI_QUOTA_EXHAUSTED
   }

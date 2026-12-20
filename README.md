@@ -153,21 +153,36 @@ flowchart TB
 
 ### 方式一：接入真实 OpenAI 兼容模型（可选）
 
-在根目录 `.env` 配置以下 3 项（示例可见 [.env.example](.env.example)，**严禁将真实密钥提交或写入前端 `VITE_` 变量**）：
-
-```env
-LLM_BASE_URL=https://open.bigmodel.cn/api/paas/v4/
-LLM_API_KEY=your-server-side-api-key
-LLM_MODEL=glm-4-flash-250414
-LLM_TIMEOUT_SECONDS=20
-```
-
-配置后执行自检（不回显完整密钥；仅检查配置完整度可直接运行第一条，带 `--live` 需在已装后端依赖的 Python 3.11+ 环境执行以发起最小真实连通验证）：
-
-```bash
-python3 scripts/check_llm.py
-python3 scripts/check_llm.py --live
-```
+> **谁需要做这一步？** 部署/运营这个实例的**运营者**。终端用户**不需要任何密钥** ——
+> 模型服务商的 key 存在服务端，实例里所有用户共用同一个模型服务；用户只在自己的
+> 「个人偏好」里设置**过敏原/忌口**（这决定 AI 会不会避开他不能吃的东西）。
+>
+> **三步走**（`bash scripts/bootstrap.sh` 会**直接问你**并就地写入 + 自检，也可以手动做）：
+>
+> ```bash
+> # ① 填 .env 的三项（示例见 .env.example；密钥只在服务端，严禁提交、严禁写进前端 VITE_ 变量）
+> #    LLM_BASE_URL=https://api.minimax.cn/v1
+> #    LLM_API_KEY=你的服务端密钥
+> #    LLM_MODEL=MiniMax-M3.1-Flash
+> # ② 自检（配置完整度 + 可选的连通验证；**绝不打印完整密钥**）
+> bash scripts/dev.sh check-llm          # 只查配置完整性
+> bash scripts/dev.sh check-llm --live   # 发一次最小真实请求（消耗极少 token）
+> # ③ 改完 .env 要让后端重新读环境变量：
+> #    docker compose -f deploy/docker-compose.yml up -d --force-recreate backend
+> ```
+>
+> 三项缺任意一项 → AI 端点按设计返回 **502 `AI_NOT_CONFIGURED`**，网页会明确提示
+> 「本实例尚未配置 AI 模型服务，请管理员在 `.env` 设置 …」，
+> **库存 / 临期 / 采购 / 手动计划确认全部照常工作**。
+>
+> **可调项**（都有默认值，见 [.env.example](.env.example) 的注释）：
+>
+> | 变量 | 默认 | 说明 |
+> |---|---|---|
+> | `LLM_TIMEOUT_SECONDS` | 60 | 单次调用超时。思考型模型实测要 13.7~76.7 秒，**必须小于**前端客户端超时（75 秒） |
+> | `LLM_MAX_COMPLETION_TOKENS` | 16384 | 显式下发的 token 上限。厂商默认值偏小时「思考 + JSON」会被截断 |
+> | `LLM_REASONING_EFFORT` | 空（用厂商默认） | 思考强度。实测 MiniMax M3.1-Flash：默认自适应单次 46.4 秒，`low` 只要 5~6 秒 |
+> | `LLM_THINKING_TYPE` | 空（不发该参数） | 思考模式。厂商不接受时会自动降级去掉该参数重试 |
 
 ### 方式二：零成本离线 AI E2E 验证（测试替身）
 
@@ -231,7 +246,7 @@ npm run dev    # 访问 http://localhost:5200，/api 自动代理至 http://loca
 | `TEST_MAINTENANCE_DATABASE_URL` | 留空 | 可选，配置 `pantrypilot_test_maintenance` 后开启 2 个多连接真实行锁/乐观锁并发测试（见 [测试库配置说明](docs/test-database-setup.md)）。 |
 | `TEST_APP_DATABASE_URL` | 留空 | 可选，配置 `pantrypilot_app` 后运行表级最小权限回归测试。 |
 | `CORS_ORIGINS` | `http://localhost:5200,http://localhost` | 允许跨域的浏览器源列表（逗号分隔）。 |
-| `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | 留空 | 仅服务端读取，绝不进前端产物；缺任意一项时 AI 端点按设计返回 `502 AI_PROVIDER_ERROR`。 |
+| `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | 留空 | 仅服务端读取，绝不进前端产物；缺任意一项时 AI 端点按设计返回 `502 AI_NOT_CONFIGURED`，网页会明确提示管理员去 `.env` 配置（见「接入真实 OpenAI 兼容模型」）。 |
 | `VITE_API_BASE` | `/api/v1` | 前端 API 基础路径（公开构建变量）。 |
 
 > 注意：不要绕过 `scripts/dev.sh` 直接在项目根目录运行 `docker compose -f deploy/docker-compose.yml ...` 而不带 `--env-file .env`，否则 Compose 会因项目目录在 `deploy/` 而读不到根目录 `.env` 中的端口与数据库变量。
@@ -423,7 +438,7 @@ dev/<成员名>    个人/组开发分支（如 dev/psh、dev/dyl 等，每日�
 
 | 编号 | 现象 | 影响 | 归属 |
 |---|---|---|---|
-| **BUG-013** | 上游厂商的「余额不足（402）/ key 失效（401）」被折叠成笼统的 502 `AI_PROVIDER_ERROR` | 前端只能提示「请稍后重试」，而余额问题**重试没有用**；真实厂商错误码只出现在 `message` 文本里，而规范要求按 `code` 分支 | B/C 组（需后端新增可区分错误码） |
+| **BUG-013** | 上游厂商的「余额不足（402）/ key 失效（401）」被折叠成笼统的 502 `AI_PROVIDER_ERROR` | 前端只能提示「请稍后重试」，而余额问题**重试没有用**；真实厂商错误码只出现在 `message` 文本里，而规范要求按 `code` 分支 | ✅ 已修：新增 `AI_QUOTA_EXHAUSTED`(402) 与 `AI_AUTH_FAILED`(502)，前端按 code 给「充值 / 换 key」的可执行提示 |
 | **BUG-014** | 幂等重放同一草稿时丢掉模型的 `warnings` / `constraint_notes` | 重试拿到的是同一份草稿，但**没有风险提示**；与 ADR-0002「重放返回逐字节相同的响应体」不一致 | B/C 组（需把提示随草稿持久化） |
 
 > 前端侧都已绕开（不按 `message` 文本分支、门禁 fail-closed），但**根治要等服务端改**。
@@ -440,7 +455,8 @@ dev/<成员名>    个人/组开发分支（如 dev/psh、dev/dyl 等，每日�
 - **`X-Request-ID` 完全由客户端控制**，无字符/长度校验；**4xx 与认证失败不落日志**。
 - **库存列表的 `ORDER BY` 不是全序**：同到期日的条目分页会随无关编辑漂移，可能漏掉或重复显示。
 - **`SELECT ... FOR UPDATE` 不刷新 identity map**（缺 `populate_existing()`），理论上可能读到陈旧数量。
-- **AI 成功路径未在默认配置里验收**：仓库**不带**任何 Key；`LLM_API_KEY` / `LLM_MODEL` 为空时
+- **AI 成功路径未在默认配置里验收**：仓库**不带**任何 Key；`LLM_API_KEY` / `LLM_MODEL` 为空时（网页会提示
+  「本实例尚未配置 AI 模型服务，请管理员在 `.env` 设置 …」，见 `502 AI_NOT_CONFIGURED`）
   端点返回 502、前端诚实降级。成功路径用仓内的 OpenAI 兼容测试替身
   `frontend/tests/e2e/fake-llm.mjs` 离线验证（不花钱、不外发数据）。
 - **CI 从不构建 Docker 镜像**，也不校验 `docker compose config`；`scripts/` 不在 ruff 覆盖范围内。
