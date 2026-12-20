@@ -40,6 +40,60 @@ else
   echo "    .env 已存在"
 fi
 
+# ── AI 模型服务配置（可选）────────────────────────────────────────────
+# 为什么放在这里：运营者配 AI 的唯一入口就是 .env，而「要改哪个文件、填哪三项、
+# 填成什么格式」原先只散落在 README 里 —— 新人只能自己摸索。
+# 这里直接问三句、就地写入、就地自检。
+info "配置 AI 模型服务（可选；跳过则 AI 按设计降级，其余功能不受影响）"
+if [ -t 0 ]; then
+  read -r -p "  现在配置吗？[y/N] " _ans_ai
+  case "$_ans_ai" in
+    y|Y|yes|YES)
+      _example_base=$(grep -E '^LLM_BASE_URL=' .env | head -1 | cut -d= -f2- || true)
+      _example_model=$(grep -E '^LLM_MODEL=' .env | head -1 | cut -d= -f2- || true)
+      read -r -p "  模型服务地址（Base URL，如 https://api.minimax.cn/v1）: " _ai_base
+      read -r -s -p "  API Key（不回显）: " _ai_key; echo
+      read -r -p "  模型名（如 MiniMax-M3.1-Flash）: " _ai_model
+      if [ -z "$_ai_base" ]; then _ai_base="$_example_base"; fi
+      if [ -z "$_ai_model" ]; then _ai_model="$_example_model"; fi
+      if [ -z "$_ai_base" ] || [ -z "$_ai_key" ] || [ -z "$_ai_model" ]; then
+        warn "三项没填全，已跳过 AI 配置（之后可运行：bash scripts/dev.sh check-llm）"
+      else
+        LLM_BASE_URL="$_ai_base" LLM_API_KEY="$_ai_key" LLM_MODEL="$_ai_model" python3 - <<'PYENV'
+import os
+from pathlib import Path
+
+path = Path(".env")
+lines = path.read_text(encoding="utf-8").splitlines()
+updates = {
+    "LLM_BASE_URL": os.environ["LLM_BASE_URL"],
+    "LLM_API_KEY": os.environ["LLM_API_KEY"],
+    "LLM_MODEL": os.environ["LLM_MODEL"],
+}
+seen: set[str] = set()
+out: list[str] = []
+for line in lines:
+    key = line.split("=", 1)[0].strip() if "=" in line else ""
+    if key in updates:
+        out.append(f"{key}={updates[key]}")
+        seen.add(key)
+    else:
+        out.append(line)
+for key, value in updates.items():
+    if key not in seen:
+        out.append(f"{key}={value}")
+path.write_text("\n".join(out) + "\n", encoding="utf-8")
+PYENV
+        ok "已把 AI 三项写入 .env"
+        python3 "$ROOT_DIR/scripts/check_llm.py" || true
+      fi
+      ;;
+    *) echo "    已跳过（之后可运行：bash scripts/dev.sh check-llm --live）" ;;
+  esac
+else
+  echo "    非交互终端，已跳过（之后可运行：bash scripts/dev.sh check-llm --live）"
+fi
+
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   info "容器模式：构建镜像、启动服务、迁移开发库与测试库"
   bash "$ROOT_DIR/scripts/dev.sh" up

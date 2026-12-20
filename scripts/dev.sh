@@ -191,6 +191,17 @@ cmd_shell() {
   dc exec backend bash
 }
 
+# AI 模型服务配置自检：在**容器里**跑 check_llm.py ——
+# 宿主机可能没有 Python 3.11+（check_env.sh 那一套的前提），
+# 而容器里一定有；而且容器拿到的就是 compose 实际注入的 LLM_*。
+# 加 --live 会发一次最小真实请求（消耗极少 token）。
+cmd_check_llm() {
+  require_docker
+  local live=""
+  if [ "${1:-}" = "--live" ]; then live="--live"; fi
+  dc exec -T backend python3 /app/scripts/check_llm.py $live
+}
+
 cmd_logs() {
   require_docker
   if [ -n "${1:-}" ]; then dc logs -f "$1"; else dc logs -f --tail 100; fi
@@ -239,6 +250,7 @@ case "${1:-help}" in
   backup) shift; cmd_backup "$@" ;;
   restore) shift; cmd_restore "$@" ;;
   check) shift; cmd_check "$@" ;;
+  check-llm) shift; cmd_check_llm "$@" ;;
   shell) shift; cmd_shell "$@" ;;
   openapi) cmd_openapi ;;
   help|-h|--help) usage ;;

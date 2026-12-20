@@ -62,6 +62,24 @@ it('超时与网关不可用错误在通用页与 AI 页均映射为可读中文
   expect(mapAiErrorMessage({ code: 'HTTP_ERROR', message: '', status: 503 })).toContain('AI 服务暂时不可用')
 })
 
+it('「本实例没配模型」要给运营者能照着做的指引（不是让终端用户重试）', () => {
+  // 「没配模型」与「配了但调用失败」是两回事：
+  //   - 没配 → 要**运营者**去 .env 配 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL
+  //   - 调用失败 → 查余额/密钥/网络
+  // 前端按 code 分支（规范：不按 message 文本分支），所以后端给了专属错误码
+  // AI_NOT_CONFIGURED，这里确保它**不会**被渲染成「稍后重试」。
+  const msg = mapAiErrorMessage({
+    code: 'AI_NOT_CONFIGURED',
+    message: 'AI provider is not configured',
+    status: 502,
+  })
+  expect(msg).toContain('LLM_BASE_URL')
+  expect(msg).toContain('LLM_API_KEY')
+  expect(msg).toContain('LLM_MODEL')
+  expect(msg).not.toContain('稍后重试')
+  expect(msg).not.toContain('改用手动操作')
+})
+
 it('额度不足与鉴权失败要**单独**提示（重试没有用，台账 BUG-013）', () => {
   // 厂商回 402（余额不足）/ 401（key 失效）时，后端已映射成专属错误码。
   // 这两种情况「稍后重试」**没有用** —— 要充值或换 key。
