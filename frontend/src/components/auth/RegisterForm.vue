@@ -5,6 +5,7 @@ import type { FormInstance, FormRules } from 'element-plus'
 import type { NormalizedError } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { isValidTrimmedEmail, validateTrimmedEmail } from '@/utils/authValidation'
+import { hasDigitChar, hasLowercaseChar, hasUppercaseChar } from '@/utils/passwordStrength'
 
 const emit = defineEmits<{ success: []; error: [err: NormalizedError] }>()
 const auth = useAuthStore()
@@ -21,9 +22,11 @@ onBeforeUnmount(() => {
 // 镜像后端 Unicode-aware 强度（按码点 len 与 str.islower/isupper/isdigit）；confirmPassword 仅前端。
 const passwordCodePointLength = computed(() => [...form.password].length)
 const lengthOk = computed(() => passwordCodePointLength.value >= 8 && passwordCodePointLength.value <= 128)
-const hasLower = computed(() => /\p{Ll}/u.test(form.password))
-const hasUpper = computed(() => /\p{Lu}/u.test(form.password))
-const hasDigit = computed(() => /\p{Nd}/u.test(form.password))
+// 判定语义与后端的 Python `islower()/isupper()/isdigit()` **逐字符一致**
+// （类别正则 `\p{Ll}` 等比 Python 严，会误拒合法密码 —— 详见 utils/passwordStrength.ts）
+const hasLower = computed(() => hasLowercaseChar(form.password))
+const hasUpper = computed(() => hasUppercaseChar(form.password))
+const hasDigit = computed(() => hasDigitChar(form.password))
 const emailOk = computed(() => isValidTrimmedEmail(form.email))
 const usernameOk = computed(() => {
   const t = form.username.trim()
