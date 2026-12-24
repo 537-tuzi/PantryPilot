@@ -276,6 +276,16 @@
   `docs/PPT.md` 与 `docs/项目总结.md` 缺陷口径改为 21/21 全关闭、交付物状态更新（LICENSE 定稿 MIT、Tag `v1.0.0`）；
   验收报告「当前值」指针更新至 2026-12-24；修复 LICENSE 备忘的失效相对链接。
 
+- **CLAUDE.md 深度一致性审查修复 10 处滞后**（2026-12-24，逐条对照代码）：
+  - §4 契约总则的 `details` / 422 口径更新（AI 禁忌冲突 `conflicts` 与 `AI_OUTPUT_INVALID` 已落地）；
+  - §8 领域规则位置表更新 —— `current_date()` / `inventory_status()` 已随 domain 层填实迁至
+    `app/domain/expiry.py:18/23`（原文档仍指 `inventory_service.py` 旧行号）；
+  - `EXPIRING_WINDOW_DAYS` 引用行号 213,219 → 232,238；`seed.py` 采购清理已加（"需手工清"过时）；
+  - §9 Vitest `include` 已含 `src/**`（PR #16，原文与 §10 #16 自相矛盾）、迁移链更新至
+    `20261212_0003`；"仓库无应用账号授权脚本"过时（`scripts/provision-app-role.sql` 已存在）；
+    AI 错误类"尚未被使用"过时（已由 `errors_map.py` 全部启用）。
+  - README / PPT / 项目总结 / 验收报告的 AI 五层护栏、超时契约、钳位上限等断言经逐条读码核验**全部一致**。
+
 ### 工程
 - CI 后端 job 因依赖漂移全面失败 → 已钳定并定位（`scripts/` 仍不在 ruff 覆盖范围内，待 C 组）。
 

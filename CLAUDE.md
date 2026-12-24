@@ -22,8 +22,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 分层：`api/`(按域 typed service) → `stores/`(Pinia) → `composables/` → `components/`(共享) → `views/`(薄页面)。
 
 ## 4. 契约总则（已逐字核验后端代码）
-- 前缀 `/api/v1`；Bearer；错误信封 `{code, message, request_id, details?}` + 头 `X-Request-ID`。**Sprint 1 无代码填充 details，前端不依赖它分支**。
-- **所有请求校验失败 → 400 `VALIDATION_ERROR`，无字段细节。Sprint 1 不存在 422。** → 前端客户端校验必须完整镜像后端规则。
+- 前缀 `/api/v1`；Bearer；错误信封 `{code, message, request_id, details?}` + 头 `X-Request-ID`。**`details` 目前仅 AI 端点在禁忌冲突时填充 `conflicts`（BUG-004 闭环），其余端点仍不填充**。
+- **校验失败 → 400 `VALIDATION_ERROR`，无字段细节；422 目前仅 AI 端点的 `AI_OUTPUT_INVALID`（模型输出不合契约）**。→ 前端客户端校验必须完整镜像后端规则。
 - **按 code/status 分支，绝不按 message 文本**（401 有 3 种 message；后端 service message 是英文，需中文映射）。
 - Decimal → **JSON 字符串**（固定 3 位小数 "1.500"；预算 2 位 "50.00"）。**提交也用字符串，绝不 parseFloat 往返**；展示去尾零，原始串保留。
 - date "YYYY-MM-DD"；datetime ISO8601 带时区；UUID 小写连字符。
@@ -32,7 +32,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 库存 PATCH 必带 `expected_version`（乐观锁，409→refetch 保留输入不自动重发）；任何有效变更必带方向正确的 `reason`（add>0/consume<0/adjust）；编辑**按值 diff 省略未改键**；unit 创建后不可改。耗尽=PATCH quantity 0（条目保留）vs 删除=DELETE 软归档（隐藏、幂等）。
 - `/inventory/expiring` 是**裸数组无分页**，含过期项、排除 archived+qty0。`/dashboard/summary` 只给计数（过滤 qty>0），与 `/inventory` 列表 total（不过滤 qty）口径不同 —— 这是**有意保留**（前端详设 D2：首页卡已带脚注「不含已用完的食材」），不是待修的缺陷。
 - 偏好 GET 404=首次设置态（非错误）；PUT 全量替换 upsert（首次也 200），**漏传列表=静默清空 → 永远六字段整表提交**。
-- 采购 DELETE 默认是**软删除**（置 `status='cancelled'`）**且幂等**（已取消再删直接返回、不报错）；status 含 `cancelled`；勾选只改状态不自动入库/下单。**已取消的条目可以永久删除**：`DELETE /shopping-items/{id}?hard=true`（前端 `api/shopping.ts` 已封装；非 cancelled 状态硬删会 409 `STATE_CONFLICT`）。`seed.py` 仍不清采购数据 → 演示/测试账号会累积「已取消」行，录制前需手工清。
+- 采购 DELETE 默认是**软删除**（置 `status='cancelled'`）**且幂等**（已取消再删直接返回、不报错）；status 含 `cancelled`；勾选只改状态不自动入库/下单。**已取消的条目可以永久删除**：`DELETE /shopping-items/{id}?hard=true`（前端 `api/shopping.ts` 已封装；非 cancelled 状态硬删会 409 `STATE_CONFLICT`）。~~`seed.py` 仍不清采购数据~~ → **已修**：seed 现会清理演示账户遗留的采购数据（含已取消项，`scripts/seed.py:134-139`）。
 - confirm（Sprint 3）需头 `Idempotency-Key`(UUID) + 行级 `meal_plan_ingredient_id`（ADR-0002，05 §7 示例缺此字段是 P0 文档错误）。
 
 ## 5. 运行与协作
@@ -78,8 +78,8 @@ api → services → domain / repositories → db      ＋  独立的 ai 层
 
 | 规则 | 位置 |
 |---|---|
-| 「今天」（按 `APP_TIMEZONE`） | `app/services/inventory_service.py:26-28` `current_date()` |
-| 临期状态派生 | `app/services/inventory_service.py:31-39` `inventory_status()` |
+| 「今天」（按 `APP_TIMEZONE`） | `app/domain/expiry.py:18` `current_date()` |
+| 临期状态派生 | `app/domain/expiry.py:23` `inventory_status()` |
 | 临期窗口常量 | `app/domain/expiry.py:15` `EXPIRING_WINDOW_DAYS = 3`（repository 已改为引用该常量，**不再是双源**） |
 | 幂等请求哈希 | `app/services/meal_plan_service.py:47-62` `compute_request_hash()` |
 | `source_type` 推导 | `app/services/meal_plan_service.py:65-72` `plan_source_type()`（服务端推导，客户端不得传） |
@@ -125,7 +125,7 @@ FastAPI 路由 (app/api/v1/endpoints/*.py)     —— 薄：取 current_user.id�
      → 转 response
 ```
 
-**每一次数量变化都必须同时写一条流水**，不变量：`sum(delta_quantity) == 当前 quantity`。流水表是 append-only。应用账号对流水只有 SELECT/INSERT 是**设计约定**（ADR-0002 §影响），**仓库里目前没有应用账号的授权脚本**，落地部署时需要补。
+**每一次数量变化都必须同时写一条流水**，不变量：`sum(delta_quantity) == 当前 quantity`。**流水表是 append-only。应用账号对流水只有 SELECT/INSERT 是**设计约定**（ADR-0002 §影响），授权脚本见 [`scripts/provision-app-role.sql`](scripts/provision-app-role.sql)（README「最小权限模板」）。**
 
 ### 乐观锁与并发
 
@@ -158,7 +158,7 @@ FastAPI 路由 (app/api/v1/endpoints/*.py)     —— 薄：取 current_user.id�
 - 「今天」= `current_date()` = `datetime.now(ZoneInfo(settings.app_timezone)).date()`，`app_timezone` 默认 `Asia/Shanghai`。
 - **绝不要用 `date.today()` 或不带 `ZoneInfo` 的 `datetime.now()`**。用户表没有时区字段，MVP 全局统一时区（ADR-0001）。
 - **时间戳一律 UTC**（`datetime.now(UTC)`），只有「日期」按用户时区解释。
-- ~~`EXPIRING_WINDOW_DAYS = 3` 在 service 里，repository 的 SQL 又字面量写了一遍 3~~ → **已修**：常量已上移到 `app/domain/expiry.py:15`，`inventory_repository.py:213,219` 改为引用该常量，**改窗口只需改一处**。
+- ~~`EXPIRING_WINDOW_DAYS = 3` 在 service 里，repository 的 SQL 又字面量写了一遍 3~~ → **已修**：常量已上移到 `app/domain/expiry.py:15`，`inventory_repository.py:232,238` 改为引用该常量，**改窗口只需改一处**。
 
 ### 错误处理
 
@@ -168,10 +168,10 @@ FastAPI 路由 (app/api/v1/endpoints/*.py)     —— 薄：取 current_user.id�
 {"code": "...", "message": "...", "request_id": "..."}
 ```
 
-- `details` 只在异常显式携带时才出现（Sprint 1 无代码填充）。
+- `details` 只在异常显式携带时才出现（目前仅 AI 禁忌冲突的 `conflicts`）。
 - **字段级校验错误不会回传给客户端** —— 统一转成 400 `VALIDATION_ERROR`（刻意为之：避免回显含密码的请求体）。
 - `request_id` 由 `X-Request-ID` 请求头透传或 `uuid4().hex` 生成，同时进响应体和 `X-Request-ID` 响应头；日志里由 `RequestIdFilter` 自动带上。
-- 已定义但**尚未被使用**的 AI 错误类：`AIOutputInvalidError`(422)、`RateLimitedError`(429)、`AIProviderError`(502)、`AITimeoutError`(504) —— AI 层落地时直接用它们。
+- AI 错误类**已全部启用**（AI 层落地，PR #45 起）：`AIOutputInvalidError`(422)、`RateLimitedError`(429)、`AIProviderError`(502)、`AITimeoutError`(504) —— 由 `app/ai/errors_map.py` 统一映射厂商响应。
 
 ---
 
@@ -236,11 +236,11 @@ npm run lint / typecheck / test / build
 npm run test -- tests/format.spec.ts   # 单个测试文件
 ```
 
-> Vitest 的 `include` 是 `tests/**/*.spec.ts` —— **放在 `src/` 里的 spec 会被静默忽略**。
+> Vitest 的 `include` 已扩为 `['tests/**/*.spec.ts', 'src/**/*.spec.ts']`（PR #16）—— 两处就近放置的 spec 都会执行，不再有「静默忽略」。
 
 ### 迁移
 
-迁移文件命名 `<YYYYMMDD>_<NNNN>_<slug>.py`，放 `backend/alembic/versions/`。当前只有一个 head（`20261121_0002` → `20261120_0001`）。**只有 B 组能写迁移**；迁移与模型改动必须在同一个 PR 内；禁止手改已合并的迁移。
+迁移文件命名 `<YYYYMMDD>_<NNNN>_<slug>.py`，放 `backend/alembic/versions/`。当前单一 head `20261212_0003`（链：`20261120_0001` → `20261121_0002` → `20261212_0003`）。**只有 B 组能写迁移**；迁移与模型改动必须在同一个 PR 内；禁止手改已合并的迁移。
 
 ---
 
