@@ -10,6 +10,7 @@ import random
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from threading import RLock
 
 from app.core.errors import AIProviderError
 
@@ -58,46 +59,52 @@ class CircuitBreaker:
     _failures: int = field(default=0, init=False)
     _opened_at: datetime | None = field(default=None, init=False)
     _probe_in_flight: bool = field(default=False, init=False)
+    # FastAPI 的 sync 端点跑在线程池里，状态变更必须互斥；RLock 允许 on_failure → _trip 重入
+    _lock: RLock = field(default_factory=RLock, repr=False)
 
     @property
     def state(self) -> BreakerState:
         """读取状态；OPEN 且已过重置时间则转为 HALF_OPEN。"""
-        if (
-            self._state is BreakerState.OPEN
-            and self._opened_at is not None
-            and datetime.now(UTC) - self._opened_at >= self.reset_timeout
-        ):
-            self._state = BreakerState.HALF_OPEN
-        return self._state
+        with self._lock:
+            if (
+                self._state is BreakerState.OPEN
+                and self._opened_at is not None
+                and datetime.now(UTC) - self._opened_at >= self.reset_timeout
+            ):
+                self._state = BreakerState.HALF_OPEN
+            return self._state
 
     def before_call(self) -> None:
         """调用前检查。OPEN 直接拒绝；HALF_OPEN 只允许一个探测请求。"""
-        state = self.state
-        if state is BreakerState.OPEN:
-            raise CircuitOpenError()
-        if state is BreakerState.HALF_OPEN:
-            if self._probe_in_flight:
+        with self._lock:
+            state = self.state
+            if state is BreakerState.OPEN:
                 raise CircuitOpenError()
-            self._probe_in_flight = True
+            if state is BreakerState.HALF_OPEN:
+                if self._probe_in_flight:
+                    raise CircuitOpenError()
+                self._probe_in_flight = True
 
     def on_success(self) -> None:
         """成功后复位。"""
-        self._state = BreakerState.CLOSED
-        self._failures = 0
-        self._opened_at = None
-        self._probe_in_flight = False
+        with self._lock:
+            self._state = BreakerState.CLOSED
+            self._failures = 0
+            self._opened_at = None
+            self._probe_in_flight = False
 
     def on_failure(self, *, counts_toward_breaker: bool = True) -> None:
         """失败后累计。HALF_OPEN 探测失败立即重新打开。"""
-        self._probe_in_flight = False
-        if not counts_toward_breaker:
-            return
-        if self._state is BreakerState.HALF_OPEN:
-            self._trip()
-            return
-        self._failures += 1
-        if self._failures >= self.fail_threshold:
-            self._trip()
+        with self._lock:
+            self._probe_in_flight = False
+            if not counts_toward_breaker:
+                return
+            if self._state is BreakerState.HALF_OPEN:
+                self._trip()
+                return
+            self._failures += 1
+            if self._failures >= self.fail_threshold:
+                self._trip()
 
     def _trip(self) -> None:
         self._state = BreakerState.OPEN

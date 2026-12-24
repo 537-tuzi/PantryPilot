@@ -98,7 +98,7 @@ def main() -> int:
     base_url = env.get("LLM_BASE_URL", "")
     api_key = env.get("LLM_API_KEY", "")
     model = env.get("LLM_MODEL", "")
-    timeout = env.get("LLM_TIMEOUT_SECONDS", "20")
+    timeout = env.get("LLM_TIMEOUT_SECONDS", "60")
 
     print("模型 API 配置：")
     print(f"  LLM_BASE_URL        = {base_url or '(空)'}")
@@ -136,7 +136,11 @@ def main() -> int:
         base_url=base_url,
         api_key=api_key,
         model=model,
-        timeout_seconds=float(timeout or 20),
+        timeout_seconds=float(timeout or 60),
+        # 思考调优三项与主链同一套构造参数：探针行为必须代表应用真实行为
+        max_completion_tokens=int(env.get("LLM_MAX_COMPLETION_TOKENS") or 16384),
+        thinking_type=env.get("LLM_THINKING_TYPE") or "",
+        reasoning_effort=env.get("LLM_REASONING_EFFORT") or "",
     )
     started = time.perf_counter()
     try:

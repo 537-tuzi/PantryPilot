@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     app_timezone: str = "Asia/Shanghai"
     jwt_algorithm: str = "HS256"
     jwt_access_token_expire_minutes: int = 60
+    rate_limit_enabled: bool = True
     database_url: str = "postgresql+psycopg://pantry:pantry@localhost:5432/pantrypilot"
     api_prefix: str = "/api/v1"
 

@@ -37,6 +37,16 @@
   命中 `UNIQUE(user_id, idempotency_key)` 则**重放同一份草稿**（不重复生成、不写库存），
   并用事务级互斥锁防并发同键。
 
+### 新增（AI 配置体验 · PR #123）
+- **「配 AI」不再靠摸索**：`bash scripts/bootstrap.sh` 交互式引导填写 LLM 三项、就地写入
+  `.env` 并自检；`README.md` 同步给出「填配置 → 重建后端 → 自检」的三步接入。
+- **新增 `scripts/check_llm.py` 配置/连通自检**：只查配置完整性，或加 `--live` 发一次最小
+  真实请求（解析「买了两个鸡蛋」），**绝不打印完整密钥**；也可经
+  `bash scripts/dev.sh check-llm` 在容器内运行。内置「key 被粘到下一行」等常见手误的显式提示。
+- **区分「没配」「key 失效」「余额不足」与「上游失败」**：`AI_NOT_CONFIGURED` /
+  `AI_AUTH_FAILED` / `AI_QUOTA_EXHAUSTED` 各自有专属中文文案（这三类靠「稍后重试」都解决不了），
+  不再一律折叠成「AI 服务暂时不可用」。
+
 ### 新增（前端 · A 组）
 - **核心闭环端到端走查脚本**（`frontend/tests/e2e/core-loop.mjs`）：登录→首页→新增→筛选深链→
   耗尽→临期→AI 降级→隐私说明→AI 关闭→采购→退出，16 步。
@@ -195,6 +205,27 @@
 - 前端 Dockerfile 改用 `npm ci` + 必需的 lockfile，镜像构建可重现（与 CI 一致）。
 - e2e 走查脚本遇异常不再丢掉已收集的失败项（原来只打印一句「走查异常」）。
 
+- **终审审计 5 项 S2 瑕疵修复**（`54f7e76` 跨栈审计披露，详见 `工程文档/07` §6.2 与 `09` §5）：
+  - `PlannerView.vue` 不再把 502 `AI_NOT_CONFIGURED` / `AI_AUTH_FAILED` 误标为「可重试」——
+    配置缺失与鉴权失败重试无意义，不再追加「点击重试生成将沿用幂等键…」的误导提示。
+  - `openai_compatible.py` 降档循环补上 `rejected in payload` 存在性守卫：厂商错误体泛泛提及
+    参数名而当前 payload 并未携带该参数时直接中止降档，最多 4 次原样复现 400 的冗余重试不再发生；
+    并清理 PR #119 后已无调用方的死代码（`_vendor_error_type` / `_format_unsupported` /
+    `_QUOTA_ERROR_TYPES` / `_AUTH_ERROR_TYPES`）。
+  - `scripts/check_llm.py` 探针与运行主链对齐：默认超时 20s → 60s，并透传
+    `LLM_MAX_COMPLETION_TOKENS` / `LLM_REASONING_EFFORT` / `LLM_THINKING_TYPE` 思考调优参数。
+  - 演示抓帧脚本与演示脚本场景 8 对齐 PR #123 的新文案：未配置环境命中的是
+    `AI_NOT_CONFIGURED` 专属提示，`capture-demo-scenes.mjs` 不再断言已不适用的「AI 服务暂时不可用」。
+  - `README.md` 测试基线计数对齐 `54f7e76` 实测（前端 49 文件 / 504 条，后端 32 文件 /
+    276 收集项、264 passed / 12 skipped）；快速排查段落修正「先重建容器、后自检」的顺序并给
+    compose 命令补 `--env-file .env`；本文件补记 PR #123 条目。
+
+- **P2 技术债批次修复**（2026-12-24，逐项核实后落地）：
+  - **AI 运行化**：`usage.py` 接入（Provider 解析响应 `usage` → 审计表 `input_tokens/output_tokens/usage_present` 不再恒 0）；`validator.validate_drafts` 接入录入端（过敏原/忌口 400 硬拦截 + uncertainties 补齐 + 单位归一）；`context.sanitize_text` 接入录入文本与规划 note（NFKC + 不可见字符清洗）；`resilience` 熔断器按（端点, 模型）维度接入 Provider（网络/5xx/429 计入熔断，4xx/422 业务失败不计入；状态变更加 RLock）。`context.build_context`（需 prompt v2 + 全链路 e2e）、`schema`（strict 模式需厂商能力探测）、`coverage`（菜谱检索属产品级功能）保持单测完备、待专项接线。
+  - **安全基建**：登录/注册限流（slowapi，注册 10/分钟、登录 5/分钟，429 统一 `RATE_LIMITED` 信封，测试夹具整体关闭）；`X-Request-ID` 白名单校验（`request_id.py` 既有）；4xx/5xx 统一结构化日志（method/path/code + request_id，不落请求体）；日志脱敏补 `api_key=`/`secret_key=`/Basic/Cookie；`MealPlanRepository` 两处锁查询补 `populate_existing=True`。
+  - **次要债务**：删除 `models/enums.py`（零引用）、`ConflictError`（与 `StateConflictError` 重复）、conftest 死函数 `_unsafe_legacy_db_session`；`dev.sh test` 前置 `build --quiet`（依赖漂移假绿）；CI 加 `docker compose config -q`；`test_errors.py` 测试路由用例后清理。
+  - 验证：`ruff check/format` 122 文件全绿；`py_compile` 全通过；真实依赖 import 冒烟 + TestClient 实测限流（第 6 次请求 429 `RATE_LIMITED`）与熔断行为（5 连败 → OPEN → 拒绝）。
+
 ### 文档与台账
 - **开源交付补齐最后两项**（文档/08 §6 / §7 发布检查）：
   - **新增 `LICENSE`（MIT）** —— 团队选定 MIT；全文与 SPDX 标准文本**逐字节一致**（正文 1006 字符）。
@@ -240,6 +271,28 @@
 - **答辩 PPT 草稿**（`docs/PPT.md`）：12 页 + 演讲备注。
 - **README 重写**：基于全仓实测审查，368 行新增 / 110 行删除。
 - 前端详设决策表收尾：D4（PO 已确认）、D17（分页页码已镜像）。
+
+- **README「已知限制」按缺陷闭环实况更新**（2026-12-24）：「尚未修复的缺陷（2 个待修）」章节改为
+  「台账缺陷闭环（21/21 已关闭）」——BUG-014 已修（提示随草稿持久化、同键重放原样恢复）；
+  删除已修复的「库存列表 ORDER BY 非全序」条目；`populate_existing()` 缺失条目收窄为
+  `MealPlanRepository`（库存仓储已补）。
+
+- **文档口径全仓对齐**（2026-12-24）：`CLAUDE.md` §6 测试计数（后端 276 收集项 / 32 文件、前端 49 文件 504 用例）
+  与 §10 #14/#15 改标已修（库存仓储全序排序与 `populate_existing` 均已上线，剩 `MealPlanRepository` 一处仍开放）；
+  `docs/PPT.md` 与 `docs/项目总结.md` 缺陷口径改为 21/21 全关闭、交付物状态更新（LICENSE 定稿 MIT、Tag `v1.0.0`）；
+  验收报告「当前值」指针更新至 2026-12-24；修复 LICENSE 备忘的失效相对链接。
+
+- **CLAUDE.md 深度一致性审查修复 10 处滞后**（2026-12-24，逐条对照代码）：
+  - §4 契约总则的 `details` / 422 口径更新（AI 禁忌冲突 `conflicts` 与 `AI_OUTPUT_INVALID` 已落地）；
+  - §8 领域规则位置表更新 —— `current_date()` / `inventory_status()` 已随 domain 层填实迁至
+    `app/domain/expiry.py:18/23`（原文档仍指 `inventory_service.py` 旧行号）；
+  - `EXPIRING_WINDOW_DAYS` 引用行号 213,219 → 232,238；`seed.py` 采购清理已加（"需手工清"过时）；
+  - §9 Vitest `include` 已含 `src/**`（PR #16，原文与 §10 #16 自相矛盾）、迁移链更新至
+    `20261212_0003`；"仓库无应用账号授权脚本"过时（`scripts/provision-app-role.sql` 已存在）；
+    AI 错误类"尚未被使用"过时（已由 `errors_map.py` 全部启用）。
+  - README / PPT / 项目总结 / 验收报告的 AI 五层护栏、超时契约、钳位上限等断言经逐条读码核验**全部一致**。
+
+- **文档精进批次**（2026-12-24）：README「AI 安全护栏」更新为**六层**（补熔断器、token 计量、录入端过敏原校验与 `sanitize_text` 出站清洗现状）；「核心工程亮点」与「当前交付状态」同步三道过敏原防线口径；技术栈表补 slowapi 限流与熔断；`CLAUDE.md` 契约总则新增三条（录入端 `warnings` 非空语义、登录/注册限流契约与测试关闭方式、`CircuitOpenError`）；`工程文档/06` §2 模块接线全景表按 P2 后实况更新 6 行、§3.3 两项遗留标注已闭环；`工程文档/07` §6.2 补 AUDIT-S2-01~05 闭环注记。
 
 ### 工程
 - CI 后端 job 因依赖漂移全面失败 → 已钳定并定位（`scripts/` 仍不在 ruff 覆盖范围内，待 C 组）。

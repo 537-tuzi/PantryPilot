@@ -57,11 +57,6 @@ class StateConflictError(AppError):
     code = "STATE_CONFLICT"
 
 
-class ConflictError(AppError):
-    status_code = 409
-    code = "STATE_CONFLICT"
-
-
 class MethodNotAllowedError(AppError):
     status_code = 405
     code = "METHOD_NOT_ALLOWED"
@@ -147,6 +142,17 @@ async def app_error_handler(
     from app.core.request_id import get_request_id
 
     request_id = get_request_id()
+    # 4xx/5xx 统一落一行结构化日志（含 request_id），排查线上问题不再靠猜；
+    # 只记 method/path/code，不落请求体，避免回显敏感内容。
+    # 直接调用 handler 的单元测试会用极简 scope（无 method/path 键），防御式取值。
+    scope = request.scope
+    logging.getLogger(__name__).info(
+        "%s %s -> %s %s",
+        scope.get("method", "-"),
+        scope.get("path", "-"),
+        exc.status_code,
+        exc.code,
+    )
     payload: dict[str, Any] = {
         "code": exc.code,
         "message": exc.message,
@@ -191,3 +197,8 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
         "Unhandled application error\n%s", format_exception_for_log(exc)
     )
     return await app_error_handler(request, InternalServerError("Internal server error"))
+
+
+async def rate_limit_exceeded_handler(request: Request, exc: Exception) -> JSONResponse:
+    """把 slowapi 的 429 转成统一错误信封（前端按 code 显示「请稍后再试」）。"""
+    return await app_error_handler(request, RateLimitedError("操作过于频繁，请稍后再试"))

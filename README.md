@@ -54,7 +54,7 @@
 
 - **事务安全与并发控制**：库存变更统一在 `app/services/` 单事务边界提交，强制要求 `expected_version` 乐观锁（`409 STATE_CONFLICT` 后前端展示字段级差异并支持一键采用服务端最新值）；计划确认扣减强制 `Idempotency-Key` + `meal_plan_confirmations` 快照重放 + 按 `inventory_item_id` 升序 `SELECT ... FOR UPDATE` 防死锁。
 - **高精度与统一时区**：全链路数量采用 `NUMERIC(12,3)` / 预算 `NUMERIC(10,2)` 字符串传输，前端以千分位整数（`milliunits`）/ 整数分运算，杜绝 `parseFloat` 精度往返；遵循 [ADR-0001](docs/adr/0001-app-timezone.md)，以可配置的 `APP_TIMEZONE` / `VITE_APP_TIMEZONE`（默认 `Asia/Shanghai`）按纯日历日在读取期推导临期状态，不落库陈旧状态。
-- **双层过敏原与忌口护栏**：后端 `AIService` 在落库膳食计划前执行 NFKC 精确匹配硬拦截（命中返回 `400 VALIDATION_ERROR` 与 `details.conflicts`）；前端详情页追加子串二次扫描兜底与「已逐项核对成分」强制确认勾选。
+- **三道过敏原与忌口防线**：后端 `AIService` 在规划落库与录入建草稿两个路径上都执行 NFKC 精确匹配硬拦截（命中返回 `400 VALIDATION_ERROR` 与 `details.conflicts`）；前端详情页追加子串二次扫描兜底与「已逐项核对成分」强制勾选确认。
 - **规划会话持久化与跨标签防护**：`usePlannerSessionStore` 按当前登录账号（基于 JWT `sub` / `user.id`）在 `sessionStorage` 中隔离持久化规划表单草稿与最近 10 条膳食计划，支持侧边栏切换与刷新恢复，在途请求通过 `sessionEpoch` 隔离防串号，登出 / 401 / 换号自动清理。
 
 ---
@@ -87,8 +87,8 @@ flowchart TB
 | **前端框架** | Vue `^3.5.0`、TypeScript `~5.6.0`（`strict`）、Vite `^5.4.0`（Node `20`） | 仅 `<script setup lang="ts">`，请求集中封装在 `frontend/src/api/` |
 | **前端状态与组件** | Pinia `^2.2.0`、Vue Router `^4.4.0`、Element Plus `^2.10.0`、Axios `^1.7.0` | 显式按需注册 25 个 Element Plus 插件（含 4 个服务类），全页面统一四态（加载/空/错/401） |
 | **后端框架** | Python `>=3.11`（`python:3.11-slim`）、FastAPI `>=0.115,<1.0`、Uvicorn、Pydantic v2 | `AppError` 统一错误信封 `{code, message, request_id, details?}`，不向客户端回显敏感字段 |
-| **数据存储与安全** | PostgreSQL `16-alpine`、SQLAlchemy `>=2.0`、Alembic `>=1.13`、`psycopg[binary]`、`pyjwt`、`argon2-cffi` | 不使用 SQLite；提供 `pantrypilot_app` 最小权限脚本，限制流水与 AI 审计表仅允许 `SELECT, INSERT` |
-| **AI 接入与适配** | `httpx >=0.27` + 自研 `OpenAICompatibleProvider` | 通过工厂与契约完全隔离，支持真实厂商及零成本本地替身 |
+| **数据存储与安全** | PostgreSQL `16-alpine`、SQLAlchemy `>=2.0`、Alembic `>=1.13`、`psycopg[binary]`、`pyjwt`、`argon2-cffi`、`slowapi` | 不使用 SQLite；登录/注册按 IP 限流（10/5 每分钟，429 `RATE_LIMITED`）；提供 `pantrypilot_app` 最小权限脚本，限制流水与 AI 审计表仅允许 `SELECT, INSERT` |
+| **AI 接入与适配** | `httpx >=0.27` + 自研 `OpenAICompatibleProvider` | 通过工厂与契约完全隔离，支持真实厂商及零成本本地替身；内置熔断器与响应 token 用量采集（回填审计表） |
 | **部署与代理** | Docker Compose v2、Nginx `1.27-alpine` | Nginx 使用 Docker DNS `127.0.0.11` 动态解析后端，`proxy_read_timeout 120s` |
 
 ---
@@ -143,13 +143,14 @@ flowchart TB
 
 ## AI 安全护栏与模型接入
 
-### 五层安全与可控机制
+### 六层安全与可控机制
 
 1. **架构物理隔离**：`backend/app/ai/` 独立于数据库层与路由层，通过 AST 静态测试（`backend/tests/ai/test_layering.py`）禁止其直接导入 `models` / `repositories` / `services`。
-2. **版本化 Prompt 与注入防御**：锁定 `ingredient_draft.v1` 与 `meal_plan.v1`（附 16 位 SHA-256 内容校验和），用户输入包裹在 `<<<USER_DATA>>>` 及每次请求随机生成的 `<data id="...">` 边界内，并对不可见字符、双向控制符执行 NFKC 清洗与上下文长度限制（最多 40 条库存、8000 字符、500 字备注）。
-3. **结构化兼容与严格校验**：优先尝试 `response_format={"type": "json_object"}`，遇到不支持的厂商自动降级为 `prompt_embedded` 模式重解析；严格拒绝 `NaN`/`Infinity`、非法数值及 `expiry_date < purchase_date`（`422 AI_OUTPUT_INVALID`）。
-4. **双层过敏原与忌口拦截**：服务端硬拦截拒绝写入任何包含过敏原/忌口的菜品与用料，前端结果页提供二次子串扫描与强制勾选确认兜底。
-5. **只出草稿与失败开放审计**：`ai_invocations` 仅存储请求 SHA-256 摘要（不存原始隐私文本与密钥）且记录失败不影响主流程；三项模型变量任意缺失即自动退回 502 降级模式。
+2. **版本化 Prompt 与注入防御**：锁定 `ingredient_draft.v1` 与 `meal_plan.v1`（附 16 位 SHA-256 内容校验和），用户输入包裹在 `<<<USER_DATA>>>` 及每次请求随机生成的 `<data id="...">` 边界内，并对不可见字符、双向控制符执行 NFKC 清洗（`context.sanitize_text` 已接入录入文本与规划备注的出站路径）与上下文长度限制（最多 40 条库存、8000 字符、500 字备注）。
+3. **结构化兼容与严格校验**：优先尝试 `response_format={"type": "json_object"}`，遇到不支持的厂商自动降级为 `prompt_embedded` 模式重解析（降档前校验参数仍在请求体内，杜绝冗余重试）；严格拒绝 `NaN`/`Infinity`、非法数值及 `expiry_date < purchase_date`（`422 AI_OUTPUT_INVALID`）。
+4. **三道过敏原与忌口防线**：① 服务端**规划端**硬拦截拒绝生成含过敏原/忌口的菜品与用料（`400` + `details.conflicts`）；② 服务端**录入端**同步拦截（`validate_drafts`，命中不建草稿，附带单位归一与过期提醒）；③ 前端结果页子串二次扫描兜底与「已逐项核对成分」强制勾选确认。
+5. **只出草稿与失败开放审计**：`ai_invocations` 仅存储请求 SHA-256 摘要（不存原始隐私文本与密钥），**真实记录 token 用量**（`input_tokens`/`output_tokens`/`usage_present`）且审计失败不影响主流程；三项模型变量任意缺失即自动退回 502 降级模式。
+6. **上游故障熔断**：同一（端点, 模型）连续 5 次不可用类失败（网络/超时/5xx/429）后熔断打开，后续请求快速失败返回 502（不再白耗等待与 token），30 秒后半开放放行单个探测请求；鉴权/额度类 4xx 不计入熔断。
 
 ### 方式一：接入真实 OpenAI 兼容模型（可选）
 
@@ -164,11 +165,12 @@ flowchart TB
 > #    LLM_BASE_URL=https://api.minimax.cn/v1
 > #    LLM_API_KEY=你的服务端密钥
 > #    LLM_MODEL=MiniMax-M3.1-Flash
-> # ② 自检（配置完整度 + 可选的连通验证；**绝不打印完整密钥**）
+> # ② 改完 .env 要让后端重新读环境变量（env_file 与变量替换都在**创建容器**时读取）：
+> docker compose -f deploy/docker-compose.yml --env-file .env up -d --force-recreate backend
+> # ③ 自检（配置完整度 + 可选的连通验证；**绝不打印完整密钥**）—— 放在重建之后，
+> #    容器内探针读到的才是新配置
 > bash scripts/dev.sh check-llm          # 只查配置完整性
 > bash scripts/dev.sh check-llm --live   # 发一次最小真实请求（消耗极少 token）
-> # ③ 改完 .env 要让后端重新读环境变量：
-> #    docker compose -f deploy/docker-compose.yml up -d --force-recreate backend
 > ```
 >
 > 三项缺任意一项 → AI 端点按设计返回 **502 `AI_NOT_CONFIGURED`**，网页会明确提示
@@ -280,7 +282,7 @@ npm run dev    # 访问 http://localhost:5200，/api 自动代理至 http://loca
 
 ### 后端校验与测试
 
-- **代码规模**：`backend/tests/` 包含 **31 个测试文件 / 236 个测试函数**（258 个参数化测试收集项）及 6 份 L2 AI 评测 JSON 用例。
+- **代码规模**：`backend/tests/` 包含 **32 个测试文件 / 276 个收集项**（264 passed / 12 skipped）及 6 份 L2 AI 评测 JSON 用例。
 - **常用命令**：
 
 ```bash
@@ -298,7 +300,7 @@ ruff format --check app tests
 mypy app
 ```
 
-> 说明：未配置 `TEST_MAINTENANCE_DATABASE_URL`、`TEST_APP_DATABASE_URL` 时，对应 2 条真实跨连接并发用例与 1 条应用最小权限用例会自动跳过（`246 passed, 12 skipped` 为未配可选测试角色且部分 L2 护栏用例占位时的标准实测基线）。
+> 说明：未配置 `TEST_MAINTENANCE_DATABASE_URL`、`TEST_APP_DATABASE_URL` 时，对应 2 条真实跨连接并发用例与 3 条应用最小权限参数化用例会自动跳过（`264 passed, 12 skipped` 为未配可选测试角色且部分 L2 护栏用例占位时的标准实测基线）。
 
 ### 前端校验与测试
 
@@ -306,7 +308,7 @@ mypy app
 cd frontend
 npm run lint        # ESLint 9 (Vue + TS) 静态检查
 npm run typecheck   # vue-tsc --noEmit 严格类型检查
-npm run test        # Vitest 单元测试（46 个测试文件 / 481 条用例，全 mock service 层）
+npm run test        # Vitest 单元测试（49 个测试文件 / 504 条用例，全 mock service 层）
 npm run build       # 类型校验 + Vite 生产打包
 ```
 
@@ -434,14 +436,16 @@ dev/<成员名>    个人/组开发分支（如 dev/psh、dev/dyl 等，每日�
 按 [文档/08](文档/08_部署运维与开源交付手册.docx) §7 发布检查的「**已知限制披露**」要求如实列出。
 每一条都是**实测/读码确认**过的，不是泛泛而谈；完整记录见 `CLAUDE.md` §10 与台账「缺陷跟踪」。
 
-### 尚未修复的缺陷（台账 2 个待修，均在服务端）
+### 台账缺陷闭环（BUG-001~021 全部 21/21 已关闭）
 
-| 编号 | 现象 | 影响 | 归属 |
+台账登记的 **21 个真实缺陷（6×S1 + 15×S2）已全部修复关闭，并通过专项回归用例锁定**（含最后关闭的两个服务端缺陷，均已合入 `main`）；2026-12-24 终审跨栈审计披露的 **5 项 S2 瑕疵（AUDIT-S2-01~05）也已全部修复**（PR #126）。
+
+| 编号 | 现象 | 影响 | 修复 |
 |---|---|---|---|
 | **BUG-013** | 上游厂商的「余额不足（402）/ key 失效（401）」被折叠成笼统的 502 `AI_PROVIDER_ERROR` | 前端只能提示「请稍后重试」，而余额问题**重试没有用**；真实厂商错误码只出现在 `message` 文本里，而规范要求按 `code` 分支 | ✅ 已修：新增 `AI_QUOTA_EXHAUSTED`(402) 与 `AI_AUTH_FAILED`(502)，前端按 code 给「充值 / 换 key」的可执行提示 |
-| **BUG-014** | 幂等重放同一草稿时丢掉模型的 `warnings` / `constraint_notes` | 重试拿到的是同一份草稿，但**没有风险提示**；与 ADR-0002「重放返回逐字节相同的响应体」不一致 | B/C 组（需把提示随草稿持久化） |
+| **BUG-014** | 幂等重放同一草稿时丢掉模型的 `warnings` / `constraint_notes` | 重试拿到的是同一份草稿，但**没有风险提示**；与 ADR-0002「重放返回逐字节相同的响应体」不一致 | ✅ 已修：提示随草稿的 `constraints` JSON 持久化（`_ai_warnings` / `_ai_constraint_notes`），同键重放时原样恢复返回 |
 
-> 前端侧都已绕开（不按 `message` 文本分支、门禁 fail-closed），但**根治要等服务端改**。
+> 终审审计 5 项 S2（502 可重试误判、Provider 降档冗余重试、自检探针超时、演示脚本文案、文档计数对齐）的修复记录见 `CHANGELOG.md` 与 `工程文档/07` §6.2。
 
 ### 已知的工程限制（不影响功能闭环，但应当知情）
 
@@ -450,16 +454,18 @@ dev/<成员名>    个人/组开发分支（如 dev/psh、dev/dyl 等，每日�
   SELECT/INSERT」**没有数据库层强制**，追加式审计目前**只靠应用代码自律**。需补最小权限应用账号。
 - **JWT 无吊销机制**：没有刷新端点、没有服务端登出、没有 `token_version`/`jti`/改密路径 ——
   令牌泄露后 **60 分钟内不可作废**；「登出」仅客户端清 token。
-- **登录/注册无限流**：依赖里也没有限流库，未知邮箱已用假哈希对齐耗时（消除用户枚举时序侧信道），
-  但**没有**速率限制。
-- **`X-Request-ID` 完全由客户端控制**，无字符/长度校验；**4xx 与认证失败不落日志**。
-- **库存列表的 `ORDER BY` 不是全序**：同到期日的条目分页会随无关编辑漂移，可能漏掉或重复显示。
-- **`SELECT ... FOR UPDATE` 不刷新 identity map**（缺 `populate_existing()`），理论上可能读到陈旧数量。
+- **登录/注册限流已接入**（P2 闭环）：`slowapi` 按 IP 限次（注册 10/分钟、登录 5/分钟），
+  超限返回 429 `RATE_LIMITED`；未知邮箱已用假哈希对齐耗时（消除用户枚举时序侧信道）。
+- **`X-Request-ID` 已加字符白名单校验**（1~64 位 `[A-Za-z0-9._-]`，非法即重新生成）；
+  **4xx/5xx 已统一落结构化日志**（method/path/code + request_id，不落请求体）；
+  日志脱敏已覆盖 `api_key=`/`secret_key=`/`Authorization: Basic`/`Cookie`。
+- **`MealPlanRepository` 的锁查询已补 `populate_existing(True)`**（与库存仓储一致，
+  identity map 不再返回陈旧实体）。
 - **AI 成功路径未在默认配置里验收**：仓库**不带**任何 Key；`LLM_API_KEY` / `LLM_MODEL` 为空时（网页会提示
   「本实例尚未配置 AI 模型服务，请管理员在 `.env` 设置 …」，见 `502 AI_NOT_CONFIGURED`）
   端点返回 502、前端诚实降级。成功路径用仓内的 OpenAI 兼容测试替身
   `frontend/tests/e2e/fake-llm.mjs` 离线验证（不花钱、不外发数据）。
-- **CI 从不构建 Docker 镜像**，也不校验 `docker compose config`；`scripts/` 不在 ruff 覆盖范围内。
+- **CI 校验 `docker compose config`**，`scripts/` 不在 ruff 覆盖范围内（CI 不构建 Docker 镜像）。
 - **数据规模**：临期页前端渲染上限 100 条（超出部分引导到库存页分页查看）——
   首页统计与库存列表 total **口径不同是有意的**（首页卡已带脚注「不含已用完的食材」）。
 
@@ -468,5 +474,5 @@ dev/<成员名>    个人/组开发分支（如 dev/psh、dev/dyl 等，每日�
 ## 当前交付状态
 
 - **全栈核心闭环与前端页面已全部就绪**：Sprint 1~3 确定性业务（认证与用户隔离、个人偏好、库存 CRUD/乐观锁/审计流水、临期读取推导、首页概览、计划详情/幂等行锁确认扣减、采购清单状态机/导入与永久删除）及 **UI-01 ~ UI-10** 前端界面全部交付，近期已完成 AI 膳食规划表单草稿与最近计划按账号会话持久化及跨标签并发隔离加固。
-- **AI 能力已全链路贯通并支持双重验证**：`backend/app/ai/`、`ai_invocations` 审计表与双层过敏原护栏已合入主干；既可对接真实 OpenAI 兼容模型（已通过实测验证），也可在无密钥环境安全降级或使用 `fake-llm.mjs` 离线跑通全部闭环。
-- **质量验证**：前端 **46 个测试文件 / 481 条 Vitest 用例**与类型/代码风格/构建门禁全绿；后端 **31 个测试文件 / 236 个测试函数**覆盖 API、AI 契约/护栏/分层守卫、幂等并发与表权限基线。详细进度与验收状态以 [10_工程管理台账.xlsx](10_工程管理台账.xlsx) 为准。
+- **AI 能力已全链路贯通并支持双重验证**：`backend/app/ai/`、`ai_invocations` 审计表（含 token 计量）与三道过敏原防线已合入主干；既可对接真实 OpenAI 兼容模型（已通过实测验证），也可在无密钥环境安全降级或使用 `fake-llm.mjs` 离线跑通全部闭环。
+- **质量验证**：前端 **49 个测试文件 / 504 条 Vitest 用例**与类型/代码风格/构建门禁全绿；后端 **32 个测试文件 / 276 个收集项**（264 passed / 12 skipped）覆盖 API、AI 契约/护栏/分层守卫、幂等并发与表权限基线。详细进度与验收状态以 [10_工程管理台账.xlsx](10_工程管理台账.xlsx) 为准。

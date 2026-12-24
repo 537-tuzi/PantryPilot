@@ -125,6 +125,8 @@ cmd_test() {
   require_docker
   load_env
   cmd_test_db
+  info "构建测试镜像（requirements 无变化时命中缓存，秒级完成；避免依赖漂移假绿）"
+  dc_test build --quiet backend-test
   info "在容器内执行 pytest"
   local extra_env=()
   if url="$(maintenance_url_in_container)"; then

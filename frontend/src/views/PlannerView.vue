@@ -386,8 +386,11 @@ async function onGenerate(event?: Event): Promise<void> {
     // PR #84 后，后端已为 `POST /ai/meal-plans` 兑现 `Idempotency-Key`（UUID 校验 + 事务级互斥锁）：
     // 若因网络/超时等可重试原因未拿到响应而上次请求实际已落库草稿，点击「重试生成」沿用同一 Key
     // 会直接重放同一份草稿，不会重复生成或扣减库存。
+    // 配置缺失 / 鉴权失败重试无意义，502 也可能是这两类，不能一律引导「重试生成」。
     const retryable =
-      err.status === 502 ||
+      err.code !== 'AI_NOT_CONFIGURED' &&
+      err.code !== 'AI_AUTH_FAILED' &&
+      (err.status === 502 ||
       err.status === 503 ||
       err.status === 504 ||
       err.code === 'AI_PROVIDER_ERROR' ||
@@ -396,7 +399,7 @@ async function onGenerate(event?: Event): Promise<void> {
       err.code === 'GATEWAY_TIMEOUT' ||
       err.code === 'SERVICE_UNAVAILABLE' ||
       err.code === 'NETWORK_ERROR' ||
-      (err.status === 0 && err.code !== 'AI_DISABLED')
+      (err.status === 0 && err.code !== 'AI_DISABLED'))
     let message: string
     if (isPlanConfirmedConflict) {
       message = '该请求对应的膳食计划已确认，如需生成新计划请再次点击「生成膳食计划」。'
