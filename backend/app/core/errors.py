@@ -144,8 +144,14 @@ async def app_error_handler(
     request_id = get_request_id()
     # 4xx/5xx 统一落一行结构化日志（含 request_id），排查线上问题不再靠猜；
     # 只记 method/path/code，不落请求体，避免回显敏感内容。
+    # 直接调用 handler 的单元测试会用极简 scope（无 method/path 键），防御式取值。
+    scope = request.scope
     logging.getLogger(__name__).info(
-        "%s %s -> %s %s", request.method, request.url.path, exc.status_code, exc.code
+        "%s %s -> %s %s",
+        scope.get("method", "-"),
+        scope.get("path", "-"),
+        exc.status_code,
+        exc.code,
     )
     payload: dict[str, Any] = {
         "code": exc.code,
