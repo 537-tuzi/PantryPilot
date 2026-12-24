@@ -26,25 +26,6 @@ from app.ai.prompts import (
 from app.ai.provider import AIProvider, MealPlanContext
 from app.core.errors import AIOutputInvalidError, AIProviderError, AITimeoutError
 
-# 厂商错误体的**结构化**类型字段里的关键词（不是自由文本 message，
-# 因此不违反「不按 message 文本分支」的规范）。
-_QUOTA_ERROR_TYPES = (
-    "insufficient_balance",
-    "insufficient_quota",
-    "billing_hard_limit",
-    "payment_required",
-    "quota_exceeded",
-)
-_AUTH_ERROR_TYPES = (
-    "authentication",
-    "invalid_api_key",
-    "invalid_authentication",
-    "permission_denied",
-    "unauthorized",
-    "account_deactivated",
-)
-
-
 logger = logging.getLogger(__name__)
 
 
@@ -230,7 +211,9 @@ class OpenAICompatibleProvider(AIProvider):
             if response.status_code != 400:
                 break
             rejected = _rejected_parameter(response)
-            if rejected is None:
+            # 厂商错误体泛泛提及参数名（如「thinking not supported」）但当前 payload
+            # 根本没带该参数时，重试只会原样复现 400 —— 直接中止降档。
+            if rejected is None or rejected not in payload:
                 break
             payload.pop(rejected, None)
             response = self._post(payload)
@@ -281,24 +264,6 @@ class OpenAICompatibleProvider(AIProvider):
         raise plan.error
 
 
-def _vendor_error_type(response: httpx.Response) -> str:
-    """提取厂商错误体里的**结构化**类型标识（error.type / error.code），取小写。
-
-    解析不出来就返回空串 —— 调用方据此退回「只看 HTTP 状态码」的旧逻辑。
-    """
-    try:
-        body = response.json()
-    except Exception:
-        return ""
-    if not isinstance(body, dict):
-        return ""
-    error = body.get("error")
-    if isinstance(error, dict):
-        parts = [str(error.get(key, "")) for key in ("type", "code")]
-        return " ".join(parts).lower()
-    return str(body.get("code", "")).lower()
-
-
 # 可以被厂商拒绝、因而去掉后重试的可选参数（顺序即降级优先级）。
 _REJECTABLE_PARAMS = (
     "thinking",
@@ -311,8 +276,7 @@ _REJECTABLE_PARAMS = (
 def _rejected_parameter(response: httpx.Response) -> str | None:
     """从 400 的错误体里判断是**哪个**可选参数被拒了。
 
-    这里读的是**厂商的报错文本**（不是用户数据），与既有的 `_format_unsupported` 同一套路。
-    认不出来就返回 None —— 调用方据此走「按 HTTP 状态码」的旧逻辑。
+    这里读的是**厂商的报错文本**（不是用户数据），认不出来就返回 None。
     """
     try:
         body = response.text.lower()
@@ -325,15 +289,3 @@ def _rejected_parameter(response: httpx.Response) -> str | None:
     if any(marker in body for marker in ("not supported", "unsupported")):
         return "response_format"
     return None
-
-
-def _format_unsupported(response: httpx.Response) -> bool:
-    """判断 400 是否因为端点不支持 response_format（据此降档重试）。"""
-    try:
-        body = response.text.lower()
-    except Exception:
-        return True
-    return any(
-        marker in body
-        for marker in ("response_format", "json_object", "not supported", "unsupported")
-    )

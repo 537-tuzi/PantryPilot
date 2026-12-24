@@ -164,11 +164,12 @@ flowchart TB
 > #    LLM_BASE_URL=https://api.minimax.cn/v1
 > #    LLM_API_KEY=你的服务端密钥
 > #    LLM_MODEL=MiniMax-M3.1-Flash
-> # ② 自检（配置完整度 + 可选的连通验证；**绝不打印完整密钥**）
+> # ② 改完 .env 要让后端重新读环境变量（env_file 与变量替换都在**创建容器**时读取）：
+> docker compose -f deploy/docker-compose.yml --env-file .env up -d --force-recreate backend
+> # ③ 自检（配置完整度 + 可选的连通验证；**绝不打印完整密钥**）—— 放在重建之后，
+> #    容器内探针读到的才是新配置
 > bash scripts/dev.sh check-llm          # 只查配置完整性
 > bash scripts/dev.sh check-llm --live   # 发一次最小真实请求（消耗极少 token）
-> # ③ 改完 .env 要让后端重新读环境变量：
-> #    docker compose -f deploy/docker-compose.yml up -d --force-recreate backend
 > ```
 >
 > 三项缺任意一项 → AI 端点按设计返回 **502 `AI_NOT_CONFIGURED`**，网页会明确提示
@@ -280,7 +281,7 @@ npm run dev    # 访问 http://localhost:5200，/api 自动代理至 http://loca
 
 ### 后端校验与测试
 
-- **代码规模**：`backend/tests/` 包含 **31 个测试文件 / 236 个测试函数**（258 个参数化测试收集项）及 6 份 L2 AI 评测 JSON 用例。
+- **代码规模**：`backend/tests/` 包含 **32 个测试文件 / 276 个收集项**（264 passed / 12 skipped）及 6 份 L2 AI 评测 JSON 用例。
 - **常用命令**：
 
 ```bash
@@ -298,7 +299,7 @@ ruff format --check app tests
 mypy app
 ```
 
-> 说明：未配置 `TEST_MAINTENANCE_DATABASE_URL`、`TEST_APP_DATABASE_URL` 时，对应 2 条真实跨连接并发用例与 1 条应用最小权限用例会自动跳过（`246 passed, 12 skipped` 为未配可选测试角色且部分 L2 护栏用例占位时的标准实测基线）。
+> 说明：未配置 `TEST_MAINTENANCE_DATABASE_URL`、`TEST_APP_DATABASE_URL` 时，对应 2 条真实跨连接并发用例与 3 条应用最小权限参数化用例会自动跳过（`264 passed, 12 skipped` 为未配可选测试角色且部分 L2 护栏用例占位时的标准实测基线）。
 
 ### 前端校验与测试
 
@@ -306,7 +307,7 @@ mypy app
 cd frontend
 npm run lint        # ESLint 9 (Vue + TS) 静态检查
 npm run typecheck   # vue-tsc --noEmit 严格类型检查
-npm run test        # Vitest 单元测试（46 个测试文件 / 481 条用例，全 mock service 层）
+npm run test        # Vitest 单元测试（49 个测试文件 / 504 条用例，全 mock service 层）
 npm run build       # 类型校验 + Vite 生产打包
 ```
 
@@ -469,4 +470,4 @@ dev/<成员名>    个人/组开发分支（如 dev/psh、dev/dyl 等，每日�
 
 - **全栈核心闭环与前端页面已全部就绪**：Sprint 1~3 确定性业务（认证与用户隔离、个人偏好、库存 CRUD/乐观锁/审计流水、临期读取推导、首页概览、计划详情/幂等行锁确认扣减、采购清单状态机/导入与永久删除）及 **UI-01 ~ UI-10** 前端界面全部交付，近期已完成 AI 膳食规划表单草稿与最近计划按账号会话持久化及跨标签并发隔离加固。
 - **AI 能力已全链路贯通并支持双重验证**：`backend/app/ai/`、`ai_invocations` 审计表与双层过敏原护栏已合入主干；既可对接真实 OpenAI 兼容模型（已通过实测验证），也可在无密钥环境安全降级或使用 `fake-llm.mjs` 离线跑通全部闭环。
-- **质量验证**：前端 **46 个测试文件 / 481 条 Vitest 用例**与类型/代码风格/构建门禁全绿；后端 **31 个测试文件 / 236 个测试函数**覆盖 API、AI 契约/护栏/分层守卫、幂等并发与表权限基线。详细进度与验收状态以 [10_工程管理台账.xlsx](10_工程管理台账.xlsx) 为准。
+- **质量验证**：前端 **49 个测试文件 / 504 条 Vitest 用例**与类型/代码风格/构建门禁全绿；后端 **32 个测试文件 / 276 个收集项**（264 passed / 12 skipped）覆盖 API、AI 契约/护栏/分层守卫、幂等并发与表权限基线。详细进度与验收状态以 [10_工程管理台账.xlsx](10_工程管理台账.xlsx) 为准。

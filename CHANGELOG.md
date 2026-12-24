@@ -37,6 +37,16 @@
   命中 `UNIQUE(user_id, idempotency_key)` 则**重放同一份草稿**（不重复生成、不写库存），
   并用事务级互斥锁防并发同键。
 
+### 新增（AI 配置体验 · PR #123）
+- **「配 AI」不再靠摸索**：`bash scripts/bootstrap.sh` 交互式引导填写 LLM 三项、就地写入
+  `.env` 并自检；`README.md` 同步给出「填配置 → 重建后端 → 自检」的三步接入。
+- **新增 `scripts/check_llm.py` 配置/连通自检**：只查配置完整性，或加 `--live` 发一次最小
+  真实请求（解析「买了两个鸡蛋」），**绝不打印完整密钥**；也可经
+  `bash scripts/dev.sh check-llm` 在容器内运行。内置「key 被粘到下一行」等常见手误的显式提示。
+- **区分「没配」「key 失效」「余额不足」与「上游失败」**：`AI_NOT_CONFIGURED` /
+  `AI_AUTH_FAILED` / `AI_QUOTA_EXHAUSTED` 各自有专属中文文案（这三类靠「稍后重试」都解决不了），
+  不再一律折叠成「AI 服务暂时不可用」。
+
 ### 新增（前端 · A 组）
 - **核心闭环端到端走查脚本**（`frontend/tests/e2e/core-loop.mjs`）：登录→首页→新增→筛选深链→
   耗尽→临期→AI 降级→隐私说明→AI 关闭→采购→退出，16 步。
@@ -194,6 +204,21 @@
   而 fastapi 0.165.x 仍按位置参数调用 → **所有 PR 的 CI 后端 job 全挂**。
 - 前端 Dockerfile 改用 `npm ci` + 必需的 lockfile，镜像构建可重现（与 CI 一致）。
 - e2e 走查脚本遇异常不再丢掉已收集的失败项（原来只打印一句「走查异常」）。
+
+- **终审审计 5 项 S2 瑕疵修复**（`54f7e76` 跨栈审计披露，详见 `工程文档/07` §6.2 与 `09` §5）：
+  - `PlannerView.vue` 不再把 502 `AI_NOT_CONFIGURED` / `AI_AUTH_FAILED` 误标为「可重试」——
+    配置缺失与鉴权失败重试无意义，不再追加「点击重试生成将沿用幂等键…」的误导提示。
+  - `openai_compatible.py` 降档循环补上 `rejected in payload` 存在性守卫：厂商错误体泛泛提及
+    参数名而当前 payload 并未携带该参数时直接中止降档，最多 4 次原样复现 400 的冗余重试不再发生；
+    并清理 PR #119 后已无调用方的死代码（`_vendor_error_type` / `_format_unsupported` /
+    `_QUOTA_ERROR_TYPES` / `_AUTH_ERROR_TYPES`）。
+  - `scripts/check_llm.py` 探针与运行主链对齐：默认超时 20s → 60s，并透传
+    `LLM_MAX_COMPLETION_TOKENS` / `LLM_REASONING_EFFORT` / `LLM_THINKING_TYPE` 思考调优参数。
+  - 演示抓帧脚本与演示脚本场景 8 对齐 PR #123 的新文案：未配置环境命中的是
+    `AI_NOT_CONFIGURED` 专属提示，`capture-demo-scenes.mjs` 不再断言已不适用的「AI 服务暂时不可用」。
+  - `README.md` 测试基线计数对齐 `54f7e76` 实测（前端 49 文件 / 504 条，后端 32 文件 /
+    276 收集项、264 passed / 12 skipped）；快速排查段落修正「先重建容器、后自检」的顺序并给
+    compose 命令补 `--env-file .env`；本文件补记 PR #123 条目。
 
 ### 文档与台账
 - **开源交付补齐最后两项**（文档/08 §6 / §7 发布检查）：
