@@ -388,3 +388,4 @@ CI 同版本，且测试夹具强制 `TEST_DATABASE_URL` 指向 `pantrypilot_tes
 - 可点击低保真原型 `产品原型/index.html`。
 - 架构与流程图 `架构图/PantryPilot_架构与流程图.drawio`。
 - 工程管理台账 `10_工程管理台账.xlsx`。
+- **PPT 分工页按提交记录实名化**（2026-12-24）：B/C 组「待定」替换为实人实证——经 GitHub PR 作者（Zss661=dev/zss、SMoonink-zy=dev/lzy、ConleyDing=dev/dyl、537-tuzi=dev/psh）与按目录 commit 分布（frontend=psh+Conley、backend/{services,api,models}=邹双声、backend/app/ai=lzy、alembic=邹双声）双重核验，与 `工程文档/01` §3.1 实名表一致。
