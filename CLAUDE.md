@@ -171,7 +171,9 @@ FastAPI 路由 (app/api/v1/endpoints/*.py)     —— 薄：取 current_user.id�
 - `details` 只在异常显式携带时才出现（目前仅 AI 禁忌冲突的 `conflicts`）。
 - **字段级校验错误不会回传给客户端** —— 统一转成 400 `VALIDATION_ERROR`（刻意为之：避免回显含密码的请求体）。
 - `request_id` 由 `X-Request-ID` 请求头透传或 `uuid4().hex` 生成，同时进响应体和 `X-Request-ID` 响应头；日志里由 `RequestIdFilter` 自动带上。
-- AI 错误类**已全部启用**（AI 层落地，PR #45 起）：`AIOutputInvalidError`(422)、`RateLimitedError`(429)、`AIProviderError`(502)、`AITimeoutError`(504) —— 由 `app/ai/errors_map.py` 统一映射厂商响应。
+- AI 错误类**已全部启用**（AI 层落地，PR #45 起）：`AIOutputInvalidError`(422)、`RateLimitedError`(429)、`AIProviderError`(502)、`AITimeoutError`(504)、`CircuitOpenError`(502，熔断打开时拒绝) —— 由 `app/ai/errors_map.py` 统一映射厂商响应。
+- **录入端 AI 草稿会返回非空 `warnings`**（P2 起）：服务端 `validate_drafts` 会补「单位不在受控词表」「到期日已过期」等提醒并归一单位 —— 前端/测试不要假设 `warnings == []`；过敏原/忌口命中仍是 400 + `details.conflicts`（录入与规划双路径一致）。
+- **登录/注册有限流**（P2 起，slowapi 按 IP）：注册 `10/minute`、登录 `5/minute`，超限 429 `RATE_LIMITED`；测试夹具已在 `tests/conftest.py` 里 `limiter.enabled = False` 整体关闭 —— 新增认证类测试无需关心限流，但**手工联调时连续登录 6 次以上会撞 429**。
 
 ---
 
