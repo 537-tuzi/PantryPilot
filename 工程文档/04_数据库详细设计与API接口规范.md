@@ -3,7 +3,7 @@
 | 属性 | 内容 |
 |---|---|
 | 文档编号 | `PP-DOC-04` |
-| 文档版本 | `v2.0`（答辩定稿版） |
+| 文档版本 | `v2.0` |
 | 对标标准 | GB/T 8567-2006（数据库设计说明 / 接口控制文档）、OpenAPI 3.1 |
 | 代码基准 | `main` @ `54f7e76`（Tag `v1.0.0` @ `bcdce12`） |
 | 关联前序 | [00 总览与索引](00_工程文档总览与可追溯索引.md)、[02 需求规格](02_需求规格说明书与用户调研分析.md)、[03 概要设计](03_软件概要设计说明书.md) |
@@ -193,7 +193,7 @@ erDiagram
 
 ## 3. 13 张业务表与 `alembic_version` 详细数据字典
 
-> 说明：以下所有表均自动包含 `TimestampMixin` 提供的 `created_at`（`TIMESTAMPTZ NOT NULL DEFAULT now()`）和 `updated_at`（`TIMESTAMPTZ NOT NULL DEFAULT now()`），下文列清单中不再逐行重复。外键 `ON DELETE` 规则均显式定义，杜绝隐式级联误删。
+> 说明：以下所有表均自动包含 `TimestampMixin` 提供的 `created_at` 与 `updated_at`（`TIMESTAMPTZ NOT NULL DEFAULT now()`），下文不再逐行重复。外键 `ON DELETE` 规则均显式定义，防止隐式级联误删。
 
 ### 3.1 用户与偏好域（2 张表）
 
@@ -373,7 +373,7 @@ erDiagram
 | `source_meal_plan_id` | `UUID` | `NULL`, FK -> `meal_plans.id` (`ON DELETE RESTRICT`) | 由已确认膳食计划缺口导入时的来源计划 ID |
 
 - **二级索引**：`ix_shopping_items_user_id_status_created_at` ON `(user_id, status, created_at)`。
-- **工程事实说明（约束命名细节）**：ORM 模型声明 `CheckConstraint("quantity > 0", name="quantity_positive")`，而迁移脚本 `20261121_0002` 调用 `op.create_check_constraint("ck_shopping_items_quantity_positive", ...)` 时触发了 `Base.metadata` 的 `ck_%(table_name)s_%(constraint_name)s` 前缀模板，导致 PostgreSQL 中实际落地约束名为 `ck_shopping_items_ck_shopping_items_quantity_positive`（参见 [CLAUDE.md](../CLAUDE.md) §10 #26，已记录但因无运行副作用而保留迁移历史不变）。
+- **约束命名注记**：ORM 模型声明 `CheckConstraint("quantity > 0", name="quantity_positive")`，而迁移脚本 `20261121_0002` 调用 `op.create_check_constraint("ck_shopping_items_quantity_positive", ...)` 时触发了 `Base.metadata` 的 `ck_%(table_name)s_%(constraint_name)s` 前缀模板，导致 PostgreSQL 中实际落地约束名为 `ck_shopping_items_ck_shopping_items_quantity_positive`（参见 [CLAUDE.md](../CLAUDE.md) §10 #26，已记录但因无运行副作用而保留迁移历史不变）。
 
 #### 13) `ai_invocations`（AI 调用审计表 · append-only）
 源文件：[`backend/app/models/ai_invocation.py`](../backend/app/models/ai_invocation.py)
