@@ -16,6 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.ai.audit import InvocationRecord, prompt_meta, record_invocation_safely, snapshot_of
+from app.ai.context import sanitize_text
 from app.ai.contracts import IngredientDraft, RecipeIngredient
 from app.ai.contracts import MealPlan as AIMealPlan
 from app.ai.factory import build_provider
@@ -25,7 +26,7 @@ from app.ai.provider import (
     MealPlanContext,
     PreferenceContext,
 )
-from app.ai.validator import validate_meal_plan_allergens
+from app.ai.validator import validate_drafts, validate_meal_plan_allergens
 from app.core.errors import (
     AINotConfiguredError,
     AIOutputInvalidError,
@@ -85,12 +86,22 @@ class AIService:
         provider = self._require_provider()
         started = time.perf_counter()
         try:
-            raw_drafts = provider.parse_ingredient_drafts(payload.text)
+            raw_drafts = provider.parse_ingredient_drafts(sanitize_text(payload.text))
             drafts = [IngredientDraft.model_validate(draft) for draft in raw_drafts]
         except PydanticValidationError as exc:
             raise AIOutputInvalidError("AI ingredient output did not match the schema") from exc
 
         validated = [self._validate_draft(draft) for draft in drafts]
+        # 录入端与服务端同一套禁忌校验（R10）：命中过敏原/忌口 400，不建草稿。
+        # 前端 constraintScan 仍是第二道防线（拦「花生酱」这类派生词）。
+        preference = self._preferences.get_for_user(db, user_id)
+        outcome = validate_drafts(
+            validated,
+            today=current_date(),
+            allergens=list(preference.allergens or []) if preference else [],
+            disliked=list(preference.disliked_ingredients or []) if preference else [],
+        )
+        validated = list(outcome.drafts)
         catalog = self._inventory.catalog_names_by_normalized(
             db, {draft.name.strip() for draft in validated}
         )
@@ -113,7 +124,7 @@ class AIService:
             requires_confirmation=True,
             provider=provider.name,
             prompt_version=getattr(provider, "prompt_version", None),
-            warnings=[],
+            warnings=list(outcome.warnings),
         )
         # 录入端点不写业务数据，审计需要自己提交事务（提交边界仍在本服务方法内）
         self._record_audit(
@@ -257,6 +268,7 @@ class AIService:
                 structured_mode=getattr(provider, "structured_mode", "json_object"),
                 request=request,
                 result=snapshot_of(result),
+                usage=getattr(provider, "last_usage", None),
                 latency_ms=round((time.perf_counter() - started) * 1000),
                 attempts=getattr(provider, "attempts", 1),
             )
@@ -307,7 +319,7 @@ class AIService:
             servings=payload.servings,
             max_cooking_minutes=payload.max_cooking_minutes,
             use_expiring_first=payload.use_expiring_first,
-            note=payload.note,
+            note=sanitize_text(payload.note) if payload.note else payload.note,
             inventory=inventory,
             preferences=preferences,
         )

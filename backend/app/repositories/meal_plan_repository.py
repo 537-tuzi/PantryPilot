@@ -20,6 +20,7 @@ class MealPlanRepository:
             select(MealPlan)
             .where(MealPlan.id == plan_id, MealPlan.user_id == user_id)
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
         return db.scalar(statement)
 
@@ -34,6 +35,7 @@ class MealPlanRepository:
             )
             .where(MealPlan.id == plan_id, MealPlan.user_id == user_id)
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
         return db.scalar(statement)
 

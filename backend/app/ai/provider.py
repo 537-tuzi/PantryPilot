@@ -13,6 +13,7 @@ from typing import Protocol
 from uuid import UUID
 
 from app.ai.contracts import IngredientDraft, MealPlan
+from app.ai.usage import TokenUsage
 
 
 @dataclass(frozen=True)
@@ -58,6 +59,8 @@ class AIProvider(Protocol):
 
     name: str
     prompt_version: str | None
+    # 最近一次成功调用的 token 用量；网关没返回时为 None（审计侧记 usage_present=False）
+    last_usage: TokenUsage | None
 
     def parse_ingredient_drafts(self, text: str) -> list[IngredientDraft]:
         """把自然语言解析为待确认的录入草稿，不写数据库。"""

@@ -220,6 +220,12 @@
     276 收集项、264 passed / 12 skipped）；快速排查段落修正「先重建容器、后自检」的顺序并给
     compose 命令补 `--env-file .env`；本文件补记 PR #123 条目。
 
+- **P2 技术债批次修复**（2026-12-24，逐项核实后落地）：
+  - **AI 运行化**：`usage.py` 接入（Provider 解析响应 `usage` → 审计表 `input_tokens/output_tokens/usage_present` 不再恒 0）；`validator.validate_drafts` 接入录入端（过敏原/忌口 400 硬拦截 + uncertainties 补齐 + 单位归一）；`context.sanitize_text` 接入录入文本与规划 note（NFKC + 不可见字符清洗）；`resilience` 熔断器按（端点, 模型）维度接入 Provider（网络/5xx/429 计入熔断，4xx/422 业务失败不计入；状态变更加 RLock）。`context.build_context`（需 prompt v2 + 全链路 e2e）、`schema`（strict 模式需厂商能力探测）、`coverage`（菜谱检索属产品级功能）保持单测完备、待专项接线。
+  - **安全基建**：登录/注册限流（slowapi，注册 10/分钟、登录 5/分钟，429 统一 `RATE_LIMITED` 信封，测试夹具整体关闭）；`X-Request-ID` 白名单校验（`request_id.py` 既有）；4xx/5xx 统一结构化日志（method/path/code + request_id，不落请求体）；日志脱敏补 `api_key=`/`secret_key=`/Basic/Cookie；`MealPlanRepository` 两处锁查询补 `populate_existing=True`。
+  - **次要债务**：删除 `models/enums.py`（零引用）、`ConflictError`（与 `StateConflictError` 重复）、conftest 死函数 `_unsafe_legacy_db_session`；`dev.sh test` 前置 `build --quiet`（依赖漂移假绿）；CI 加 `docker compose config -q`；`test_errors.py` 测试路由用例后清理。
+  - 验证：`ruff check/format` 122 文件全绿；`py_compile` 全通过；真实依赖 import 冒烟 + TestClient 实测限流（第 6 次请求 429 `RATE_LIMITED`）与熔断行为（5 连败 → OPEN → 拒绝）。
+
 ### 文档与台账
 - **开源交付补齐最后两项**（文档/08 §6 / §7 发布检查）：
   - **新增 `LICENSE`（MIT）** —— 团队选定 MIT；全文与 SPDX 标准文本**逐字节一致**（正文 1006 字符）。
