@@ -6,6 +6,8 @@ persists a ``draft`` meal plan; confirmation remains the explicit, transactional
 
 from __future__ import annotations
 
+import logging
+import time
 from decimal import Decimal
 from uuid import UUID
 
@@ -13,6 +15,8 @@ from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.ai.audit import InvocationRecord, prompt_meta, record_invocation_safely, snapshot_of
+from app.ai.context import sanitize_text
 from app.ai.contracts import IngredientDraft, RecipeIngredient
 from app.ai.contracts import MealPlan as AIMealPlan
 from app.ai.factory import build_provider
@@ -22,10 +26,10 @@ from app.ai.provider import (
     MealPlanContext,
     PreferenceContext,
 )
-from app.ai.validator import validate_meal_plan_allergens
+from app.ai.validator import validate_drafts, validate_meal_plan_allergens
 from app.core.errors import (
+    AINotConfiguredError,
     AIOutputInvalidError,
-    AIProviderError,
     StateConflictError,
     ValidationError,
 )
@@ -45,6 +49,8 @@ from app.schemas.ai import (
 
 QUANTUM = Decimal("0.001")
 
+logger = logging.getLogger(__name__)
+
 
 def get_ai_provider() -> AIProvider | None:
     """Return the configured provider.
@@ -52,6 +58,13 @@ def get_ai_provider() -> AIProvider | None:
     LLM 配置不完整时返回 None，端点降级为 502，其余库存/临期功能不受影响。
     """
     return build_provider()
+
+
+def _string_list(value: object) -> list[str]:
+    """把存起来的值安全地读回字符串列表（数据来自 JSONB，可能被外部改过）。"""
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, str)]
 
 
 class AIService:
@@ -71,13 +84,24 @@ class AIService:
         self, db: Session, user_id: UUID, payload: AiIngredientDraftRequest
     ) -> AiIngredientDraftListResponse:
         provider = self._require_provider()
+        started = time.perf_counter()
         try:
-            raw_drafts = provider.parse_ingredient_drafts(payload.text)
+            raw_drafts = provider.parse_ingredient_drafts(sanitize_text(payload.text))
             drafts = [IngredientDraft.model_validate(draft) for draft in raw_drafts]
         except PydanticValidationError as exc:
             raise AIOutputInvalidError("AI ingredient output did not match the schema") from exc
 
         validated = [self._validate_draft(draft) for draft in drafts]
+        # 录入端与服务端同一套禁忌校验（R10）：命中过敏原/忌口 400，不建草稿。
+        # 前端 constraintScan 仍是第二道防线（拦「花生酱」这类派生词）。
+        preference = self._preferences.get_for_user(db, user_id)
+        outcome = validate_drafts(
+            validated,
+            today=current_date(),
+            allergens=list(preference.allergens or []) if preference else [],
+            disliked=list(preference.disliked_ingredients or []) if preference else [],
+        )
+        validated = list(outcome.drafts)
         catalog = self._inventory.catalog_names_by_normalized(
             db, {draft.name.strip() for draft in validated}
         )
@@ -95,13 +119,25 @@ class AIService:
             )
             for draft in validated
         ]
-        return AiIngredientDraftListResponse(
+        response = AiIngredientDraftListResponse(
             drafts=response_drafts,
             requires_confirmation=True,
             provider=provider.name,
             prompt_version=getattr(provider, "prompt_version", None),
-            warnings=[],
+            warnings=list(outcome.warnings),
         )
+        # 录入端点不写业务数据，审计需要自己提交事务（提交边界仍在本服务方法内）
+        self._record_audit(
+            db,
+            user_id=user_id,
+            provider=provider,
+            prompt_name="ingredient_draft",
+            request=payload.model_dump(mode="json"),
+            result=response,
+            started=started,
+            commit=True,
+        )
+        return response
 
     def create_meal_plan_draft(
         self,
@@ -125,6 +161,7 @@ class AIService:
 
         provider = self._require_provider()
         context = self._build_context(db, user_id, payload)
+        started = time.perf_counter()
         try:
             ai_plan = AIMealPlan.model_validate(provider.generate_meal_plan(context))
         except PydanticValidationError as exc:
@@ -132,6 +169,12 @@ class AIService:
 
         self._validate_meal_plan(ai_plan)
         self._validate_allergens(ai_plan, context)
+
+        # 把模型的告警/约束说明随草稿一起存下来（私有键，详情响应会剥离）。
+        # 不存的话，**幂等重放**同一草稿时这两项就丢了（台账 BUG-014）：
+        # 用户重试拿到的是同一份草稿，却看不到当初的风险提示。
+        constraints["_ai_warnings"] = list(ai_plan.warnings)
+        constraints["_ai_constraint_notes"] = list(ai_plan.constraint_notes)
 
         plan = MealPlanModel(
             user_id=user_id,
@@ -162,6 +205,17 @@ class AIService:
                         db,
                         self._build_ingredient(item.id, ingredient, inventory_by_key),
                     )
+            # 审计与草稿在同一事务内提交：要么都留下，要么都不留
+            self._record_audit(
+                db,
+                user_id=user_id,
+                provider=provider,
+                prompt_name="meal_plan",
+                request=payload.model_dump(mode="json"),
+                result=ai_plan,
+                started=started,
+                commit=False,
+            )
             db.commit()
         except Exception:
             db.rollback()
@@ -181,8 +235,54 @@ class AIService:
 
     def _require_provider(self) -> AIProvider:
         if self._provider is None:
-            raise AIProviderError("AI provider is not configured")
+            # 「本实例没配模型」与「配了但调用失败」要分开：
+            # 前端据此给运营者一条能照着做的指引，而不是让终端用户对着
+            # 「稍后重试」干等 —— 没配的话，重试一万次也没用。
+            raise AINotConfiguredError("AI provider is not configured")
         return self._provider
+
+    def _record_audit(
+        self,
+        db: Session,
+        *,
+        user_id: UUID,
+        provider: AIProvider,
+        prompt_name: str,
+        request: object,
+        result: object,
+        started: float,
+        commit: bool,
+    ) -> None:
+        """写一条 AI 调用审计（append-only）。
+
+        审计是旁路能力：任何失败只记日志，不允许影响用户的正常请求。
+        `commit=True` 用于本身不写业务数据的端点（录入草稿），
+        `commit=False` 用于与业务数据同事务提交的场景（膳食计划草稿）。
+        """
+        try:
+            record = InvocationRecord.build(
+                user_id=user_id,
+                provider=provider.name,
+                model=getattr(provider, "model", "") or "unknown",
+                prompt=prompt_meta(prompt_name),
+                structured_mode=getattr(provider, "structured_mode", "json_object"),
+                request=request,
+                result=snapshot_of(result),
+                usage=getattr(provider, "last_usage", None),
+                latency_ms=round((time.perf_counter() - started) * 1000),
+                attempts=getattr(provider, "attempts", 1),
+            )
+        except Exception:
+            logger.warning("AI 审计记录组装失败（不影响主流程）", exc_info=True)
+            return
+        if not record_invocation_safely(db, record):
+            return
+        if commit:
+            try:
+                db.commit()
+            except Exception:
+                db.rollback()
+                logger.warning("AI 审计提交失败（不影响主流程）", exc_info=True)
 
     def _build_context(
         self, db: Session, user_id: UUID, payload: MealPlanDraftRequest
@@ -219,7 +319,7 @@ class AIService:
             servings=payload.servings,
             max_cooking_minutes=payload.max_cooking_minutes,
             use_expiring_first=payload.use_expiring_first,
-            note=payload.note,
+            note=sanitize_text(payload.note) if payload.note else payload.note,
             inventory=inventory,
             preferences=preferences,
         )
@@ -244,16 +344,23 @@ class AIService:
 
     @staticmethod
     def _replay_draft(plan: MealPlanModel) -> MealPlanDraftResponse:
+        """重放同一份草稿（同 Idempotency-Key 重复提交时）。
+
+        必须与首次返回**逐字节一致**（ADR-0002 对 confirm 的同一条要求）：
+        模型当初给的告警与约束说明要一并回放，否则用户重试后拿到的草稿
+        **少了风险提示**（台账 BUG-014）。
+        """
         if plan.status != "draft":
             raise StateConflictError("Meal plan was already confirmed")
+        stored = dict(plan.request_constraints or {})
         return MealPlanDraftResponse(
             id=plan.id,
             plan_date=plan.plan_date,
             title=plan.title,
             status="draft",
             ai_provider=plan.ai_provider,
-            warnings=[],
-            constraint_notes=[],
+            warnings=_string_list(stored.get("_ai_warnings")),
+            constraint_notes=_string_list(stored.get("_ai_constraint_notes")),
             requires_confirmation=True,
             expires_at=None,
         )

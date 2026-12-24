@@ -1,14 +1,10 @@
 /**
  * 计划与用户过敏原 / 忌口的冲突扫描。归属：A 组。
  *
- * 为什么需要它：**服务端目前没有做「禁忌冲突 → 拒绝」的业务规则校验**
- * （`ai_service._validate_meal_plan` 只校验长度/数量，`meal_plan_service.confirm`
- * 只校验归属/单位/库存）。实测结论：用户把「花生」设为过敏原后，模型返回含「花生」的
- * 菜品，服务端**照常建草稿、照常确认扣减**，只在 `warnings` 里留空。
- *
- * 按项目铁律「AI 膳食方案必须经 Schema 校验 → 业务规则校验 → 用户确认才生效」，
- * 这一层校验属于服务端职责（B 组），已在台账缺陷跟踪登记为 BUG-004。
- * 本模块是**前端兜底**：把冲突摆到用户眼前，让「用户确认」变成*知情的*确认。
+ * 为什么需要它：后端已在 PR #84 接入过敏原/忌口硬校验（BUG-004 闭环），但服务端按规范化名称
+ * 做**精确匹配**（例如设了「花生」不会拦截用料名「花生酱」或菜名「花生拌黄瓜」）。
+ * 本模块继续保留作为**前端第二道防线**：以子串匹配把潜在衍生词冲突摆到用户眼前，
+ * 让「用户确认」变成*知情的*确认。
  *
  * 匹配策略（宁可误报、不可漏报）：
  *   - 子串匹配，大小写不敏感；
@@ -16,7 +12,7 @@
  *   - 命中一律只作**提醒**，不替用户断言成分 —— 文案由组件负责。
  */
 import type { MealPlanDetail, UserPreferences } from '@/types/api'
-import { parseRecipeSnapshot } from '@/utils/mealPlanSnapshot'
+import { parseRecipeSnapshot, safeIngredients, safePlanItems } from '@/utils/mealPlanSnapshot'
 
 export type ConstraintConflictKind = 'allergen' | 'dislike'
 
@@ -69,7 +65,11 @@ export function containsConstraintTerm(haystack: string, term: string): boolean 
 
 /** 取菜名：优先用关联菜谱，其次用 AI 快照（JSONB，需运行时守卫）。 */
 function dishNameOf(item: MealPlanDetail['items'][number]): string | null {
-  return item.recipe?.name || parseRecipeSnapshot(item.recipe_snapshot).name
+  if (!item || typeof item !== 'object') {
+    return null
+  }
+  const name = item.recipe?.name || parseRecipeSnapshot(item.recipe_snapshot).name
+  return typeof name === 'string' && name.trim() ? name : null
 }
 
 /**
@@ -84,9 +84,15 @@ export function scanConstraintConflicts(
   if (!plan || !prefs) {
     return []
   }
+  // 偏好数组也要运行时守卫：`prefs` 直接来自接口响应，前端不做运行时校验。
+  // `?? []` 只能挡住 null/undefined，挡不住「字段类型漂移成字符串」——
+  // `"花生".map` 会抛 TypeError，而这个函数在 computed 里被反复求值，
+  // 一次抛错就崩掉整个计划详情页，**过敏原 fail-closed 门禁也一并失效**。
+  const allergens = Array.isArray(prefs.allergens) ? prefs.allergens : []
+  const dislikes = Array.isArray(prefs.disliked_ingredients) ? prefs.disliked_ingredients : []
   const candidates: { kind: ConstraintConflictKind; term: string }[] = [
-    ...(prefs.allergens ?? []).map((term) => ({ kind: 'allergen' as const, term })),
-    ...(prefs.disliked_ingredients ?? []).map((term) => ({ kind: 'dislike' as const, term })),
+    ...allergens.map((term) => ({ kind: 'allergen' as const, term })),
+    ...dislikes.map((term) => ({ kind: 'dislike' as const, term })),
   ]
 
   const conflicts: ConstraintConflict[] = []
@@ -96,14 +102,20 @@ export function scanConstraintConflicts(
       continue
     }
     const hits: ConstraintConflictHit[] = []
-    for (const item of plan.items) {
+    // 数组字段也要运行时守卫：这个函数在 computed 里被反复求值，
+    // 一次 `for...of undefined` 就会让**每次访问都抛** → 整个计划详情页崩。
+    // （`recipe_snapshot` 已有守卫，数组此前漏了。）
+    // 取数组统一走 `safePlanItems` / `safeIngredients` —— 与真正渲染用量的地方同一套守卫。
+    const items = safePlanItems(plan)
+    for (const item of items) {
       const dishName = dishNameOf(item)
       if (dishName && containsConstraintTerm(dishName, trimmed)) {
         hits.push({ label: dishName, where: 'dish' })
       }
-      for (const ing of item.ingredients) {
-        if (containsConstraintTerm(ing.display_name, trimmed)) {
-          hits.push({ label: ing.display_name, where: 'ingredient' })
+      for (const ing of safeIngredients(item)) {
+        const label = typeof ing?.display_name === 'string' ? ing.display_name : ''
+        if (label && containsConstraintTerm(label, trimmed)) {
+          hits.push({ label, where: 'ingredient' })
         }
       }
     }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
+import { MAX_ITEM_NAME, MAX_STORAGE_LOCATION, MAX_UNIT } from '@/constants/limits'
 import DecimalInput from '@/components/DecimalInput.vue'
 
 export type DraftCardStatus = 'draft' | 'saving' | 'saved' | 'failed'
@@ -77,7 +78,7 @@ const locked = computed(
           :id="`${card.localId}-name`"
           :model-value="card.display_name"
           :disabled="locked"
-          maxlength="80"
+          :maxlength="MAX_ITEM_NAME"
           show-word-limit
           placeholder="请输入食材名称"
           @update:model-value="emit('update', card.localId, { display_name: $event })"
@@ -99,7 +100,7 @@ const locked = computed(
           :id="`${card.localId}-unit`"
           :model-value="card.unit"
           :disabled="locked"
-          maxlength="32"
+          :maxlength="MAX_UNIT"
           placeholder="如 g / 个 / 盒"
           @update:model-value="emit('update', card.localId, { unit: $event })"
         />
@@ -110,7 +111,7 @@ const locked = computed(
           :id="`${card.localId}-location`"
           :model-value="card.storage_location"
           :disabled="locked"
-          maxlength="100"
+          :maxlength="MAX_STORAGE_LOCATION"
           placeholder="冷藏/冷冻/常温/自定义"
           @update:model-value="emit('update', card.localId, { storage_location: $event })"
         />

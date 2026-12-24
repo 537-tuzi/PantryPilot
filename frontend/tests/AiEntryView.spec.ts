@@ -331,3 +331,73 @@ it('S2-2 仅重试失败项保留待入库提示 + S2-3 批量 401 短路且跳�
   expect(router.currentRoute.value.name).toBe('login')
   expect(ElMessageBox.confirm).not.toHaveBeenCalled()
 })
+
+it('BUG-004 解析返回 400 + details.conflicts 时展示 error 级拦截提示、冲突来源、输入清错与调整偏好入口', async () => {
+  vi.mocked(aiApi.createIngredientDrafts)
+    .mockRejectedValueOnce({
+      code: 'VALIDATION_ERROR',
+      message: '命中过敏原或忌口，本次不生成录入草稿',
+      requestId: 'req-entry-400',
+      status: 400,
+      details: {
+        conflicts: [{ allergen: '花生', source: '花生' }],
+      },
+    })
+    .mockRejectedValueOnce({
+      code: 'VALIDATION_ERROR',
+      message: '命中过敏原或忌口，本次不生成录入草稿',
+      requestId: 'req-entry-400-b',
+      status: 400,
+      details: {
+        conflicts: [{ allergen: '花生', source: '花生' }],
+      },
+    })
+
+  const { w, router } = await mountAiEntry()
+  await w.find('textarea').setValue('买了两袋花生')
+  await w.findAll('button').find((b) => b.text() === '智能识别')!.trigger('click')
+  await flushPromises()
+
+  const errAlert = w
+    .findAllComponents({ name: 'ElAlert' })
+    .find((a) => String(a.props('title')).includes('过敏原或忌口'))
+  expect(errAlert).toBeDefined()
+  expect(errAlert?.props('type')).toBe('error')
+
+  expect(w.text()).toContain('「花生」')
+  expect(w.text()).toContain('命中来源：花生')
+  expect(w.text()).not.toContain('输入内容不符合要求')
+
+  // 修改输入文本立即清除 400 冲突告警
+  await w.find('textarea').setValue('买了两盒牛奶')
+  await flushPromises()
+  expect(w.find('.conflict-list').exists()).toBe(false)
+  expect(w.text()).not.toContain('过敏原或忌口')
+
+  // 再次触发冲突后点击「填入示例」也应清除告警并允许继续跳转调整偏好
+  await w.findAll('button').find((b) => b.text() === '智能识别')!.trigger('click')
+  await flushPromises()
+  expect(w.find('.conflict-list').exists()).toBe(true)
+
+  const exampleBtn = w.findAll('button').find((b) => b.text().includes('填入示例'))!
+  await exampleBtn.trigger('click')
+  await flushPromises()
+  expect(w.find('.conflict-list').exists()).toBe(false)
+
+  // 重新触发冲突以便验证跳转个人偏好按钮
+  vi.mocked(aiApi.createIngredientDrafts).mockRejectedValueOnce({
+    code: 'VALIDATION_ERROR',
+    message: '命中过敏原或忌口',
+    requestId: 'req-entry-400-c',
+    status: 400,
+    details: { conflicts: [{ allergen: '花生', source: '花生' }] },
+  })
+  await w.findAll('button').find((b) => b.text() === '智能识别')!.trigger('click')
+  await flushPromises()
+
+  const prefBtn = w.findAll('button').find((b) => b.text() === '调整个人偏好')
+  expect(prefBtn).toBeDefined()
+  await prefBtn!.trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.name).toBe('preferences')
+})

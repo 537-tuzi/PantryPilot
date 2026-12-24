@@ -50,6 +50,34 @@ def test_retries_without_response_format_on_400() -> None:
     assert drafts[0].name == "鸡蛋"
 
 
+def test_records_structured_mode_and_attempts_for_audit() -> None:
+    """审计表要记录本次实际生效的档位与尝试次数。"""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        if "response_format" in body:
+            return httpx.Response(400, json={"error": {"message": "response_format unsupported"}})
+        content = '{"drafts": [{"name": "鸡蛋", "quantity": "2", "unit": "个"}]}'
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+    provider = _provider(handler)
+    provider.parse_ingredient_drafts("买了两个鸡蛋")
+    assert provider.structured_mode == "prompt_embedded"
+    assert provider.attempts == 2
+    assert provider.model == "mock-model"
+
+
+def test_records_json_object_mode_when_first_attempt_succeeds() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        content = '{"drafts": [{"name": "番茄", "quantity": "500", "unit": "g"}]}'
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+    provider = _provider(handler)
+    provider.parse_ingredient_drafts("买了半斤番茄")
+    assert provider.structured_mode == "json_object"
+    assert provider.attempts == 1
+
+
 def test_does_not_retry_on_unrelated_400() -> None:
     """无关的 400（如模型名错）不应盲目重试，直接失败。"""
     calls: list[dict] = []

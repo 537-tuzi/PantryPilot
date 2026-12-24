@@ -85,15 +85,38 @@ it('统计口径仍按全部条目计算（不被渲染上限截断）', async (
   w.unmount()
 })
 
-it('「到库存页查看全部」跳到库存页并带上状态筛选', async () => {
+it('「到库存页查看临期项」跳到库存页并带上状态筛选', async () => {
   const items = Array.from({ length: 137 }, (_, i) => makeItem(i))
   vi.mocked(api.expiring).mockResolvedValue(items)
   const { router, w } = await mountExpiry()
-  const btn = w.findAll('button').find((b) => b.text().includes('到库存页查看全部'))
+  const btn = w.findAll('button').find((b) => b.text().includes('到库存页查看临期项'))
   expect(btn).toBeTruthy()
   await btn!.trigger('click')
   await flushPromises()
   expect(router.currentRoute.value.name).toBe('inventory')
   expect(router.currentRoute.value.query.status).toBe('expiring')
+  w.unmount()
+})
+
+it('按钮不叫「查看全部」：status=expiring 不含已过期项，叫「全部」会名不副实', async () => {
+  // 服务端 status='expiring' 的谓词是 expiry_date >= today AND <= today+3，
+  // **不含已过期项**；而本页列表是过期 + 临期合计。
+  // 所以截断横幅里的按钮只能承诺「临期项」，已过期项由「查看已过期」覆盖。
+  const items = [
+    ...Array.from({ length: 120 }, (_, i) => makeItem(i, { status: 'expiring' })),
+    ...Array.from({ length: 20 }, (_, i) => makeItem(1000 + i, { status: 'expired' })),
+  ]
+  vi.mocked(api.expiring).mockResolvedValue(items)
+  const { w } = await mountExpiry()
+  const banner = w.find('.expiry-truncated')
+  expect(banner.exists()).toBe(true)
+  const bannerText = banner.text()
+  expect(bannerText).not.toContain('到库存页查看全部')
+  expect(bannerText).toContain('到库存页查看临期项')
+  // 横幅里的合计要拆开说，否则用户按「共 140 项」去找会以为已过期项也能从该按钮看到
+  expect(bannerText).toContain('已过期 20')
+  expect(bannerText).toContain('临期 120')
+  // 已过期项有独立出口
+  expect(bannerText).toContain('查看已过期')
   w.unmount()
 })

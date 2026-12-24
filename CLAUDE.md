@@ -22,8 +22,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 分层：`api/`(按域 typed service) → `stores/`(Pinia) → `composables/` → `components/`(共享) → `views/`(薄页面)。
 
 ## 4. 契约总则（已逐字核验后端代码）
-- 前缀 `/api/v1`；Bearer；错误信封 `{code, message, request_id, details?}` + 头 `X-Request-ID`。**Sprint 1 无代码填充 details，前端不依赖它分支**。
-- **所有请求校验失败 → 400 `VALIDATION_ERROR`，无字段细节。Sprint 1 不存在 422。** → 前端客户端校验必须完整镜像后端规则。
+- 前缀 `/api/v1`；Bearer；错误信封 `{code, message, request_id, details?}` + 头 `X-Request-ID`。**`details` 目前仅 AI 端点在禁忌冲突时填充 `conflicts`（BUG-004 闭环），其余端点仍不填充**。
+- **校验失败 → 400 `VALIDATION_ERROR`，无字段细节；422 目前仅 AI 端点的 `AI_OUTPUT_INVALID`（模型输出不合契约）**。→ 前端客户端校验必须完整镜像后端规则。
 - **按 code/status 分支，绝不按 message 文本**（401 有 3 种 message；后端 service message 是英文，需中文映射）。
 - Decimal → **JSON 字符串**（固定 3 位小数 "1.500"；预算 2 位 "50.00"）。**提交也用字符串，绝不 parseFloat 往返**；展示去尾零，原始串保留。
 - date "YYYY-MM-DD"；datetime ISO8601 带时区；UUID 小写连字符。
@@ -32,7 +32,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 库存 PATCH 必带 `expected_version`（乐观锁，409→refetch 保留输入不自动重发）；任何有效变更必带方向正确的 `reason`（add>0/consume<0/adjust）；编辑**按值 diff 省略未改键**；unit 创建后不可改。耗尽=PATCH quantity 0（条目保留）vs 删除=DELETE 软归档（隐藏、幂等）。
 - `/inventory/expiring` 是**裸数组无分页**，含过期项、排除 archived+qty0。`/dashboard/summary` 只给计数（过滤 qty>0），与 `/inventory` 列表 total（不过滤 qty）口径不同 —— 这是**有意保留**（前端详设 D2：首页卡已带脚注「不含已用完的食材」），不是待修的缺陷。
 - 偏好 GET 404=首次设置态（非错误）；PUT 全量替换 upsert（首次也 200），**漏传列表=静默清空 → 永远六字段整表提交**。
-- 采购 DELETE 是**软删除**（置 `status='cancelled'`）**且幂等**（已取消再删直接返回、不报错）；status 含 `cancelled`；勾选只改状态不自动入库/下单。**采购条目一旦取消就再也删不掉**，`seed.py` 也不清采购数据 → 演示/测试账号会累积「已取消」行，录制前需手工清。
+- 采购 DELETE 默认是**软删除**（置 `status='cancelled'`）**且幂等**（已取消再删直接返回、不报错）；status 含 `cancelled`；勾选只改状态不自动入库/下单。**已取消的条目可以永久删除**：`DELETE /shopping-items/{id}?hard=true`（前端 `api/shopping.ts` 已封装；非 cancelled 状态硬删会 409 `STATE_CONFLICT`）。~~`seed.py` 仍不清采购数据~~ → **已修**：seed 现会清理演示账户遗留的采购数据（含已取消项，`scripts/seed.py:134-139`）。
 - confirm（Sprint 3）需头 `Idempotency-Key`(UUID) + 行级 `meal_plan_ingredient_id`（ADR-0002，05 §7 示例缺此字段是 P0 文档错误）。
 
 ## 5. 运行与协作
@@ -44,10 +44,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 安全：密钥（SECRET_KEY/LLM_API_KEY/DATABASE_URL）仅服务端，**不进前端产物/日志/截图/文档**；前端只用 `VITE_` 公开变量；不日志 token/密码；token 不进 URL。
 - 项目末端门禁：Must 完成率 100%、P0 用例 100%、S1/S2 清零、核心闭环端到端、干净环境部署+持久化。**操作视频由 A 组负责**。
 
-## 6. 当前真实进度（2026-12-12 实测校准）
-- 后端：Sprint 1 已实现并合入 main。实测 **24 个路由操作**（23 个在 `/api/v1` 下，含 `GET /inventory/categories`、`POST /ai/ingredient-drafts`、`POST /ai/meal-plans`、`POST /meal-plans/{id}/confirm`；+ 根路径 `GET /health`）、**14 张表**、3 个迁移（单一 head `20261212_0003`）、**223 个测试函数**。
-- 前端：Sprint 1 五页（认证/首页/库存/表单/临期）+ Sprint 2 两页（偏好/采购）已实现并合入 main。`src/api/` 已是按域拆分（auth/users/inventory/dashboard/preferences/shopping），有 `composables/`（useAsyncState/usePagination/useUnsavedGuard/useConfirm/useMediaQuery）、`router/guards.ts`（含开放重定向净化）、`components/` 共享件（PageHeader/StatusTag/QuantityText/DecimalInput/FourState/ConfirmDialog）、`utils/appToday.ts`（Intl + Asia/Shanghai，非浏览器本地）。前端测试文件 21 个。
-- AI（Sprint 2 后端）**已落地**（PR #45 起）：`backend/app/ai/` 有 `contracts.py`（模型输出契约）、`factory.py`（按 `LLM_*` 配置构造 Provider）、`prompts.py`（版本化 Prompt + 注入分隔区）、`providers/openai_compatible.py`（OpenAI 兼容适配器 + 厂商错误码映射）；有 `POST /ai/ingredient-drafts`、`POST /ai/meal-plans` 两个端点与 `AIService`（只建草稿、不写库存）；`config.py` 的 `llm_*` 四项已真被读取。**真实厂商接入已用智谱免费模型核验通过（R-01，2026-12-11）**；仓库默认不带 Key —— `LLM_API_KEY`/`LLM_MODEL` 为空时 `build_provider()` 返回 None，端点返回 502 `AI_PROVIDER_ERROR`，前端诚实降级。
+## 6. 当前真实进度（2026-12-24 实测校准）
+- 后端：Sprint 1 已实现并合入 main。实测 **24 个路由操作**（23 个在 `/api/v1` 下，含 `GET /inventory/categories`、`POST /ai/ingredient-drafts`、`POST /ai/meal-plans`、`POST /meal-plans/{id}/confirm`；+ 根路径 `GET /health`）、**14 张表**、3 个迁移（单一 head `20261212_0003`）、**276 个收集项**（32 个测试文件 / 253 个测试函数 + 参数化展开；实测 264 passed / 12 skipped）。
+- 前端：Sprint 1 五页（认证/首页/库存/表单/临期）+ Sprint 2 两页（偏好/采购）已实现并合入 main。`src/api/` 已是按域拆分（auth/users/inventory/dashboard/preferences/shopping），有 `composables/`（useAsyncState/usePagination/useUnsavedGuard/useConfirm/useMediaQuery）、`router/guards.ts`（含开放重定向净化）、`components/` 共享件（PageHeader/StatusTag/QuantityText/DecimalInput/FourState/ConfirmDialog）、`utils/appToday.ts`（Intl + Asia/Shanghai，非浏览器本地）。前端 **49 个测试文件 / 504 条用例**。
+- AI（Sprint 2 后端）**已落地**（PR #45 起）：`backend/app/ai/` 有 `contracts.py`（模型输出契约）、`factory.py`（按 `LLM_*` 配置构造 Provider）、`prompts.py`（版本化 Prompt + 注入分隔区）、`providers/openai_compatible.py`（OpenAI 兼容适配器 + 厂商错误码映射）；有 `POST /ai/ingredient-drafts`、`POST /ai/meal-plans` 两个端点与 `AIService`（只建草稿、不写库存）；`config.py` 的 `llm_*` 四项已真被读取。**真实厂商接入已用智谱免费模型核验通过（R-01，2026-12-11）**；仓库默认不带 Key —— `LLM_API_KEY`/`LLM_MODEL` 为空时 `build_provider()` 返回 None，端点返回 502 `AI_NOT_CONFIGURED`（PR #123 起与上游失败分开），前端明确提示「本实例尚未配置 AI 模型服务…」并诚实降级。
   - 想在没有真模型、不花钱的前提下验证**成功路径**：用仓里的 OpenAI 兼容测试替身 `frontend/tests/e2e/fake-llm.mjs`（见 `docs/specs/sprint1-manual-integration-checklist.md` 的「AI 成功路径」一节）—— AT-04/05/06 与 FR-018 的失败分支都已由 `frontend/tests/e2e/ai-core-loop.mjs`（45 条断言）实测通过。
   - ⚠️ ~~服务端仍缺「禁忌冲突 → 拒绝」的业务校验（台账 BUG-004）~~ → **已闭环**：`AIService.create_meal_plan_draft` 在落库前调用 `app/ai/validator.py::validate_meal_plan_allergens`，命中过敏原/忌口即 400 + `details.conflicts`，不建草稿（`tests/api/test_ai.py` 有断言）；前端「我已核对成分」兜底保留为第二道防线。
 - 已知坑（必须遵守）：**el-form 组件的 @submit 修饰符 .prevent 在 fallthrough 时丢失且浏览器原生校验会静默阻止提交** → 所有表单加 `novalidate` + 处理器显式 `event?.preventDefault()`；el-input-number 的 `:step` 会进入原生 step 校验（step 必须与 min 对齐或 0.01/1，否则提交被静默拦截）。jsdom 下 el-form 字段不注册（validate 恒 true）→ 提交门禁用确定性手动守卫。
@@ -78,8 +78,8 @@ api → services → domain / repositories → db      ＋  独立的 ai 层
 
 | 规则 | 位置 |
 |---|---|
-| 「今天」（按 `APP_TIMEZONE`） | `app/services/inventory_service.py:26-28` `current_date()` |
-| 临期状态派生 | `app/services/inventory_service.py:31-39` `inventory_status()` |
+| 「今天」（按 `APP_TIMEZONE`） | `app/domain/expiry.py:18` `current_date()` |
+| 临期状态派生 | `app/domain/expiry.py:23` `inventory_status()` |
 | 临期窗口常量 | `app/domain/expiry.py:15` `EXPIRING_WINDOW_DAYS = 3`（repository 已改为引用该常量，**不再是双源**） |
 | 幂等请求哈希 | `app/services/meal_plan_service.py:47-62` `compute_request_hash()` |
 | `source_type` 推导 | `app/services/meal_plan_service.py:65-72` `plan_source_type()`（服务端推导，客户端不得传） |
@@ -125,7 +125,7 @@ FastAPI 路由 (app/api/v1/endpoints/*.py)     —— 薄：取 current_user.id�
      → 转 response
 ```
 
-**每一次数量变化都必须同时写一条流水**，不变量：`sum(delta_quantity) == 当前 quantity`。流水表是 append-only。应用账号对流水只有 SELECT/INSERT 是**设计约定**（ADR-0002 §影响），**仓库里目前没有应用账号的授权脚本**，落地部署时需要补。
+**每一次数量变化都必须同时写一条流水**，不变量：`sum(delta_quantity) == 当前 quantity`。**流水表是 append-only。应用账号对流水只有 SELECT/INSERT 是**设计约定**（ADR-0002 §影响），授权脚本见 [`scripts/provision-app-role.sql`](scripts/provision-app-role.sql)（README「最小权限模板」）。**
 
 ### 乐观锁与并发
 
@@ -133,7 +133,7 @@ FastAPI 路由 (app/api/v1/endpoints/*.py)     —— 薄：取 current_user.id�
 - 客户端 PATCH 必须回传 `expected_version`（`ge=1`，必填）。
 - 更新用一条条件 UPDATE：`UPDATE ... SET version = expected_version + 1 WHERE id=? AND user_id=? AND version = expected_version`；`rowcount == 0` → **409 `STATE_CONFLICT`**。前端的 `version` 预检查只是快路径，**rowcount 才是权威判定**。
 - 计划确认扣减走 `SELECT ... FOR UPDATE` 行锁；**多个批次按 `inventory_item_id` 升序依次加锁**（`sorted(totals, key=str)`）——这是防死锁约定，别改顺序。
-- 删除库存是**软删除**（置 `archived_at`），**流水必须保留**；重复归档幂等且保留首次时间戳。采购清单的删除也是**软删除**（置 `status='cancelled'`），同样幂等 —— 且**没有硬删除路径**，取消后不可再删。
+- 删除库存是**软删除**（置 `archived_at`），**流水必须保留**；重复归档幂等且保留首次时间戳。采购清单的删除**默认也是软删除**（置 `status='cancelled'`）且幂等；但**已取消**的条目可以经 `DELETE /shopping-items/{id}?hard=true` **永久删除**（非 cancelled 状态硬删会 409 `STATE_CONFLICT`）。
 
 ### 幂等（`POST /api/v1/meal-plans/{id}/confirm`）
 
@@ -158,7 +158,7 @@ FastAPI 路由 (app/api/v1/endpoints/*.py)     —— 薄：取 current_user.id�
 - 「今天」= `current_date()` = `datetime.now(ZoneInfo(settings.app_timezone)).date()`，`app_timezone` 默认 `Asia/Shanghai`。
 - **绝不要用 `date.today()` 或不带 `ZoneInfo` 的 `datetime.now()`**。用户表没有时区字段，MVP 全局统一时区（ADR-0001）。
 - **时间戳一律 UTC**（`datetime.now(UTC)`），只有「日期」按用户时区解释。
-- ~~`EXPIRING_WINDOW_DAYS = 3` 在 service 里，repository 的 SQL 又字面量写了一遍 3~~ → **已修**：常量已上移到 `app/domain/expiry.py:15`，`inventory_repository.py:213,219` 改为引用该常量，**改窗口只需改一处**。
+- ~~`EXPIRING_WINDOW_DAYS = 3` 在 service 里，repository 的 SQL 又字面量写了一遍 3~~ → **已修**：常量已上移到 `app/domain/expiry.py:15`，`inventory_repository.py:232,238` 改为引用该常量，**改窗口只需改一处**。
 
 ### 错误处理
 
@@ -168,10 +168,12 @@ FastAPI 路由 (app/api/v1/endpoints/*.py)     —— 薄：取 current_user.id�
 {"code": "...", "message": "...", "request_id": "..."}
 ```
 
-- `details` 只在异常显式携带时才出现（Sprint 1 无代码填充）。
+- `details` 只在异常显式携带时才出现（目前仅 AI 禁忌冲突的 `conflicts`）。
 - **字段级校验错误不会回传给客户端** —— 统一转成 400 `VALIDATION_ERROR`（刻意为之：避免回显含密码的请求体）。
 - `request_id` 由 `X-Request-ID` 请求头透传或 `uuid4().hex` 生成，同时进响应体和 `X-Request-ID` 响应头；日志里由 `RequestIdFilter` 自动带上。
-- 已定义但**尚未被使用**的 AI 错误类：`AIOutputInvalidError`(422)、`RateLimitedError`(429)、`AIProviderError`(502)、`AITimeoutError`(504) —— AI 层落地时直接用它们。
+- AI 错误类**已全部启用**（AI 层落地，PR #45 起）：`AIOutputInvalidError`(422)、`RateLimitedError`(429)、`AIProviderError`(502)、`AITimeoutError`(504)、`CircuitOpenError`(502，熔断打开时拒绝) —— 由 `app/ai/errors_map.py` 统一映射厂商响应。
+- **录入端 AI 草稿会返回非空 `warnings`**（P2 起）：服务端 `validate_drafts` 会补「单位不在受控词表」「到期日已过期」等提醒并归一单位 —— 前端/测试不要假设 `warnings == []`；过敏原/忌口命中仍是 400 + `details.conflicts`（录入与规划双路径一致）。
+- **登录/注册有限流**（P2 起，slowapi 按 IP）：注册 `10/minute`、登录 `5/minute`，超限 429 `RATE_LIMITED`；测试夹具已在 `tests/conftest.py` 里 `limiter.enabled = False` 整体关闭 —— 新增认证类测试无需关心限流，但**手工联调时连续登录 6 次以上会撞 429**。
 
 ---
 
@@ -236,11 +238,11 @@ npm run lint / typecheck / test / build
 npm run test -- tests/format.spec.ts   # 单个测试文件
 ```
 
-> Vitest 的 `include` 是 `tests/**/*.spec.ts` —— **放在 `src/` 里的 spec 会被静默忽略**。
+> Vitest 的 `include` 已扩为 `['tests/**/*.spec.ts', 'src/**/*.spec.ts']`（PR #16）—— 两处就近放置的 spec 都会执行，不再有「静默忽略」。
 
 ### 迁移
 
-迁移文件命名 `<YYYYMMDD>_<NNNN>_<slug>.py`，放 `backend/alembic/versions/`。当前只有一个 head（`20261121_0002` → `20261120_0001`）。**只有 B 组能写迁移**；迁移与模型改动必须在同一个 PR 内；禁止手改已合并的迁移。
+迁移文件命名 `<YYYYMMDD>_<NNNN>_<slug>.py`，放 `backend/alembic/versions/`。当前单一 head `20261212_0003`（链：`20261120_0001` → `20261121_0002` → `20261212_0003`）。**只有 B 组能写迁移**；迁移与模型改动必须在同一个 PR 内；禁止手改已合并的迁移。
 
 ---
 
@@ -262,24 +264,24 @@ npm run test -- tests/format.spec.ts   # 单个测试文件
 9. **compose 的 `${POSTGRES_*}` 插值不读根目录 `.env`**：compose 的项目目录是 `deploy/`，它找 `deploy/.env`（不存在）→ 回落默认值。但 `dev.sh` 会 `set -a; . ./.env` 导出到 shell，而 **shell 环境变量在 compose 插值中优先级最高** → 所以 **`dev.sh` 路径生效、直连 `docker compose` 不生效**（`README.md` 的「底层等价命令」正是直连那条）。另外 `bootstrap.sh` 只在 `.env` **不存在**时才从 `.env.example` 复制，老 `.env` 永远补不上 `POSTGRES_*`/`*_PORT`。
 10. ~~登录接口存在用户枚举时序侧信道~~ → **已修**（`auth_service.py:53-55`）：未知邮箱也走一次 Argon2id 校验（`_DUMMY_PASSWORD_HASH`）来对齐耗时。**2026-12-07 实测**：未知邮箱平均 90ms、已注册邮箱 91ms，已无法区分；响应体与状态码也完全一致。注册接口的「邮箱已被占用」明文回显**也已修**（现在统一回 "Username or email is already registered"，前端再映射成「用户名或邮箱已被注册」）。⚠️ **仍成立的一条**：登录/注册**均无限流**（依赖里也没有限流库）。
 11. **JWT 无吊销机制**（无 `token_version`/`jti`/logout/改密），泄露令牌 60 分钟内不可作废；`auth_service` 里也没有改密路径。
-12. **`X-Request-ID` 完全由客户端控制且无字符/长度校验**；4xx 与认证失败**完全不落日志**；日志脱敏正则遗漏 `secret_key=`/`api_key=`/Basic 认证/Cookie。
+12. ~~**`X-Request-ID` 完全由客户端控制且无字符/长度校验**；4xx 与认证失败**完全不落日志**；日志脱敏正则遗漏~~ → **已修（P2 批次）**：`request_id.py` 白名单 `[A-Za-z0-9._-]{1,64}`；`app_error_handler` 统一落 `method path -> status code` 结构化日志；脱敏正则覆盖 `api_key=`/`secret_key=`/`Authorization: Basic`/`Cookie`。
 13. ~~`MealPlanRepository.list_ingredients()` 与 `RecipeRepository.get()` 的签名里没有 `user_id`~~ → **已修**：`list_ingredients(db, user_id, plan_id, …)` 已带 `user_id`；`RecipeRepository.get` 已改名 `get_visible(db, user_id, recipe_id)` 并带 user_id 限定（公开菜谱 `user_id IS NULL` + 本人菜谱）。
-14. `InventoryRepository` 的列表 ORDER BY 不是全序，同到期日的条目**分页会随无关编辑漂移**，导致条目被静默漏掉或重复。
-15. `SELECT ... FOR UPDATE` **不会刷新已在 identity map 中的实体**（缺 `populate_existing()`），可能读到陈旧的 `quantity`/`version`。
+14. ~~`InventoryRepository` 的列表 ORDER BY 不是全序~~ → **已修**：列表排序补 `id.asc()` 第二排序键构成全序（`inventory_repository.py:124`），同到期日条目分页不再漂移。
+15. ~~`SELECT ... FOR UPDATE` 不刷新 identity map~~ → **全部已修**：库存仓储与 `MealPlanRepository`（两处锁查询）均已补 `populate_existing=True`。
 16. ~~Vitest `include` 只覆盖 `tests/`~~ → **已修**：`include` 已扩为 `['tests/**/*.spec.ts', 'src/**/*.spec.ts']`，`src/` 下的 spec 不再被静默忽略（PR #16）。
-17. `backend/tests/conftest.py:37-51` 的 `_unsafe_legacy_db_session()` 是**未被引用的死函数**，会 `create_all`/`drop_all` 业务 schema —— 恰好违反它自己上面三行的注释。可删。
-18. `app/core/errors.py:58-60` 的 `ConflictError` 与 `:53-55` 的 `StateConflictError` 完全等价（都 409/`STATE_CONFLICT`），只有 `auth_service.py` 在用前者。留一个即可。
-19. `app/models/enums.py` 的 4 个枚举**完全没人用**，schemas 各自用 `Literal[...]` 重新声明了一遍 —— 两套事实来源。
+17. ~~`backend/tests/conftest.py` 的 `_unsafe_legacy_db_session()` 死函数~~ → **已删**（P2 批次；同文件未被引用的 `_legacy_client` 保留观察）。
+18. ~~`ConflictError` 与 `StateConflictError` 完全等价~~ → **已删 `ConflictError`**（P2 批次），`auth_service.py` 改用 `StateConflictError`（409/`STATE_CONFLICT` 语义不变）。
+19. ~~`app/models/enums.py` 的 4 个枚举完全没人用~~ → **文件已删**（P2 批次），schemas 的 `Literal[...]` 是唯一事实来源。
 20. ~~`app/domain/`、`tests/unit/`、`tests/ai/` 都是空目录~~ → **已修**：AI 层落地时一并填上了 —— `app/domain/` 现有 `expiry.py` / `inventory.py` / `shopping.py`（真实领域规则，不再只是 `services/` 里的自由函数），`tests/unit/` 与 `tests/ai/` 也各有实测用例。**仍然空的是 `backend/scripts/`**，`backend/UNKNOWN.egg-info/` 仍是残留。**不要因为目录存在就以为有实现 —— 但也别再假设它还是空的。**
 21. `DashboardRepository` 直接调用兄弟仓库的静态方法 `InventoryRepository.status_conditions()`；`MealPlanService` 绕过 `InventoryService` 直接改数量，导致**写流水的规则散落在两处**。新增扣减路径时别再复制第三份。
 22. `GET /api/v1/inventory/expiring` 实际返回**过期 + 临期**（按 `expiry_date <= today+3` 过滤，不是 `>= today`），路由名有误导性。
 23. 已归档的库存即使带 `include_archived=true`，`GET /inventory/{id}` 仍返回 404（只有列表端点认这个参数）。
 24. `tests/api/test_errors.py:16,33` 在**全局 app** 上注册路由且不清理，会泄漏到后续测试。
-25. `scripts/dev.sh` 的 `backend-test` 镜像**永不重建**，改 `requirements-dev.txt` 后测试仍跑在旧依赖上（源码挂载了、依赖没有）。
+25. ~~`backend-test` 镜像永不重建~~ → **已修（P2 批次）**：`dev.sh cmd_test` 在 `run` 前先 `dc_test build --quiet backend-test`（requirements 无变化时命中 Docker 层缓存，秒级）。
 26. 迁移 `20261121_0002` 未用 `op.f()`，`shopping_items` 的数量检查在库里叫 `ck_shopping_items_ck_shopping_items_quantity_positive`（前缀重复）。**功能正常**（实测能拒绝 `quantity=0`）、**autogenerate 也不报漂移**，但迁移里引用该约束必须用这个名字。要修正应在**新增迁移**里改名（`backend/alembic/**` 归 B 组）。
 27. `scripts/install_docker.sh` **覆盖式重写** `/etc/docker/daemon.json`，会清掉公司环境自带的 registry-mirror / insecure-registries。
 28. ~~`frontend/Dockerfile` 用 `npm install` 且 lockfile glob 可选，镜像构建不可重现~~ → **已修**（PR #52）：改为 `COPY frontend/package.json frontend/package-lock.json ./` + `RUN npm ci`，lockfile 不再是可选 glob → 镜像构建可重现，与 CI 一致。
-29. CI 里**从不构建 Docker 镜像**，也不校验 `docker compose config`（只有本地 `check_env.sh` 校验）。
+29. CI 已加 `docker compose config -q` 校验（P2 批次）；仍**不构建 Docker 镜像**（构建耗时长，本地 `check_env.sh` 与部署流程兜底）。
 30. `scripts/` **不在 CI 的 ruff 覆盖范围内**（CI 只跑 `ruff check app tests`，工作目录 `backend/`）—— `scripts/seed.py` 实测有 5 条 lint 报错（1×I001 导入排序 + 4×RUF100 多余 `noqa`），长期无人发现。注意 `noqa: E402` 是有意义的标注（导入必须放在 `_bootstrap_import_path()` 之后），修 RUF100 前先确认 E402 是否真的未启用。
 31. **直连 compose 跑 pytest 时 2 个并发用例会假失败**：根 `.env` 的 `TEST_MAINTENANCE_DATABASE_URL` 写的是 `localhost:5432`，容器内 `localhost` 不是 db 服务 → `connection refused`。**只有 `scripts/dev.sh test` 会把主机名改写成 `db:5432`**。直连 compose 跑并发用例要自己补 `-e TEST_MAINTENANCE_DATABASE_URL=...@db:5432/...`。
 32. `scripts/seed.py` 的幂等清理**范围刻意收窄**到「演示账户 + 本脚本那组（名称, 单位）」，演示账户上手工添加的条目不会被清掉。清理顺序必须**先流水后库存**（`inventory_transactions.inventory_item_id` 是 ON DELETE RESTRICT）。

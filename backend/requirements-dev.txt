@@ -2,5 +2,9 @@
 # 安装：pip install -r requirements.txt -r requirements-dev.txt
 pytest>=8.0
 pytest-cov>=5.0
-ruff>=0.5
+# ⚠️ ruff **精确锁版本**：0.17.6 → 0.17.8 的格式化输出就变了
+# （含非 ASCII 的字符串的单/双引号归一化）。CI 装的是「最新 ruff」，
+# 本地装的是「另一个版本」→ 同一个文件本地过、CI 挂，只能靠反复试。
+# 锁定后本地与 CI 一定一致；要升级就两条一起升。
+ruff==0.17.8
 mypy>=1.10

@@ -23,6 +23,7 @@ import {
   ElSkeleton,
   ElSwitch,
   ElTabs,
+  ElTag,
   ElTooltip,
 } from 'element-plus'
 
@@ -52,6 +53,7 @@ const COMPONENTS: Plugin[] = [
   ElSkeleton,
   ElSwitch,
   ElTabs,
+  ElTag,
   ElTooltip,
 ]
 

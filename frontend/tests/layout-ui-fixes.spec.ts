@@ -8,6 +8,7 @@ vi.mock('@/api/users', () => ({ getMe: vi.fn() }))
 import * as inv from '@/api/inventory'
 import InventoryToolbar from '@/components/inventory/InventoryToolbar.vue'
 import AppLayout from '@/layouts/AppLayout.vue'
+import { useAiSettingsStore } from '@/stores/aiSettings'
 
 const stub = { render: () => null }
 
@@ -123,4 +124,33 @@ it('AppLayout 超长用户名使用 .user-name 截断并保留完整 title / ari
   expect(trigger.find('.user-name').text()).toBe(longUsername)
   expect(trigger.find('.user-arrow').exists()).toBe(true)
   w.unmount()
+})
+
+it('AI 关闭时侧栏「AI 膳食规划」不再跳到上一个 AI 生成的计划详情', async () => {
+  // 回归：AI 关掉后，侧栏这一项还按 activePlanId 跳到计划详情页，
+  // 于是「AI 智能助手已关闭 + 前往个人偏好开启」的引导（R-08）**被绕过了**。
+  const router = makeRouter()
+  await router.push('/inventory')
+  await router.isReady()
+  const w = mount(AppLayout, { global: { plugins: [router] } })
+  await flushPromises()
+
+  // 造一个「上一个 AI 生成的计划」
+  const { usePlannerSessionStore } = await import('@/stores/plannerSession')
+  const store = usePlannerSessionStore()
+  store.activePlanId = '11111111-1111-4111-8111-111111111111'
+
+  // AI 开着 → 仍然跳到计划详情（保持原行为）
+  const on = useAiSettingsStore()
+  on.setAiEnabled(true)
+  await flushPromises()
+  const linkOn = w.findAll('a,button').find((el) => el.text().includes('AI 膳食规划'))
+  expect(linkOn).toBeDefined()
+
+  // AI 关掉 → 不再跳计划详情
+  on.setAiEnabled(false)
+  await flushPromises()
+  const linkOff = w.findAll('a,button').find((el) => el.text().includes('AI 膳食规划'))
+  expect(linkOff).toBeDefined()
+  expect(linkOff!.attributes('href') ?? '').not.toContain('/plans/')
 })

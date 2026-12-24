@@ -10,9 +10,9 @@ import {
 /**
  * 过敏原 / 忌口冲突扫描的回归用例。
  *
- * 背景（台账 BUG-004）：服务端**没有**做「禁忌冲突 → 拒绝」的业务规则校验，
- * 实测用户把「花生」设为过敏原后，含「花生」的菜品照样建草稿、照样确认扣减。
- * 前端这一层是兜底，核心诉求两条：
+ * 背景（台账 BUG-004 闭环后的前端第二道防线）：PR #84 后后端已接入精确匹配硬校验，
+ * 但若设过敏原「花生」、模型返回含「花生酱」「花生拌黄瓜」等衍生词仍可能生成草稿。
+ * 前端这一层继续兜底把潜在冲突摆在确认前，核心诉求两条：
  *   1. 别漏报（宁可误报，不可漏报）
  *   2. 别把「无花果」当成含花生
  */
@@ -205,5 +205,69 @@ describe('scanConstraintConflicts', () => {
       prefs({ allergens: ['花生'] }),
     )
     expect(conflicts).toEqual([])
+  })
+})
+
+describe('畸形数组不能把扫描搞崩', () => {
+  // 回归：这个函数在 computed 里被反复求值，
+  // 一次 `for...of undefined` 就会让**每次访问都抛** → 整个计划详情页崩。
+  it('plan.items 不是数组时返回空冲突而不是抛错', () => {
+    const broken = { ...plan([item()]), items: undefined } as unknown as MealPlanDetail
+    expect(() => scanConstraintConflicts(broken, prefs({ allergens: ['花生'] }))).not.toThrow()
+    expect(scanConstraintConflicts(broken, prefs({ allergens: ['花生'] }))).toEqual([])
+  })
+
+  it('item.ingredients 不是数组时跳过该条目而不是抛错', () => {
+    const broken = {
+      ...plan([item()]),
+      items: [{ ...item(), ingredients: undefined }],
+    } as unknown as MealPlanDetail
+    expect(() => scanConstraintConflicts(broken, prefs({ allergens: ['花生'] }))).not.toThrow()
+    expect(scanConstraintConflicts(broken, prefs({ allergens: ['花生'] }))).toEqual([])
+  })
+
+  it('菜名/用料名不是字符串时跳过，不把 undefined 当成命中', () => {
+    const broken = {
+      ...plan([item()]),
+      items: [
+        {
+          ...item(),
+          recipe_snapshot: null,
+          ingredients: [
+            {
+              id: 'x',
+              inventory_item_id: null,
+              display_name: undefined,
+              required_quantity: '1.000',
+              actual_quantity: null,
+              unit: '个',
+              is_missing: false,
+            },
+          ],
+        },
+      ],
+    } as unknown as MealPlanDetail
+    expect(() => scanConstraintConflicts(broken, prefs({ allergens: ['花生'] }))).not.toThrow()
+    expect(scanConstraintConflicts(broken, prefs({ allergens: ['花生'] }))).toEqual([])
+  })
+
+  it('prefs.allergens 不是数组时返回空冲突而不是抛错', () => {
+    // 回归：`prefs` 直接来自接口响应，前端不做运行时校验。
+    // 上一版写的是 `prefs.allergens ?? []` —— `??` 只挡 null/undefined，
+    // 挡不住「字段类型漂移成字符串」：`"花生".map` 抛 TypeError，
+    // 而这个函数在 computed 里被反复求值 → 整个计划详情页崩，
+    // **过敏原 fail-closed 门禁一并失效**。
+    const brokenPrefs = { ...prefs(), allergens: '花生' } as unknown as UserPreferences
+    expect(() => scanConstraintConflicts(plan([item()]), brokenPrefs)).not.toThrow()
+    expect(scanConstraintConflicts(plan([item()]), brokenPrefs)).toEqual([])
+  })
+
+  it('prefs.disliked_ingredients 不是数组时同样不抛错', () => {
+    const brokenPrefs = {
+      ...prefs(),
+      disliked_ingredients: { a: '香菜' },
+    } as unknown as UserPreferences
+    expect(() => scanConstraintConflicts(plan([item()]), brokenPrefs)).not.toThrow()
+    expect(scanConstraintConflicts(plan([item()]), brokenPrefs)).toEqual([])
   })
 })

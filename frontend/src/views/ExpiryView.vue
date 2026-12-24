@@ -120,7 +120,10 @@ function onRetry(): void {
   void execute()
 }
 function goInventoryAll(): void {
-  // 到库存页看全部临期条目（带上状态筛选，避免用户自己筛）
+  // 到库存页看全部**临期**条目（带上状态筛选，避免用户自己筛）。
+  // 注意别写成「查看全部」：服务端的 status='expiring' 谓词是
+  // `expiry_date >= today AND <= today+3`，**不含已过期项** ——
+  // 而本页列表是过期 + 临期合计，已过期项由旁边那个「查看已过期」按钮覆盖。
   void router.push({ name: 'inventory', query: { status: 'expiring' } }).catch(() => {})
 }
 function goInventoryExpired(): void {
@@ -176,11 +179,11 @@ function goInventory(): void {
         type="info"
         :closable="false"
         class="expiry-truncated"
-        :title="`共 ${items.length} 项，此处只显示前 ${MAX_RENDER} 项，还有 ${hiddenCount} 项未显示`"
+        :title="`共 ${items.length} 项（已过期 ${expiredCount} · 临期 ${expiringCount}），此处只显示前 ${MAX_RENDER} 项，还有 ${hiddenCount} 项未显示`"
       >
         <div class="truncated-actions">
           <el-button size="small" @click="goInventoryAll">
-            到库存页查看全部
+            到库存页查看临期项
           </el-button>
           <el-button v-if="expiredCount > 0" size="small" @click="goInventoryExpired">
             查看已过期

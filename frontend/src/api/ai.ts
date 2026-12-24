@@ -8,8 +8,22 @@ import type {
   MealPlanDraftResponse,
 } from '@/types/api'
 
-// 后端 LLM 单次超时 20s、总预算 60s；此处显式覆盖 client 默认 15s 超时，防止客户端提前截断。
-export const AI_REQUEST_TIMEOUT_MS = 65000
+/**
+ * AI 请求的客户端超时 —— 必须**大于**后端的模型调用超时，否则客户端会先于服务端放弃：
+ * 服务端其实还在算（甚至已经建好草稿），用户却只看到笼统的「请求超时」，
+ * 拿不到服务端那条更准确的「AI 响应较慢」。
+ *
+ * 后端的超时由 `backend/app/core/config.py` 的 `llm_timeout_seconds` 决定，
+ * **部署时被 `.env` 的 `LLM_TIMEOUT_SECONDS` 覆盖**（.env 里当前是 60；
+ * 思考型模型的真实耗时实测 13.7~76.7 秒，见台账 BUG-019）。
+ *
+ * 所以两边的关系是：**后端 < 前端**。后端把超时调大时，这里必须同步抬。
+ * `tests/aiTimeoutContract.spec.ts` 会读后端源码里的**默认值**做守卫 ——
+ * 后端改了默认值而前端没跟上，前端 CI 立刻红。
+ *
+ * 另外这个值也要**大于** client 的默认 15s（axios 默认），否则客户端会提前截断。
+ */
+export const AI_REQUEST_TIMEOUT_MS = 75000
 
 function assertAiEnabled(): void {
   if (!isAiEnabled()) {
@@ -36,14 +50,9 @@ export async function createIngredientDrafts(text: string): Promise<AiIngredient
 /**
  * 生成膳食计划草稿。
  *
- * ⚠️ 关于 `idempotencyKey`：**服务端目前不读这个头**。
- * 全仓只有 `POST /meal-plans/{id}/confirm` 兑现 `Idempotency-Key`
- * （`backend/app/api/v1/endpoints/meal_plans.py:45`），
- * `POST /ai/meal-plans`（`backend/app/api/v1/endpoints/ai.py`）没有 Header 参数、没有幂等存储。
- *
- * 所以这个头**不提供任何去重保证**。这里仍然把它发出去，是为了服务端将来补上幂等时
- * 客户端无需改动；但**调用方不得依赖它防重复** —— 一次超时的请求可能已经建了草稿，
- * 重试会再建一份（重复的只是草稿，不会重复扣库存）。
+ * `idempotencyKey`（UUID）：PR #84 起后端已在 `POST /ai/meal-plans` 兑现 `Idempotency-Key`
+ * （校验 UUID 格式 + PostgreSQL 事务级互斥锁 + 持久化去重；详情接口会剥离内部存储字段）。
+ * 同一 Key 重复提交会直接返回原草稿，不重复调用模型；若原计划已确认则返回 409 `STATE_CONFLICT`。
  */
 export async function createMealPlanDraft(
   payload: MealPlanDraftRequest,

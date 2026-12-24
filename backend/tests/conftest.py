@@ -17,7 +17,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.db.base import Base
+from app.core.limiter import limiter
 from app.db.session import get_db
 from app.main import app
 
@@ -27,28 +27,14 @@ load_dotenv(Path(__file__).resolve().parents[2] / ".env", override=False)
 
 TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL")
 
+# 测试里会连续注册/登录上百次，限流按 IP 计数会把用例互相打成 429 —— 整体关闭。
+limiter.enabled = False
+
 
 def _legacy_client() -> Generator[TestClient, None, None]:
     """提供 API 测试客户端。"""
     with TestClient(app) as test_client:
         yield test_client
-
-
-def _unsafe_legacy_db_session() -> Generator[Session, None, None]:
-    """提供测试数据库会话；未配置 TEST_DATABASE_URL 时跳过。"""
-    if not TEST_DATABASE_URL:
-        pytest.skip("未配置 TEST_DATABASE_URL，跳过数据库用例")
-
-    engine = create_engine(TEST_DATABASE_URL, pool_pre_ping=True, future=True)
-    testing_session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-    Base.metadata.create_all(bind=engine)
-
-    session = testing_session()
-    try:
-        yield session
-    finally:
-        session.close()
-        Base.metadata.drop_all(bind=engine)
 
 
 # These definitions supersede the initial bootstrap fixtures above. Existing test databases are

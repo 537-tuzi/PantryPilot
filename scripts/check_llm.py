@@ -6,8 +6,9 @@
 - 本脚本把「配好了没有、真的通不通」变成一条命令的明确输出，且**绝不打印密钥**。
 
 用法：
-    python scripts/check_llm.py            # 只检查配置完整性
-    python scripts/check_llm.py --live     # 发一次最小真实请求（会消耗极少 token）
+    python3 scripts/check_llm.py            # 只检查配置完整性
+    python3 scripts/check_llm.py --live     # 发一次最小真实请求（会消耗极少 token）
+    bash scripts/dev.sh check-llm --live    # 同上，但在容器里跑（宿主机无 Python 3.11+ 时用这个）
 
 退出码：0 = 配置完整且（--live 时）调用成功；1 = 配置缺失或调用失败。
 """
@@ -15,6 +16,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import time
 from pathlib import Path
@@ -85,11 +87,18 @@ def main() -> int:
 
     print(f"读取配置：{ENV_FILE}")
     env = load_env(ENV_FILE)
+    # **真实环境变量优先**于 .env 文件 —— 这样在容器里跑（.env 没挂载进去，
+    # 但 compose 用 env_file 注入了 LLM_*）也能读到正确的值。
+    for key in (*REQUIRED, "LLM_TIMEOUT_SECONDS", "LLM_MAX_COMPLETION_TOKENS",
+                "LLM_REASONING_EFFORT", "LLM_THINKING_TYPE"):
+        value = os.environ.get(key, "").strip()
+        if value:
+            env[key] = value
 
     base_url = env.get("LLM_BASE_URL", "")
     api_key = env.get("LLM_API_KEY", "")
     model = env.get("LLM_MODEL", "")
-    timeout = env.get("LLM_TIMEOUT_SECONDS", "20")
+    timeout = env.get("LLM_TIMEOUT_SECONDS", "60")
 
     print("模型 API 配置：")
     print(f"  LLM_BASE_URL        = {base_url or '(空)'}")
@@ -115,7 +124,7 @@ def main() -> int:
     ok("三项必填配置齐全")
 
     if not args.live:
-        print("\n未加 --live，跳过真实调用。要验证连通：python scripts/check_llm.py --live")
+        print("\n未加 --live，跳过真实调用。要验证连通：bash scripts/dev.sh check-llm --live")
         return 0
 
     # 延迟导入：只在需要真实调用时才加载后端依赖
@@ -127,7 +136,11 @@ def main() -> int:
         base_url=base_url,
         api_key=api_key,
         model=model,
-        timeout_seconds=float(timeout or 20),
+        timeout_seconds=float(timeout or 60),
+        # 思考调优三项与主链同一套构造参数：探针行为必须代表应用真实行为
+        max_completion_tokens=int(env.get("LLM_MAX_COMPLETION_TOKENS") or 16384),
+        thinking_type=env.get("LLM_THINKING_TYPE") or "",
+        reasoning_effort=env.get("LLM_REASONING_EFFORT") or "",
     )
     started = time.perf_counter()
     try:

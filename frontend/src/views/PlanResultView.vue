@@ -21,6 +21,8 @@ import type { DraftIngredientRow } from '@/components/mealPlan/PlanDishCard.vue'
 import { useAsyncState } from '@/composables/useAsyncState'
 import { useConfirm } from '@/composables/useConfirm'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
+import { useAuthStore } from '@/stores/auth'
+import { usePlannerSessionStore } from '@/stores/plannerSession'
 import type {
   MealPlanConfirmItem,
   MealPlanConfirmResult,
@@ -41,6 +43,8 @@ import {
   isUnquantifiedMissingIngredient,
   parseRequestConstraints,
   readPlanDraftNotices,
+  safeIngredients,
+  safePlanItems,
 } from '@/utils/mealPlanSnapshot'
 import type { PlanDraftNotices, StockLookupState } from '@/utils/mealPlanSnapshot'
 import { generateUuidV4, isValidUuid } from '@/utils/uuid'
@@ -50,6 +54,9 @@ const MAX_CONFIRM_ITEMS = 200
 // 使用带默认值的 inject 避免无 router 挂载（如 aiPrivacy.spec.ts）产生 Vue 告警。
 const route = inject(routeLocationKey, undefined)
 const router = inject(routerKey, undefined)
+const auth = useAuthStore()
+const plannerSession = usePlannerSessionStore()
+plannerSession.syncOwner()
 
 const planId = computed(() => {
   const raw = route?.params?.id
@@ -58,22 +65,67 @@ const planId = computed(() => {
 const hasValidPlanId = computed(() => isValidUuid(planId.value))
 
 const detailState = useAsyncState<MealPlanDetail>(() => mealPlansApi.getDetail(planId.value))
-const plan = computed(() => detailState.data.value)
+
+/**
+ * 计划详情 —— 在**唯一入口**把 `items` / `items[].ingredients` 归一成「一定是数组」。
+ *
+ * 为什么：前端不做运行时校验。后端某次发布把 `items[].ingredients` 变成可空时，
+ * 下游每一个 `item.ingredients.map(...)`、模板里的 `item.ingredients.length`
+ * 都会抛 `Cannot read properties of undefined` —— 而计划详情页的加载链路
+ * **没有 try/catch**，页面会「半渲染」：标题出来了，**用量行一片空白**，
+ * 用户一行都勾不上。归一一次，下游（含 `PlanDishCard` 组件）就都拿到安全形状。
+ */
+const plan = computed<MealPlanDetail | null>(() => {
+  const raw = detailState.data.value
+  if (!raw) {
+    return null
+  }
+  return {
+    ...raw,
+    items: safePlanItems(raw).map((item) => ({ ...item, ingredients: safeIngredients(item) })),
+  }
+})
 
 // ── 用户偏好（过敏原 / 忌口）────────────────────────────────────────────
-// 服务端**没有**做「禁忌冲突 → 拒绝」的业务规则校验（台账 BUG-004）：
-// 模型返回含过敏原的菜品时，服务端照常建草稿、照常确认扣减。
-// 这里读用户偏好做前端兜底扫描，把冲突摆到确认按钮之前，
-// 让「用户确认」变成*知情的*确认。
+// 后端已在 PR #84 接入精确匹配硬拦截（BUG-004 闭环）：命中过敏原/忌口直接 400 拒绝建草稿；
+// 这里保留前端子串扫描与「我已核对成分」确认作为第二道防线（兜底「花生」对「花生酱」
+// 「花生拌黄瓜」等派生词/子串），让任何进入详情页的确认扣减都是知情确认。
 const prefs = ref<UserPreferences | null>(null)
 const prefsUnavailable = ref(false)
+/** 偏好正在加载 —— 过敏原核对**没做完**，此时确认扣减必须挡住（fail-closed）。 */
+const prefsLoading = ref(false)
 const constraintAcknowledged = ref(false)
+/** 只认最新一次偏好请求：旧请求既不能提前清掉 loading 标志，也不能覆盖新请求读到的偏好。 */
+let prefsLoadSeq = 0
 
 async function loadPreferences(): Promise<void> {
+  const sessionCtx = plannerSession.captureSessionContext()
+  const mySeq = ++prefsLoadSeq
   prefsUnavailable.value = false
+  prefsLoading.value = true
   try {
-    prefs.value = await preferencesApi.getPreferences()
+    const p = await preferencesApi.getPreferences()
+    // 偏好是**账号级**的，不是计划级的 → 只按「会话是否还是同一个」丢弃，
+    // 不能再按 viewSeq 丢弃：切个计划就把偏好丢掉，过敏原门禁会**静默失效**。
+    if (!plannerSession.isSessionContextValid(sessionCtx)) {
+      return
+    }
+    // 只认**最新一次**偏好请求：旧请求后到的失败不能把已经读到的偏好清空。
+    // 会话上下文检查（上面那行）已经挡住「换号 / epoch 变化」带来的并发；
+    // 这一道守的是**同一次会话内**的乱序（例如「重试核对」被连点两次，
+    // 两次加载都在途），属于纵深防御 —— 但没有它，旧请求的失败会把
+    // 新请求读到的偏好清成 null，用户明明读到了偏好却仍被门禁挡住。
+    if (mySeq !== prefsLoadSeq) {
+      return
+    }
+    prefs.value = p
   } catch (e) {
+    if (!plannerSession.isSessionContextValid(sessionCtx)) {
+      return
+    }
+    if (mySeq !== prefsLoadSeq) {
+      return
+    }
     const err = e as NormalizedError
     if (err.code === 'UNAUTHENTICATED') {
       prefs.value = null
@@ -83,6 +135,10 @@ async function loadPreferences(): Promise<void> {
     // 其他错误要如实告知「没能核对」，不能静默当作无冲突。
     prefs.value = null
     prefsUnavailable.value = err.code !== 'RESOURCE_NOT_FOUND'
+  } finally {
+    if (mySeq === prefsLoadSeq) {
+      prefsLoading.value = false
+    }
   }
 }
 
@@ -121,7 +177,7 @@ const allIngredients = computed<MealPlanIngredientDetail[]>(() => {
   if (!plan.value) {
     return []
   }
-  return plan.value.items.flatMap((it) => it.ingredients)
+  return safePlanItems(plan.value).flatMap((it) => safeIngredients(it))
 })
 
 const hasBindableIngredient = computed<boolean>(() =>
@@ -167,8 +223,8 @@ if (route) {
 function hydrateDraftRows(detail: MealPlanDetail): void {
   const next: Record<string, DraftIngredientRow> = {}
   const base: Record<string, DraftIngredientRow> = {}
-  for (const item of detail.items) {
-    for (const ing of item.ingredients) {
+  for (const item of safePlanItems(detail)) {
+    for (const ing of safeIngredients(item)) {
       const canBind = ing.inventory_item_id !== null && hasValidPlanUnit(ing.unit)
       const hasValidActual = isPositiveDecimal3(ing.actual_quantity)
       const rawQty = hasValidActual ? (ing.actual_quantity as string).trim() : ing.required_quantity
@@ -194,7 +250,7 @@ function applyStockUnavailability(detail: MealPlanDetail, targetIds?: ReadonlySe
   if (detail.status !== 'draft') {
     return
   }
-  for (const ing of detail.items.flatMap((it) => it.ingredients)) {
+  for (const ing of safePlanItems(detail).flatMap((it) => safeIngredients(it))) {
     if (!ing.inventory_item_id || userTouchedIds.value.has(ing.id)) {
       continue
     }
@@ -218,8 +274,8 @@ function applyStockUnavailability(detail: MealPlanDetail, targetIds?: ReadonlySe
 async function fetchBoundStocks(detail: MealPlanDetail): Promise<void> {
   const uniqueIds = Array.from(
     new Set(
-      detail.items
-        .flatMap((it) => it.ingredients)
+      safePlanItems(detail)
+        .flatMap((it) => safeIngredients(it))
         .map((ing) => ing.inventory_item_id)
         .filter((id): id is string => id !== null),
     ),
@@ -305,11 +361,29 @@ async function loadPlan(): Promise<void> {
   if (!hasValidPlanId.value) {
     return
   }
+  const sessionCtx = plannerSession.captureSessionContext()
+  const currentId = planId.value
   const opSeq = viewSeq
   const detail = await detailState.execute()
-  if (opSeq !== viewSeq || !detail) {
+  if (opSeq !== viewSeq || !plannerSession.isSessionContextValid(sessionCtx)) {
     return
   }
+  if (!detail) {
+    if (detailState.error.value?.code === 'RESOURCE_NOT_FOUND') {
+      plannerSession.removePlan(currentId)
+    }
+    return
+  }
+  plannerSession.recordPlan(
+    {
+      id: detail.id,
+      title: detail.title,
+      plan_date: detail.plan_date,
+      status: detail.status,
+      ai_provider: detail.ai_provider,
+    },
+    detail.status === 'draft',
+  )
   if (detail.status === 'draft') {
     hydrateDraftRows(detail)
     draftNotices.value = readPlanDraftNotices(detail.id)
@@ -330,8 +404,24 @@ watch(
   { immediate: true },
 )
 
+watch(
+  () => plannerSession.sessionEpoch,
+  () => {
+    resetAllState()
+    prefs.value = null
+    prefsUnavailable.value = false
+    if (auth.isAuthenticated) {
+      void loadPreferences()
+      if (hasValidPlanId.value) {
+        void loadPlan()
+      }
+    }
+  },
+)
+
 // 偏好与计划无关，取一次即可；失败时如实提示「没能核对过敏原」。
 onMounted(() => {
+  plannerSession.syncOwner()
   void loadPreferences()
 })
 
@@ -434,7 +524,17 @@ const blockReason = computed<string>(() => {
   if (!plan.value.ai_provider || !plan.value.ai_provider.trim()) {
     return '该计划信息不完整，暂无法确认扣减，请重新生成计划。'
   }
-  // 过敏原冲突是安全项：必须先在上方核对成分并勾选确认，才能继续扣减。
+  // 过敏原核对是**安全项**，三条都要 fail-closed：
+  //   ① 偏好还在加载 → 还没核对完，不能确认；
+  //   ② 偏好读取失败 → 核对没做成，不能确认（上方告警里有「重试核对」）；
+  //   ③ 核对出冲突 → 必须勾选「我已核对成分」。
+  // 服务端只在**建草稿时**按精确名硬拦截，confirm() 不复核 → 这里一旦放开门禁就没有第二道。
+  if (prefsLoading.value) {
+    return '正在核对过敏原设置，请稍候…'
+  }
+  if (prefsUnavailable.value) {
+    return '未能读取你的个人偏好，无法完成过敏原核对，请重试后再确认扣减。'
+  }
   if (hasAllergen.value && !constraintAcknowledged.value) {
     return '计划中出现了你设置的过敏原，请先核对成分并勾选确认后再执行扣减。'
   }
@@ -518,9 +618,9 @@ function applyConfirmedSnapshot(result: MealPlanConfirmResult, submitted: MealPl
   }
   const submittedById = new Map(submitted.map((s) => [s.meal_plan_ingredient_id, s]))
   const missingIds = new Set(result.missing.map((m) => m.meal_plan_ingredient_id))
-  const updatedItems = cur.items.map((item) => ({
+  const updatedItems = safePlanItems(cur).map((item) => ({
     ...item,
-    ingredients: item.ingredients.map((ing) => {
+    ingredients: safeIngredients(item).map((ing) => {
       const sub = submittedById.get(ing.id)
       return {
         ...ing,
@@ -553,6 +653,7 @@ async function onExecuteConfirm(): Promise<void> {
     confirmDialogVisible.value = false
     return
   }
+  const sessionCtx = plannerSession.captureSessionContext()
   const opSeq = viewSeq
   const targetPlanId = plan.value.id
   const items = buildConfirmPayload()
@@ -561,11 +662,23 @@ async function onExecuteConfirm(): Promise<void> {
   confirmError.value = null
   try {
     const result = await mealPlansApi.confirm(targetPlanId, { items }, key)
-    if (opSeq !== viewSeq) {
+    if (opSeq !== viewSeq || !plannerSession.isSessionContextValid(sessionCtx)) {
       return
     }
     confirmResult.value = result
     applyConfirmedSnapshot(result, items)
+    if (plan.value) {
+      plannerSession.recordPlan(
+        {
+          id: plan.value.id,
+          title: plan.value.title,
+          plan_date: plan.value.plan_date,
+          status: plan.value.status,
+          ai_provider: plan.value.ai_provider,
+        },
+        false,
+      )
+    }
     clearDraftWorkingState(targetPlanId)
     confirmDialogVisible.value = false
     cachedIdempotency = null
@@ -573,7 +686,7 @@ async function onExecuteConfirm(): Promise<void> {
     // 非破坏性后台同步：若刷新失败不覆盖已成功的扣减结果；切页后丢弃过期响应。
     try {
       const fresh = await mealPlansApi.getDetail(targetPlanId)
-      if (opSeq !== viewSeq) {
+      if (opSeq !== viewSeq || !plannerSession.isSessionContextValid(sessionCtx)) {
         return
       }
       if (fresh.status === 'confirmed') {
@@ -581,13 +694,13 @@ async function onExecuteConfirm(): Promise<void> {
       }
       refreshWarning.value = ''
     } catch {
-      if (opSeq !== viewSeq) {
+      if (opSeq !== viewSeq || !plannerSession.isSessionContextValid(sessionCtx)) {
         return
       }
       refreshWarning.value = '库存扣减已成功，但刷新最新详情失败，可稍后手动刷新页面。'
     }
   } catch (e) {
-    if (opSeq !== viewSeq) {
+    if (opSeq !== viewSeq || !plannerSession.isSessionContextValid(sessionCtx)) {
       return
     }
     const err = e as NormalizedError
@@ -605,12 +718,22 @@ async function onExecuteConfirm(): Promise<void> {
     if (err.code === 'STATE_CONFLICT') {
       try {
         const fresh = await mealPlansApi.getDetail(targetPlanId)
-        if (opSeq !== viewSeq) {
+        if (opSeq !== viewSeq || !plannerSession.isSessionContextValid(sessionCtx)) {
           return
         }
         detailState.data.value = fresh
         if (fresh.status === 'confirmed') {
           cachedIdempotency = null
+          plannerSession.recordPlan(
+            {
+              id: fresh.id,
+              title: fresh.title,
+              plan_date: fresh.plan_date,
+              status: fresh.status,
+              ai_provider: fresh.ai_provider,
+            },
+            false,
+          )
           clearDraftWorkingState(fresh.id)
           ElMessage.info('该计划已被确认，已同步最新状态')
           return
@@ -623,7 +746,7 @@ async function onExecuteConfirm(): Promise<void> {
           requestId: err.requestId,
         }
       } catch {
-        if (opSeq !== viewSeq) {
+        if (opSeq !== viewSeq || !plannerSession.isSessionContextValid(sessionCtx)) {
           return
         }
         cachedIdempotency = null
@@ -703,10 +826,16 @@ function goInventoryCreate(): void {
   <div>
     <AiPrivacyNotice compact />
     <PageHeader
-      :title="plan ? plan.title : '膳食计划详情'"
+      :title="plan ? (plan.title.trim() || 'AI 膳食计划') : '膳食计划详情'"
       description="核对菜谱与食材用量，确认后将同步扣减库存"
       page-id="UI-08"
-    />
+    >
+      <template #actions>
+        <el-button @click="goPlanner">
+          新建膳食规划
+        </el-button>
+      </template>
+    </PageHeader>
 
     <el-empty v-if="!hasValidPlanId" description="未找到该膳食计划，请从膳食规划或首页进入。">
       <div class="empty-actions">
@@ -796,9 +925,16 @@ function goInventoryCreate(): void {
           v-if="prefsUnavailable && plan.status === 'draft'"
           type="warning"
           :closable="false"
-          title="未能读取你的个人偏好，本次没有做过敏原核对，请自行确认菜品成分。"
+          title="未能读取你的个人偏好，本次没有做过敏原核对。"
           class="plan-banner"
-        />
+        >
+          <div class="prefs-retry">
+            <span>为避免漏掉过敏原，确认扣减已暂停。</span>
+            <el-button size="small" :loading="prefsLoading" @click="loadPreferences">
+              重试核对
+            </el-button>
+          </div>
+        </el-alert>
 
         <PlanConstraintAlert
           v-if="plan.status === 'draft'"
@@ -881,6 +1017,13 @@ function goInventoryCreate(): void {
 <style scoped>
 .plan-banner {
   margin-bottom: 12px;
+}
+.prefs-retry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
 }
 .draft-notice {
   border: 1px solid var(--pp-line);

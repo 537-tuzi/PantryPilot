@@ -209,4 +209,10 @@ it('preferences / auth.register / inventory CRUD / shopping CRUD 与路径参数
   await shopping.remove('../x')
   expect(lastConfig.method?.toLowerCase()).toBe('delete')
   expect(lastConfig.url).toBe('/shopping-items/..%2Fx')
+  expect(lastConfig.params).toBeUndefined()
+
+  await shopping.remove('../x', { hard: true })
+  expect(lastConfig.method?.toLowerCase()).toBe('delete')
+  expect(lastConfig.url).toBe('/shopping-items/..%2Fx')
+  expect(lastConfig.params).toEqual({ hard: true })
 })

@@ -222,9 +222,32 @@ async function main() {
   record('首页标注统计口径「不含已用完的食材」', homeText.includes('不含已用完的食材'))
   record('首页显示统计日期', homeText.includes('统计日期'))
   // 演示数据的预期数字（scripts/seed.py 灌的是 1 过期 3 临期）
-  record('首页统计数字符合演示数据（在库 6 / 临期 3 / 过期 1）',
-    /当前在库\s*\n?\s*6/.test(homeText.replace(/ /g, '')) || homeText.includes('6'),
-    '在库 6 / 临期 3 / 过期 1')
+  //
+  // ⚠️ 这里必须**逐张卡**取值，不能用 `homeText.includes('6')` 那种兜底 ——
+  // 那是**空断言**：页面上任何地方出现数字 6 都会通过，等于没有校验。
+  //
+  // 为什么要严格校验三个数：seed 的临期样例是 `today+1/+2/+3` 天，
+  // **只在 3 天窗口内是「临期」**，之后全部变成「过期」。
+  // 录制时若隔了几天才重跑 seed，页面数字就会是 6/0/4 —— 与脚本写的
+  // 「临期 3 / 过期 1」对不上，录出来的视频会跟脚本打架。
+  // 这个断言就是那道**过期探测器**：红了就说明该重跑 `bash scripts/dev.sh seed`。
+  const homeStats = await js(`
+    const out = {}
+    for (const card of Array.from(document.querySelectorAll('.stat-card'))) {
+      const label = (card.querySelector('.stat-label')?.textContent || '').trim()
+      const value = (card.querySelector('.stat-value')?.textContent || '').trim()
+      if (label) out[label] = value
+    }
+    return out
+  `)
+  const demoStatsOk =
+    homeStats?.['当前在库'] === '6' && homeStats?.['临期'] === '3' && homeStats?.['过期'] === '1'
+  record('首页统计数字符合演示数据（在库 6 / 临期 3 / 过期 1）', demoStatsOk,
+    demoStatsOk
+      ? '在库 6 / 临期 3 / 过期 1'
+      : `实际 在库 ${homeStats?.['当前在库']} / 临期 ${homeStats?.['临期']} / 过期 ${homeStats?.['过期']}` +
+        ' —— 演示数据的临期样例只有 3 天窗口（seed 灌的是 today+1/+2/+3）。' +
+        '录制前先 `bash scripts/dev.sh seed` 重灌，别带着过期的数字去录。')
   await shot('02-home')
 
   // ── 场景 3 · 新增食材 ─────────────────────────────────────────────────
@@ -312,6 +335,13 @@ async function main() {
       const consumeText = await pageText()
       record('耗尽确认框有专属文案', consumeText.includes('耗尽食材'), '「耗尽食材」')
       record('耗尽框提供「一键耗尽」', consumeText.includes('一键耗尽'))
+      // 破坏性操作的确认界面必须带单位（规范 §5.3「数量必须与单位同时展示」）。
+      // 演示脚本场景 6 逐字引用了「目标数量（盒）」，两边必须一起变。
+      record(
+        '耗尽的目标数量带单位',
+        consumeText.includes('（盒）'),
+        '演示脚本场景 6 引用了「目标数量（盒）」',
+      )
       await shot('07-consume-dialog')
       await clickText('取消')
       await sleep(500)
@@ -331,6 +361,13 @@ async function main() {
       const deleteText = await pageText()
       record('删除确认框有专属文案', deleteText.includes('删除食材'), '「删除食材」')
       record('删除框展示条目名称与单位', deleteText.includes(ITEM_NAME) && deleteText.includes('盒'))
+      // 后端是**软归档**：文案若说「从列表移除」，开了「显示已删除」的用户会发现它还在 →
+      // 演示脚本场景 6 逐字引用了这句话，两边必须一起变。这里把它钉住。
+      record(
+        '删除确认文案与「显示已删除」自洽（不是「从列表移除」）',
+        deleteText.includes('将从列表隐藏') && deleteText.includes('历史流水保留'),
+        '演示脚本场景 6 逐字引用了这句话',
+      )
       await shot('08-delete-dialog')
       await clickText('取消')
       await sleep(500)
@@ -343,7 +380,14 @@ async function main() {
   console.log('场景 7 · 临期管理')
   await goto('/expiry')
   const expiryText = await pageText()
-  record('临期页显示过期/临期统计', /已过期\s*\d+\s*项/.test(expiryText) || expiryText.includes('已过期'))
+  // 同样逐字校验两个数字 —— 演示脚本场景 7 写死了「已过期 1 项 · 临期 3 项」，
+  // 数字对不上时录出来的视频会跟脚本打架（详见首页统计那条断言的说明）。
+  record('临期页显示过期/临期统计（演示数据 1 过期 3 临期）',
+    /已过期\s*1\s*项/.test(expiryText) && /临期\s*3\s*项/.test(expiryText),
+    /已过期\s*1\s*项/.test(expiryText) && /临期\s*3\s*项/.test(expiryText)
+      ? '已过期 1 项 · 临期 3 项'
+      : `实际：${(expiryText.match(/已过期\s*\d+\s*项\s*·\s*临期\s*\d+\s*项/) || ['（没读到摘要）'])[0]}` +
+        ' —— 录制前先 `bash scripts/dev.sh seed` 重灌（临期样例只有 3 天窗口）。')
   record('临期页出现剩余天数与状态', expiryText.includes('到期'))
   await shot('09-expiry')
 
@@ -360,10 +404,14 @@ async function main() {
     await sleep(2500)
     const degraded = await pageText()
     record(
-      'AI 不可用时诚实降级（中文提示，非原始英文）',
-      degraded.includes('AI 服务暂时不可用') &&
+      'AI 未配置时诚实降级（中文提示，非原始英文）',
+      degraded.includes('尚未配置 AI 模型服务') &&
         !/not configured|Internal Server Error|AI provider is/i.test(degraded),
-      degraded.includes('AI 服务暂时不可用') ? '提示「AI 服务暂时不可用」' : degraded.slice(0, 60),
+      degraded.includes('尚未配置 AI 模型服务')
+        ? '提示「本实例尚未配置 AI 模型服务…」'
+        : '没找到未配置降级提示 —— 多半是 AI **实际调用成功了**（环境里配了可用的模型）。' +
+          '场景 8 要拍的是未配置降级画面，录制环境需让 AI 调用失败：见演示脚本「录制前准备」。' +
+          `当前页面文本：${degraded.slice(0, 60)}`,
     )
     record('降级仍给出「重试识别」「改用手动录入」出路', degraded.includes('重试') || degraded.includes('手动'))
   }
@@ -447,31 +495,30 @@ async function main() {
   await shot('15-logged-out')
 
   // ── 清理：删掉自己创建的采购项与食材 ──────────────────────────────────
-  // ⚠️ 两个删除语义都不一样，**都留痕**：
-  //   - 库存 DELETE 是**软归档**（archived_at）→ 默认列表看不见，但「显示已删除」能翻出来；
-  //   - 采购 DELETE 是**软删除**（status='cancelled'），而且**已取消再删是 no-op**
-  //     → 一旦取消就**再也删不掉**，而采购列表默认显示全部 → 会留在演示画面上。
-  // 所以这里额外打印清理 SQL，让录制前能彻底还原演示账号。
+  //   - 采购 DELETE 先软删除为 status='cancelled'，再用 ?hard=true 永久删除（BUG-007 已闭环）；
+  //   - 库存 DELETE 仍是软归档（archived_at）→ 默认列表看不见，但「显示已删除」能翻出来。
   const cleanup = async () => {
     const shops = await apiGet('/shopping-items?page=1&page_size=100', token)
     for (const it of shops.items || []) {
       if (it.display_name === SHOPPING_NAME) {
-        await api('DELETE', '/shopping-items/' + it.id, token)
+        if (it.status !== 'cancelled') {
+          await api('DELETE', '/shopping-items/' + encodeURIComponent(it.id), token)
+        }
+        await api('DELETE', '/shopping-items/' + encodeURIComponent(it.id) + '?hard=true', token)
       }
     }
     const inv = await apiGet('/inventory?page=1&page_size=100', token)
     for (const it of inv.items || []) {
       if (it.display_name === ITEM_NAME) {
-        await api('DELETE', '/inventory/' + it.id, token)
+        await api('DELETE', '/inventory/' + encodeURIComponent(it.id), token)
       }
     }
   }
   await cleanup()
-  console.log('\n已清理本次抓帧创建的食材与采购项（库存→软归档、采购→已取消，均留痕）')
+  console.log('\n已清理本次抓帧创建的采购项（硬删除）与食材（软归档）')
   console.log(
-    '若要彻底还原演示账号（采购行删不掉、归档食材会被「显示已删除」翻出来），执行：\n' +
+    '若要彻底清掉演示账号下被软归档的历史食材（「显示已删除」中不再出现），可执行：\n' +
       "  docker exec pantrypilot-db psql -U pantry -d pantrypilot -c \"\n" +
-      "    DELETE FROM shopping_items WHERE display_name = '演示抓帧采购';\n" +
       "    DELETE FROM inventory_transactions WHERE inventory_item_id IN (\n" +
       "      SELECT id FROM inventory_items WHERE display_name = '演示抓帧食材');\n" +
       "    DELETE FROM inventory_items WHERE display_name = '演示抓帧食材';\"",

@@ -185,8 +185,9 @@ function buildMealPlan(userText) {
       steps: ['清洗', '爆炒'],
     })
   }
-  // 「#违禁」指令：让模型**故意**返回含用户过敏原的菜，
-  // 用于检验服务端到底有没有做「禁忌冲突 → 拒绝」的业务校验。
+  // 「#违禁」指令：让模型返回用料名**精确等于**过敏原的菜品，验证服务端 BUG-004 精确硬拦截；
+  // 「#衍生过敏」指令：返回含过敏原关键词的衍生名（「花生拌黄瓜」「花生酱」），
+  // 用于验证服务端精确匹配放行后、前端子串扫描（第二道防线）仍能拦在确认扣减前。
   const allergens = parseAllergens(userText)
   if ((userText ?? '').includes('#违禁') && allergens.length > 0) {
     recipes.push({
@@ -194,6 +195,14 @@ function buildMealPlan(userText) {
       servings: 2,
       estimated_minutes: 10,
       ingredients: [{ name: allergens[0], quantity: '1', unit: '克', optional: false }],
+      steps: ['处理食材', '拌匀'],
+    })
+  } else if ((userText ?? '').includes('#衍生过敏') && allergens.length > 0) {
+    recipes.push({
+      name: allergens[0] + '拌黄瓜',
+      servings: 2,
+      estimated_minutes: 10,
+      ingredients: [{ name: allergens[0] + '酱', quantity: '1', unit: '勺', optional: false }],
       steps: ['处理食材', '拌匀'],
     })
   }

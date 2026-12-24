@@ -10,9 +10,17 @@ from app.ai.errors_map import (
     from_http_status,
     looks_like_format_unsupported,
     plan_upstream_error,
+    vendor_error_type,
 )
 from app.ai.parser import extract_json_payload, parse_json, parse_typed, validation_feedback
-from app.core.errors import AIOutputInvalidError, AIProviderError, AITimeoutError, RateLimitedError
+from app.core.errors import (
+    AIAuthError,
+    AIOutputInvalidError,
+    AIProviderError,
+    AIQuotaExceededError,
+    AITimeoutError,
+    RateLimitedError,
+)
 
 
 def test_status_429_is_rate_limited() -> None:
@@ -23,9 +31,37 @@ def test_status_429_is_rate_limited() -> None:
 
 
 def test_quota_exhausted_is_not_retryable() -> None:
+    # 额度耗尽现在有**专属错误码**（BUG-013）：前端据此提示「充值 / 换服务商」，
+    # 而不是笼统的「请求过于频繁，请稍后再试」—— 余额问题重试没有用。
     plan = from_http_status(429, code="insufficient_quota", body="billing exhausted")
-    assert isinstance(plan.error, RateLimitedError)
+    assert isinstance(plan.error, AIQuotaExceededError)
     assert not plan.retryable
+
+
+def test_balance_exhausted_maps_to_quota_error() -> None:
+    """厂商回 402 + insufficient_balance（实测 MiniMax）→ 额度不足，不是「服务不可用」。"""
+    plan = from_http_status(
+        402,
+        code="insufficient_balance_error",
+        body="insufficient balance (1008)",
+    )
+    assert isinstance(plan.error, AIQuotaExceededError)
+    assert not plan.retryable
+
+
+def test_invalid_api_key_maps_to_auth_error() -> None:
+    """key 失效 → 专属错误码；**不能是 401**（那会让前端跳登录页）。"""
+    plan = from_http_status(401, code="invalid_api_key")
+    assert isinstance(plan.error, AIAuthError)
+    assert plan.error.status_code == 502
+    assert not plan.retryable
+
+
+def test_vendor_error_type_reads_structured_field() -> None:
+    body = '{"type":"error","error":{"type":"insufficient_balance_error","message":"x"}}'
+    assert vendor_error_type(body) == "insufficient_balance_error"
+    assert vendor_error_type("not json") == ""
+    assert vendor_error_type('{"error":{"code":"invalid_api_key"}}') == "invalid_api_key"
 
 
 def test_timeout_mapping() -> None:

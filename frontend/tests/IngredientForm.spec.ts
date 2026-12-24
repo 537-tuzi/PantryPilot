@@ -111,6 +111,30 @@ it('创建合法提交', async () => {
   expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ display_name: '牛奶', quantity: '1.000', unit: '盒' }))
 })
 
+it('创建接受后端允许的长名称（91 字）—— 前端不再自己加严到 80', async () => {
+  // 回归（2026-12-19 实测）：前端曾把名称限成 80 字，而后端
+  // `InventoryCreatePayload.display_name` 允许 **200** 字（DB 列是 Text）→
+  // 用户填 91 字被前端误拒「名称需 1~80 字」，而服务端**实测接受**（HTTP 201）。
+  // 同一个名称在「编辑」表单里却能填（限 200）→ 应用自己前后不一致。
+  vi.mocked(api.create).mockResolvedValue(item())
+  const { vm } = await mountForm('ingredient-form')
+  const longName = '长'.repeat(91)
+  vm.form.display_name = longName
+  vm.form.quantity = '1.000'
+  vm.form.unit = '盒'
+  await vm.onSubmit()
+  expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ display_name: longName }))
+})
+
+it('创建仍然拒绝超过后端上限的名称（201 字）', async () => {
+  const { vm } = await mountForm('ingredient-form')
+  vm.form.display_name = '长'.repeat(201)
+  vm.form.quantity = '1.000'
+  vm.form.unit = '盒'
+  await vm.onSubmit()
+  expect(api.create).not.toHaveBeenCalled()
+})
+
 it('编辑仅发送变更字段且带 expected_version 与 reason', async () => {
   vi.mocked(api.get).mockResolvedValue(item())
   vi.mocked(api.update).mockResolvedValue(item({ quantity: '0.500', version: 2 }))
@@ -259,6 +283,76 @@ it('同组件复用：edit(i1)->edit(i2)->new 正确重载/重置并拦截脏离
   resolveSlow(item({ id: ID_3, display_name: '迟到草莓' }))
   await flushPromises()
   expect(vm.form.display_name).toBe('')
+  w.unmount()
+})
+
+it('409 冲突后再点保存：只发用户真正改过的字段，不把别人的修改静默改回去', async () => {
+  // 回归（对抗式审查 P1）：
+  // 1) 服务端 qty=1.000 / version=5，用户打开编辑页；
+  // 2) 另一端把 qty 改成 2.000（version=6）；用户只改了名称；
+  // 3) 用户点保存 → 409 → 前端 refetch 到 version=6；
+  // 4) 用户**没有**点「采用服务端最新值」，直接再点一次保存。
+  //
+  // 旧实现把「diff 基准」和「乐观锁版本号」共用同一个 snapshot，409 时把 snapshot
+  // 覆盖成服务端最新值 → 第二次提交把**用户没碰过的 qty** 当成改动发回去，
+  // 还带上方向错误的 reason（consume）→ 别人的 +1.000 被静默抹掉，流水多一条假扣减。
+  vi.mocked(api.get)
+    .mockResolvedValueOnce(item({ display_name: '牛奶', quantity: '1.000', version: 5 }))
+    .mockResolvedValueOnce(item({ display_name: '牛奶', quantity: '2.000', version: 6 }))
+  vi.mocked(api.update)
+    .mockRejectedValueOnce({ code: 'STATE_CONFLICT', message: 'conflict', requestId: 'r409', status: 409 })
+    .mockResolvedValueOnce(item({ display_name: '羊奶', quantity: '2.000', version: 7 }))
+
+  const { w, vm } = await mountForm('ingredient-edit', { id: ID_1 })
+  vm.form.display_name = '羊奶' // 用户只改名称，没碰数量
+  await flushPromises()
+  await vm.onSubmit()
+  await flushPromises()
+  expect(w.text()).toContain('该食材已被其他操作修改')
+
+  // 用户没点「采用服务端最新值」，直接再点一次保存
+  await vm.onSubmit()
+  await flushPromises()
+
+  expect(api.update).toHaveBeenCalledTimes(2)
+  const second = vi.mocked(api.update).mock.calls[1][1]
+  // 版本号用服务端当前的 6（乐观锁）
+  expect(second.expected_version).toBe(6)
+  // 名称是用户改的 → 要发
+  expect(second.display_name).toBe('羊奶')
+  // 数量用户没碰过 → **不能发**（发了就是把别人的 +1.000 改回去）
+  expect(second.quantity).toBeUndefined()
+  // 只改元数据 → reason=adjust（不是 consume）
+  expect(second.reason).toBe('adjust')
+  w.unmount()
+})
+
+it('409 冲突后 reason 的方向相对服务端当前值算（否则后端会以方向不符 400 拒绝）', async () => {
+  // 场景：服务端 qty 从 1.000 被人改成 **0.500**（version=6），用户把自己的表单填成 0.800。
+  // 相对**用户看到的原值**（1.000）算是减少 → reason='consume'；
+  // 但后端是拿**当前值**（0.500）算实际增量的：0.500→0.800 是**增加** → 'add'。
+  // 方向算错，后端会以 reason 方向不符直接 400（`app/domain/inventory.py::reason_direction_error`）。
+  vi.mocked(api.get)
+    .mockResolvedValueOnce(item({ display_name: '牛奶', quantity: '1.000', version: 5 }))
+    .mockResolvedValueOnce(item({ display_name: '牛奶', quantity: '0.500', version: 6 }))
+  vi.mocked(api.update)
+    .mockRejectedValueOnce({ code: 'STATE_CONFLICT', message: 'conflict', requestId: 'r409', status: 409 })
+    .mockResolvedValueOnce(item({ display_name: '牛奶', quantity: '0.800', version: 7 }))
+
+  const { w, vm } = await mountForm('ingredient-edit', { id: ID_1 })
+  vm.form.quantity = '0.800'
+  await flushPromises()
+  await vm.onSubmit()
+  await flushPromises()
+  await vm.onSubmit()
+  await flushPromises()
+
+  expect(api.update).toHaveBeenCalledTimes(2)
+  const second = vi.mocked(api.update).mock.calls[1][1]
+  expect(second.quantity).toBe('0.800')
+  expect(second.expected_version).toBe(6)
+  // 相对服务端当前的 0.500 是**增加** → reason 必须是 add
+  expect(second.reason).toBe('add')
   w.unmount()
 })
 

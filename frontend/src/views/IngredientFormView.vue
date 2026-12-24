@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 
 import type { NormalizedError } from '@/api/client'
 import * as inventoryApi from '@/api/inventory'
+import { MAX_ITEM_NAME } from '@/constants/limits'
 import { UNIT_PRESETS } from '@/constants/units'
 import DecimalInput from '@/components/DecimalInput.vue'
 import FourState from '@/components/FourState.vue'
@@ -53,6 +54,22 @@ const form = reactive({
   storage_location: '',
 })
 const snapshot = ref<InventoryItem | null>(null)
+/**
+ * 要提交的乐观锁版本号。
+ *
+ * 与 `snapshot` **分开**：snapshot 是「用户打开页面时看到的状态」（按值 diff 的基准），
+ * 而版本号是「服务端当前认的版本」。409 之后服务端已经变了 —— 如果把 snapshot 一起换成
+ * 服务端最新值，用户**没碰过的字段**就会变成「用户改过的」，于是第二次保存会把别人的修改
+ * 静默改回去，还写一条方向错误的流水（用户根本没有扣减意图）。
+ */
+const expectedVersion = ref(0)
+/**
+ * 409 之后拿到的服务端最新状态（未发生冲突时为 null）。
+ *
+ * 只用于**算 reason 的方向**：方向必须相对「服务端当前值」，
+ * 因为后端是拿当前值算出实际增量来校验 reason 的。
+ */
+const serverLatest = ref<InventoryItem | null>(null)
 const loading = ref(false)
 const submitting = ref(false)
 const confirmingDate = ref(false)
@@ -131,6 +148,8 @@ async function loadItem(): Promise<void> {
   conflictServerItem.value = null
   validationError.value = ''
   snapshot.value = null
+  expectedVersion.value = 0
+  serverLatest.value = null
 
   if (!isEdit.value || !id.value) {
     loading.value = false
@@ -152,6 +171,8 @@ async function loadItem(): Promise<void> {
       return
     }
     snapshot.value = it
+    expectedVersion.value = it.version
+    serverLatest.value = null
     await syncFormFromItem(it, mySeq)
   } catch (e) {
     if (unmounted || mySeq !== loadSeq) {
@@ -236,7 +257,11 @@ async function applyServerLatest(): Promise<void> {
   if (!latest) {
     return
   }
+  // 采纳服务端最新值 = 用它**同时**替换表单与 diff 基准（此时表单与基准重新一致），
+  // 版本号也用服务端的；服务端最新值不再是「外部基准」，方向相对 snapshot 算即可。
   snapshot.value = latest
+  expectedVersion.value = latest.version
+  serverLatest.value = null
   conflict.value = ''
   conflictServerItem.value = null
   validationError.value = ''
@@ -246,20 +271,27 @@ async function applyServerLatest(): Promise<void> {
 /** 编辑按值 diff：仅发送变更字段，省略未改键（避免 phantom version+流水）。 */
 function buildDiff(): InventoryUpdateRequest {
   const s = snapshot.value as InventoryItem
-  const body: InventoryUpdateRequest = { expected_version: s.version }
+  // 版本号用**最新**的（409 后服务端已经变了），diff 基准用**用户打开页面时**的 snapshot。
+  const body: InventoryUpdateRequest = { expected_version: expectedVersion.value }
   const name = form.display_name.trim()
   if (name !== s.display_name) {
     body.display_name = name
   }
   const qty = form.quantity.trim()
-  const cmp = compareDecimal(qty, s.quantity)
-  if (Number.isNaN(cmp)) {
-    // 服务端返回的数量格式异常 → 比较不出增减方向。
-    // **绝不猜一个 reason**：猜错方向会写一条方向相反的流水（规范：reason 方向必须正确）。
-    // onSubmit 会先挡住并给出提示，这里只是兜底。
-  } else if (cmp !== 0) {
-    body.quantity = qty
-    body.reason = cmp > 0 ? 'add' : 'consume'
+  // 「用户改没改」相对**他看到的原值**（s）；「方向」相对**服务端当前值** ——
+  // 后端是拿当前值算出实际增量来校验 reason 的，方向必须跟它一致。
+  const qtyChanged = qty !== s.quantity
+  if (qtyChanged) {
+    const directionBase = serverLatest.value?.quantity ?? s.quantity
+    const cmp = compareDecimal(qty, directionBase)
+    if (Number.isNaN(cmp)) {
+      // 服务端给的数量不是合法 Decimal → 比较不出增减方向。
+      // **绝不猜一个 reason**：猜错方向会写一条方向相反的流水（规范：reason 方向必须正确）。
+      // onSubmit 会先挡住并给出提示，这里只是兜底。
+    } else {
+      body.quantity = qty
+      body.reason = cmp > 0 ? 'add' : 'consume'
+    }
   }
   const purchaseDate = form.purchase_date.trim() || null
   if (purchaseDate !== s.purchase_date) {
@@ -278,7 +310,10 @@ function buildDiff(): InventoryUpdateRequest {
     body.purchase_date !== undefined ||
     body.expiry_date !== undefined ||
     body.storage_location !== undefined
-  if (cmp === 0 && metadataChanged) {
+  // 只改了元数据（没动数量）→ reason=adjust。
+  // 注意这里判的是「**有没有发数量**」，而不是「数量差值是否为 0」——
+  // 409 之后服务端自己也可能改过数量，那种情况下方向由上面的 directionBase 决定。
+  if (body.quantity === undefined && metadataChanged) {
     body.reason = 'adjust'
   }
   return body
@@ -294,7 +329,8 @@ async function onSubmit(event?: Event): Promise<void> {
   }
   validationError.value = ''
   const name = form.display_name.trim()
-  const nameMax = isEdit.value ? 200 : 80
+  // 后端 display_name 允许 200（创建与更新都是），前端不再自己加严
+  const nameMax = MAX_ITEM_NAME
   if (name.length < 1 || name.length > nameMax) {
     validationError.value = `名称需 1~${nameMax} 字`
     return
@@ -313,8 +349,10 @@ async function onSubmit(event?: Event): Promise<void> {
     validationError.value = '请输入有效的数量（最多 3 位小数）'
     return
   }
-  if (isEdit.value && snapshot.value && !isValidDecimal(snapshot.value.quantity.trim(), 3, 9)) {
-    // 服务端给的数量不是合法 Decimal → 没法比较增减方向，也就没法给出方向正确的 reason。
+  // 方向比较的基准（没冲突时是 snapshot，409 之后是服务端最新值）——
+  // 它不是合法 Decimal 就没法比较增减方向，也就没法给出方向正确的 reason。
+  const directionBase = serverLatest.value?.quantity ?? snapshot.value?.quantity ?? ''
+  if (isEdit.value && !isValidDecimal(directionBase.trim(), 3, 9)) {
     // 明确告知并让用户刷新，不要拿一个猜出来的方向去提交。
     validationError.value = '服务端返回的数量格式异常，请刷新页面后重试'
     return
@@ -403,7 +441,12 @@ async function onSubmit(event?: Event): Promise<void> {
         if (unmounted || loadSeqAtStart !== loadSeq || mySubmitSeq !== submitSeq) {
           return
         }
-        snapshot.value = fresh
+        // ⚠️ 这里**不能**覆盖 snapshot：它是「按值 diff 的基准」（用户打开页面时的状态）。
+        // 覆盖成 fresh 之后，用户**没碰过**的字段会被当成「用户改过的」一起发回去 ——
+        // 于是第二次保存把别人的修改静默改回去，还写一条方向错误的流水。
+        // 只更新版本号（乐观锁要用服务端当前版本）与服务端最新值（算 reason 方向用）。
+        expectedVersion.value = fresh.version
+        serverLatest.value = fresh
         conflictServerItem.value = fresh
         conflict.value = '该食材已被其他操作修改，请核对最新值后重试'
       } catch (e2) {
@@ -459,7 +502,7 @@ defineExpose({ form, onSubmit, dirty, validationError, loadItem, conflict, apply
       </template>
       <el-form label-position="top" novalidate class="ingredient-form" @submit.prevent="onSubmit">
         <el-form-item label="名称" required>
-          <el-input v-model="form.display_name" :maxlength="isEdit ? 200 : 80" show-word-limit />
+          <el-input v-model="form.display_name" :maxlength="MAX_ITEM_NAME" show-word-limit />
         </el-form-item>
         <el-form-item label="数量" required>
           <DecimalInput v-model="form.quantity" />
