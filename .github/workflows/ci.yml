@@ -37,6 +37,8 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v4
+      - name: 校验 docker-compose 配置（防部署语法漂移）
+        run: docker compose -f deploy/docker-compose.yml config -q
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
