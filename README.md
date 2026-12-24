@@ -54,7 +54,7 @@
 
 - **事务安全与并发控制**：库存变更统一在 `app/services/` 单事务边界提交，强制要求 `expected_version` 乐观锁（`409 STATE_CONFLICT` 后前端展示字段级差异并支持一键采用服务端最新值）；计划确认扣减强制 `Idempotency-Key` + `meal_plan_confirmations` 快照重放 + 按 `inventory_item_id` 升序 `SELECT ... FOR UPDATE` 防死锁。
 - **高精度与统一时区**：全链路数量采用 `NUMERIC(12,3)` / 预算 `NUMERIC(10,2)` 字符串传输，前端以千分位整数（`milliunits`）/ 整数分运算，杜绝 `parseFloat` 精度往返；遵循 [ADR-0001](docs/adr/0001-app-timezone.md)，以可配置的 `APP_TIMEZONE` / `VITE_APP_TIMEZONE`（默认 `Asia/Shanghai`）按纯日历日在读取期推导临期状态，不落库陈旧状态。
-- **双层过敏原与忌口护栏**：后端 `AIService` 在落库膳食计划前执行 NFKC 精确匹配硬拦截（命中返回 `400 VALIDATION_ERROR` 与 `details.conflicts`）；前端详情页追加子串二次扫描兜底与「已逐项核对成分」强制确认勾选。
+- **三道过敏原与忌口防线**：后端 `AIService` 在规划落库与录入建草稿两个路径上都执行 NFKC 精确匹配硬拦截（命中返回 `400 VALIDATION_ERROR` 与 `details.conflicts`）；前端详情页追加子串二次扫描兜底与「已逐项核对成分」强制勾选确认。
 - **规划会话持久化与跨标签防护**：`usePlannerSessionStore` 按当前登录账号（基于 JWT `sub` / `user.id`）在 `sessionStorage` 中隔离持久化规划表单草稿与最近 10 条膳食计划，支持侧边栏切换与刷新恢复，在途请求通过 `sessionEpoch` 隔离防串号，登出 / 401 / 换号自动清理。
 
 ---
@@ -87,8 +87,8 @@ flowchart TB
 | **前端框架** | Vue `^3.5.0`、TypeScript `~5.6.0`（`strict`）、Vite `^5.4.0`（Node `20`） | 仅 `<script setup lang="ts">`，请求集中封装在 `frontend/src/api/` |
 | **前端状态与组件** | Pinia `^2.2.0`、Vue Router `^4.4.0`、Element Plus `^2.10.0`、Axios `^1.7.0` | 显式按需注册 25 个 Element Plus 插件（含 4 个服务类），全页面统一四态（加载/空/错/401） |
 | **后端框架** | Python `>=3.11`（`python:3.11-slim`）、FastAPI `>=0.115,<1.0`、Uvicorn、Pydantic v2 | `AppError` 统一错误信封 `{code, message, request_id, details?}`，不向客户端回显敏感字段 |
-| **数据存储与安全** | PostgreSQL `16-alpine`、SQLAlchemy `>=2.0`、Alembic `>=1.13`、`psycopg[binary]`、`pyjwt`、`argon2-cffi` | 不使用 SQLite；提供 `pantrypilot_app` 最小权限脚本，限制流水与 AI 审计表仅允许 `SELECT, INSERT` |
-| **AI 接入与适配** | `httpx >=0.27` + 自研 `OpenAICompatibleProvider` | 通过工厂与契约完全隔离，支持真实厂商及零成本本地替身 |
+| **数据存储与安全** | PostgreSQL `16-alpine`、SQLAlchemy `>=2.0`、Alembic `>=1.13`、`psycopg[binary]`、`pyjwt`、`argon2-cffi`、`slowapi` | 不使用 SQLite；登录/注册按 IP 限流（10/5 每分钟，429 `RATE_LIMITED`）；提供 `pantrypilot_app` 最小权限脚本，限制流水与 AI 审计表仅允许 `SELECT, INSERT` |
+| **AI 接入与适配** | `httpx >=0.27` + 自研 `OpenAICompatibleProvider` | 通过工厂与契约完全隔离，支持真实厂商及零成本本地替身；内置熔断器与响应 token 用量采集（回填审计表） |
 | **部署与代理** | Docker Compose v2、Nginx `1.27-alpine` | Nginx 使用 Docker DNS `127.0.0.11` 动态解析后端，`proxy_read_timeout 120s` |
 
 ---
@@ -143,13 +143,14 @@ flowchart TB
 
 ## AI 安全护栏与模型接入
 
-### 五层安全与可控机制
+### 六层安全与可控机制
 
 1. **架构物理隔离**：`backend/app/ai/` 独立于数据库层与路由层，通过 AST 静态测试（`backend/tests/ai/test_layering.py`）禁止其直接导入 `models` / `repositories` / `services`。
-2. **版本化 Prompt 与注入防御**：锁定 `ingredient_draft.v1` 与 `meal_plan.v1`（附 16 位 SHA-256 内容校验和），用户输入包裹在 `<<<USER_DATA>>>` 及每次请求随机生成的 `<data id="...">` 边界内，并对不可见字符、双向控制符执行 NFKC 清洗与上下文长度限制（最多 40 条库存、8000 字符、500 字备注）。
-3. **结构化兼容与严格校验**：优先尝试 `response_format={"type": "json_object"}`，遇到不支持的厂商自动降级为 `prompt_embedded` 模式重解析；严格拒绝 `NaN`/`Infinity`、非法数值及 `expiry_date < purchase_date`（`422 AI_OUTPUT_INVALID`）。
-4. **双层过敏原与忌口拦截**：服务端硬拦截拒绝写入任何包含过敏原/忌口的菜品与用料，前端结果页提供二次子串扫描与强制勾选确认兜底。
-5. **只出草稿与失败开放审计**：`ai_invocations` 仅存储请求 SHA-256 摘要（不存原始隐私文本与密钥）且记录失败不影响主流程；三项模型变量任意缺失即自动退回 502 降级模式。
+2. **版本化 Prompt 与注入防御**：锁定 `ingredient_draft.v1` 与 `meal_plan.v1`（附 16 位 SHA-256 内容校验和），用户输入包裹在 `<<<USER_DATA>>>` 及每次请求随机生成的 `<data id="...">` 边界内，并对不可见字符、双向控制符执行 NFKC 清洗（`context.sanitize_text` 已接入录入文本与规划备注的出站路径）与上下文长度限制（最多 40 条库存、8000 字符、500 字备注）。
+3. **结构化兼容与严格校验**：优先尝试 `response_format={"type": "json_object"}`，遇到不支持的厂商自动降级为 `prompt_embedded` 模式重解析（降档前校验参数仍在请求体内，杜绝冗余重试）；严格拒绝 `NaN`/`Infinity`、非法数值及 `expiry_date < purchase_date`（`422 AI_OUTPUT_INVALID`）。
+4. **三道过敏原与忌口防线**：① 服务端**规划端**硬拦截拒绝生成含过敏原/忌口的菜品与用料（`400` + `details.conflicts`）；② 服务端**录入端**同步拦截（`validate_drafts`，命中不建草稿，附带单位归一与过期提醒）；③ 前端结果页子串二次扫描兜底与「已逐项核对成分」强制勾选确认。
+5. **只出草稿与失败开放审计**：`ai_invocations` 仅存储请求 SHA-256 摘要（不存原始隐私文本与密钥），**真实记录 token 用量**（`input_tokens`/`output_tokens`/`usage_present`）且审计失败不影响主流程；三项模型变量任意缺失即自动退回 502 降级模式。
+6. **上游故障熔断**：同一（端点, 模型）连续 5 次不可用类失败（网络/超时/5xx/429）后熔断打开，后续请求快速失败返回 502（不再白耗等待与 token），30 秒后半开放放行单个探测请求；鉴权/额度类 4xx 不计入熔断。
 
 ### 方式一：接入真实 OpenAI 兼容模型（可选）
 
@@ -473,5 +474,5 @@ dev/<成员名>    个人/组开发分支（如 dev/psh、dev/dyl 等，每日�
 ## 当前交付状态
 
 - **全栈核心闭环与前端页面已全部就绪**：Sprint 1~3 确定性业务（认证与用户隔离、个人偏好、库存 CRUD/乐观锁/审计流水、临期读取推导、首页概览、计划详情/幂等行锁确认扣减、采购清单状态机/导入与永久删除）及 **UI-01 ~ UI-10** 前端界面全部交付，近期已完成 AI 膳食规划表单草稿与最近计划按账号会话持久化及跨标签并发隔离加固。
-- **AI 能力已全链路贯通并支持双重验证**：`backend/app/ai/`、`ai_invocations` 审计表与双层过敏原护栏已合入主干；既可对接真实 OpenAI 兼容模型（已通过实测验证），也可在无密钥环境安全降级或使用 `fake-llm.mjs` 离线跑通全部闭环。
+- **AI 能力已全链路贯通并支持双重验证**：`backend/app/ai/`、`ai_invocations` 审计表（含 token 计量）与三道过敏原防线已合入主干；既可对接真实 OpenAI 兼容模型（已通过实测验证），也可在无密钥环境安全降级或使用 `fake-llm.mjs` 离线跑通全部闭环。
 - **质量验证**：前端 **49 个测试文件 / 504 条 Vitest 用例**与类型/代码风格/构建门禁全绿；后端 **32 个测试文件 / 276 个收集项**（264 passed / 12 skipped）覆盖 API、AI 契约/护栏/分层守卫、幂等并发与表权限基线。详细进度与验收状态以 [10_工程管理台账.xlsx](10_工程管理台账.xlsx) 为准。
