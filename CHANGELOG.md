@@ -271,6 +271,11 @@
   删除已修复的「库存列表 ORDER BY 非全序」条目；`populate_existing()` 缺失条目收窄为
   `MealPlanRepository`（库存仓储已补）。
 
+- **文档口径全仓对齐**（2026-12-24）：`CLAUDE.md` §6 测试计数（后端 276 收集项 / 32 文件、前端 49 文件 504 用例）
+  与 §10 #14/#15 改标已修（库存仓储全序排序与 `populate_existing` 均已上线，剩 `MealPlanRepository` 一处仍开放）；
+  `docs/PPT.md` 与 `docs/项目总结.md` 缺陷口径改为 21/21 全关闭、交付物状态更新（LICENSE 定稿 MIT、Tag `v1.0.0`）；
+  验收报告「当前值」指针更新至 2026-12-24；修复 LICENSE 备忘的失效相对链接。
+
 ### 工程
 - CI 后端 job 因依赖漂移全面失败 → 已钳定并定位（`scripts/` 仍不在 ruff 覆盖范围内，待 C 组）。
 

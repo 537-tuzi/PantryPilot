@@ -44,10 +44,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 安全：密钥（SECRET_KEY/LLM_API_KEY/DATABASE_URL）仅服务端，**不进前端产物/日志/截图/文档**；前端只用 `VITE_` 公开变量；不日志 token/密码；token 不进 URL。
 - 项目末端门禁：Must 完成率 100%、P0 用例 100%、S1/S2 清零、核心闭环端到端、干净环境部署+持久化。**操作视频由 A 组负责**。
 
-## 6. 当前真实进度（2026-12-12 实测校准）
-- 后端：Sprint 1 已实现并合入 main。实测 **24 个路由操作**（23 个在 `/api/v1` 下，含 `GET /inventory/categories`、`POST /ai/ingredient-drafts`、`POST /ai/meal-plans`、`POST /meal-plans/{id}/confirm`；+ 根路径 `GET /health`）、**14 张表**、3 个迁移（单一 head `20261212_0003`）、**236 个测试函数**（31 个测试文件；实测 248 passed / 10 skipped）。
-- 前端：Sprint 1 五页（认证/首页/库存/表单/临期）+ Sprint 2 两页（偏好/采购）已实现并合入 main。`src/api/` 已是按域拆分（auth/users/inventory/dashboard/preferences/shopping），有 `composables/`（useAsyncState/usePagination/useUnsavedGuard/useConfirm/useMediaQuery）、`router/guards.ts`（含开放重定向净化）、`components/` 共享件（PageHeader/StatusTag/QuantityText/DecimalInput/FourState/ConfirmDialog）、`utils/appToday.ts`（Intl + Asia/Shanghai，非浏览器本地）。前端 **46 个测试文件 / 481 条用例**。
-- AI（Sprint 2 后端）**已落地**（PR #45 起）：`backend/app/ai/` 有 `contracts.py`（模型输出契约）、`factory.py`（按 `LLM_*` 配置构造 Provider）、`prompts.py`（版本化 Prompt + 注入分隔区）、`providers/openai_compatible.py`（OpenAI 兼容适配器 + 厂商错误码映射）；有 `POST /ai/ingredient-drafts`、`POST /ai/meal-plans` 两个端点与 `AIService`（只建草稿、不写库存）；`config.py` 的 `llm_*` 四项已真被读取。**真实厂商接入已用智谱免费模型核验通过（R-01，2026-12-11）**；仓库默认不带 Key —— `LLM_API_KEY`/`LLM_MODEL` 为空时 `build_provider()` 返回 None，端点返回 502 `AI_PROVIDER_ERROR`，前端诚实降级。
+## 6. 当前真实进度（2026-12-24 实测校准）
+- 后端：Sprint 1 已实现并合入 main。实测 **24 个路由操作**（23 个在 `/api/v1` 下，含 `GET /inventory/categories`、`POST /ai/ingredient-drafts`、`POST /ai/meal-plans`、`POST /meal-plans/{id}/confirm`；+ 根路径 `GET /health`）、**14 张表**、3 个迁移（单一 head `20261212_0003`）、**276 个收集项**（32 个测试文件 / 253 个测试函数 + 参数化展开；实测 264 passed / 12 skipped）。
+- 前端：Sprint 1 五页（认证/首页/库存/表单/临期）+ Sprint 2 两页（偏好/采购）已实现并合入 main。`src/api/` 已是按域拆分（auth/users/inventory/dashboard/preferences/shopping），有 `composables/`（useAsyncState/usePagination/useUnsavedGuard/useConfirm/useMediaQuery）、`router/guards.ts`（含开放重定向净化）、`components/` 共享件（PageHeader/StatusTag/QuantityText/DecimalInput/FourState/ConfirmDialog）、`utils/appToday.ts`（Intl + Asia/Shanghai，非浏览器本地）。前端 **49 个测试文件 / 504 条用例**。
+- AI（Sprint 2 后端）**已落地**（PR #45 起）：`backend/app/ai/` 有 `contracts.py`（模型输出契约）、`factory.py`（按 `LLM_*` 配置构造 Provider）、`prompts.py`（版本化 Prompt + 注入分隔区）、`providers/openai_compatible.py`（OpenAI 兼容适配器 + 厂商错误码映射）；有 `POST /ai/ingredient-drafts`、`POST /ai/meal-plans` 两个端点与 `AIService`（只建草稿、不写库存）；`config.py` 的 `llm_*` 四项已真被读取。**真实厂商接入已用智谱免费模型核验通过（R-01，2026-12-11）**；仓库默认不带 Key —— `LLM_API_KEY`/`LLM_MODEL` 为空时 `build_provider()` 返回 None，端点返回 502 `AI_NOT_CONFIGURED`（PR #123 起与上游失败分开），前端明确提示「本实例尚未配置 AI 模型服务…」并诚实降级。
   - 想在没有真模型、不花钱的前提下验证**成功路径**：用仓里的 OpenAI 兼容测试替身 `frontend/tests/e2e/fake-llm.mjs`（见 `docs/specs/sprint1-manual-integration-checklist.md` 的「AI 成功路径」一节）—— AT-04/05/06 与 FR-018 的失败分支都已由 `frontend/tests/e2e/ai-core-loop.mjs`（45 条断言）实测通过。
   - ⚠️ ~~服务端仍缺「禁忌冲突 → 拒绝」的业务校验（台账 BUG-004）~~ → **已闭环**：`AIService.create_meal_plan_draft` 在落库前调用 `app/ai/validator.py::validate_meal_plan_allergens`，命中过敏原/忌口即 400 + `details.conflicts`，不建草稿（`tests/api/test_ai.py` 有断言）；前端「我已核对成分」兜底保留为第二道防线。
 - 已知坑（必须遵守）：**el-form 组件的 @submit 修饰符 .prevent 在 fallthrough 时丢失且浏览器原生校验会静默阻止提交** → 所有表单加 `novalidate` + 处理器显式 `event?.preventDefault()`；el-input-number 的 `:step` 会进入原生 step 校验（step 必须与 min 对齐或 0.01/1，否则提交被静默拦截）。jsdom 下 el-form 字段不注册（validate 恒 true）→ 提交门禁用确定性手动守卫。
@@ -264,8 +264,8 @@ npm run test -- tests/format.spec.ts   # 单个测试文件
 11. **JWT 无吊销机制**（无 `token_version`/`jti`/logout/改密），泄露令牌 60 分钟内不可作废；`auth_service` 里也没有改密路径。
 12. **`X-Request-ID` 完全由客户端控制且无字符/长度校验**；4xx 与认证失败**完全不落日志**；日志脱敏正则遗漏 `secret_key=`/`api_key=`/Basic 认证/Cookie。
 13. ~~`MealPlanRepository.list_ingredients()` 与 `RecipeRepository.get()` 的签名里没有 `user_id`~~ → **已修**：`list_ingredients(db, user_id, plan_id, …)` 已带 `user_id`；`RecipeRepository.get` 已改名 `get_visible(db, user_id, recipe_id)` 并带 user_id 限定（公开菜谱 `user_id IS NULL` + 本人菜谱）。
-14. `InventoryRepository` 的列表 ORDER BY 不是全序，同到期日的条目**分页会随无关编辑漂移**，导致条目被静默漏掉或重复。
-15. `SELECT ... FOR UPDATE` **不会刷新已在 identity map 中的实体**（缺 `populate_existing()`），可能读到陈旧的 `quantity`/`version`。
+14. ~~`InventoryRepository` 的列表 ORDER BY 不是全序~~ → **已修**：列表排序补 `id.asc()` 第二排序键构成全序（`inventory_repository.py:124`），同到期日条目分页不再漂移。
+15. ~~`SELECT ... FOR UPDATE` 不刷新 identity map~~ → **库存仓储已修**：`lock_items_for_update` 已补 `populate_existing=True`（`inventory_repository.py:140`）。⚠️ **仍开放**：`MealPlanRepository` 的 `FOR UPDATE` 查询尚未补（README「已知限制」已同步收窄至此）。
 16. ~~Vitest `include` 只覆盖 `tests/`~~ → **已修**：`include` 已扩为 `['tests/**/*.spec.ts', 'src/**/*.spec.ts']`，`src/` 下的 spec 不再被静默忽略（PR #16）。
 17. `backend/tests/conftest.py:37-51` 的 `_unsafe_legacy_db_session()` 是**未被引用的死函数**，会 `create_all`/`drop_all` 业务 schema —— 恰好违反它自己上面三行的注释。可删。
 18. `app/core/errors.py:58-60` 的 `ConflictError` 与 `:53-55` 的 `StateConflictError` 完全等价（都 409/`STATE_CONFLICT`），只有 `auth_service.py` 在用前者。留一个即可。
