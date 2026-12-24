@@ -55,7 +55,7 @@ PantryPilot（食刻管家）· 团队上手：五个 Git 步骤 + 统一容器�
     A 组 = 庞斯豪（psh，GitHub 537-tuzi，兼 PO）+ 丁雨龙（dyl，GitHub ConleyDing）
     B 组（后端）= 邹双声（zss，GitHub Zss661）
     C 组（AI/质量工程）= 吕志远（lzy，GitHub SMoonink-zy）
-  已回填《10_工程管理台账.xlsx》与答辩 PPT 分工页（docs/PPT.md §11）。
+  已回填《10_工程管理台账.xlsx》与答辩 PPT 分工页（docs/答辩PPT大纲.md §11 团队与分工）。
 
 【第 4 步】开发、提交、推送
 --------------------------------------------------------------------------------

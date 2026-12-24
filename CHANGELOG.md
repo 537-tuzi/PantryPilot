@@ -391,3 +391,4 @@ CI 同版本，且测试夹具强制 `TEST_DATABASE_URL` 指向 `pantrypilot_tes
 - **PPT 分工页按提交记录实名化**（2026-12-24）：B/C 组「待定」替换为实人实证——经 GitHub PR 作者（Zss661=dev/zss、SMoonink-zy=dev/lzy、ConleyDing=dev/dyl、537-tuzi=dev/psh）与按目录 commit 分布（frontend=psh+Conley、backend/{services,api,models}=邹双声、backend/app/ai=lzy、alembic=邹双声）双重核验，与 `工程文档/01` §3.1 实名表一致。
 - **台账 RACI 实名回填**（2026-12-24）：`10_工程管理台账.xlsx`「人员与RACI」B1/B2/C1/C2 的「待定」按提交记录证据回填——B1=邹双声（zss）、C1=吕志远（lzy）；B2/C2 如实标注「4 人研发编制下无第二人，职责由 B1/C1 覆盖」（不编造人名）；全簿排查确认无其他人员占位。配套更新：`团队上手步骤.txt` 归属承诺兑现、README 团队行补实名。
 - **《01 项目立项书》docx 版人员实名化**（2026-12-24）：与 md 版（PR #134）口径对齐——分工表与人员确认表 B1=邹双声/C1=吕志远，B2/C2 如实标注 4 人编制下无第二人；团队基线三段由「6 人、B/C 各 2 人」更新为「4 人研发编制 + 2 名答辩汇报」（依据 GitHub 作者映射），标题改「人员分工」。
+- **旧答辩 PPT 草稿归档**（2026-12-24）：`docs/PPT.md`（12 页 6 人口径早期稿）移至 `docs/archive/PPT-旧版草稿-勿用.md` 并加废弃横幅指向 v3 大纲；`工程文档/10` 答辩材料引用同步指向新大纲与已交付 pptx；答辩大纲 P18 短板句更新为「AI 预研 7 模块中 3 个待专项接线」（P2 已接 usage/validate_drafts/sanitize/熔断）。
