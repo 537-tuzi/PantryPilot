@@ -4,7 +4,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.errors import ConflictError, ForbiddenError, UnauthenticatedError
+from app.core.errors import ForbiddenError, StateConflictError, UnauthenticatedError
 from app.core.security import (
     create_access_token,
     hash_password,
@@ -31,7 +31,7 @@ class AuthService:
         duplicate_username = self._users.get_by_username(db, payload.username)
         duplicate_email = self._users.get_by_email(db, payload.email)
         if duplicate_username or duplicate_email:
-            raise ConflictError("Username or email is already registered")
+            raise StateConflictError("Username or email is already registered")
 
         user = User(
             username=payload.username,
@@ -44,7 +44,7 @@ class AuthService:
             db.commit()
         except IntegrityError as exc:
             db.rollback()
-            raise ConflictError("Username or email is already registered") from exc
+            raise StateConflictError("Username or email is already registered") from exc
         db.refresh(user)
         return self._token_response(user)
 

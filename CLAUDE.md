@@ -262,24 +262,24 @@ npm run test -- tests/format.spec.ts   # 单个测试文件
 9. **compose 的 `${POSTGRES_*}` 插值不读根目录 `.env`**：compose 的项目目录是 `deploy/`，它找 `deploy/.env`（不存在）→ 回落默认值。但 `dev.sh` 会 `set -a; . ./.env` 导出到 shell，而 **shell 环境变量在 compose 插值中优先级最高** → 所以 **`dev.sh` 路径生效、直连 `docker compose` 不生效**（`README.md` 的「底层等价命令」正是直连那条）。另外 `bootstrap.sh` 只在 `.env` **不存在**时才从 `.env.example` 复制，老 `.env` 永远补不上 `POSTGRES_*`/`*_PORT`。
 10. ~~登录接口存在用户枚举时序侧信道~~ → **已修**（`auth_service.py:53-55`）：未知邮箱也走一次 Argon2id 校验（`_DUMMY_PASSWORD_HASH`）来对齐耗时。**2026-12-07 实测**：未知邮箱平均 90ms、已注册邮箱 91ms，已无法区分；响应体与状态码也完全一致。注册接口的「邮箱已被占用」明文回显**也已修**（现在统一回 "Username or email is already registered"，前端再映射成「用户名或邮箱已被注册」）。⚠️ **仍成立的一条**：登录/注册**均无限流**（依赖里也没有限流库）。
 11. **JWT 无吊销机制**（无 `token_version`/`jti`/logout/改密），泄露令牌 60 分钟内不可作废；`auth_service` 里也没有改密路径。
-12. **`X-Request-ID` 完全由客户端控制且无字符/长度校验**；4xx 与认证失败**完全不落日志**；日志脱敏正则遗漏 `secret_key=`/`api_key=`/Basic 认证/Cookie。
+12. ~~**`X-Request-ID` 完全由客户端控制且无字符/长度校验**；4xx 与认证失败**完全不落日志**；日志脱敏正则遗漏~~ → **已修（P2 批次）**：`request_id.py` 白名单 `[A-Za-z0-9._-]{1,64}`；`app_error_handler` 统一落 `method path -> status code` 结构化日志；脱敏正则覆盖 `api_key=`/`secret_key=`/`Authorization: Basic`/`Cookie`。
 13. ~~`MealPlanRepository.list_ingredients()` 与 `RecipeRepository.get()` 的签名里没有 `user_id`~~ → **已修**：`list_ingredients(db, user_id, plan_id, …)` 已带 `user_id`；`RecipeRepository.get` 已改名 `get_visible(db, user_id, recipe_id)` 并带 user_id 限定（公开菜谱 `user_id IS NULL` + 本人菜谱）。
 14. ~~`InventoryRepository` 的列表 ORDER BY 不是全序~~ → **已修**：列表排序补 `id.asc()` 第二排序键构成全序（`inventory_repository.py:124`），同到期日条目分页不再漂移。
-15. ~~`SELECT ... FOR UPDATE` 不刷新 identity map~~ → **库存仓储已修**：`lock_items_for_update` 已补 `populate_existing=True`（`inventory_repository.py:140`）。⚠️ **仍开放**：`MealPlanRepository` 的 `FOR UPDATE` 查询尚未补（README「已知限制」已同步收窄至此）。
+15. ~~`SELECT ... FOR UPDATE` 不刷新 identity map~~ → **全部已修**：库存仓储与 `MealPlanRepository`（两处锁查询）均已补 `populate_existing=True`。
 16. ~~Vitest `include` 只覆盖 `tests/`~~ → **已修**：`include` 已扩为 `['tests/**/*.spec.ts', 'src/**/*.spec.ts']`，`src/` 下的 spec 不再被静默忽略（PR #16）。
-17. `backend/tests/conftest.py:37-51` 的 `_unsafe_legacy_db_session()` 是**未被引用的死函数**，会 `create_all`/`drop_all` 业务 schema —— 恰好违反它自己上面三行的注释。可删。
-18. `app/core/errors.py:58-60` 的 `ConflictError` 与 `:53-55` 的 `StateConflictError` 完全等价（都 409/`STATE_CONFLICT`），只有 `auth_service.py` 在用前者。留一个即可。
-19. `app/models/enums.py` 的 4 个枚举**完全没人用**，schemas 各自用 `Literal[...]` 重新声明了一遍 —— 两套事实来源。
+17. ~~`backend/tests/conftest.py` 的 `_unsafe_legacy_db_session()` 死函数~~ → **已删**（P2 批次；同文件未被引用的 `_legacy_client` 保留观察）。
+18. ~~`ConflictError` 与 `StateConflictError` 完全等价~~ → **已删 `ConflictError`**（P2 批次），`auth_service.py` 改用 `StateConflictError`（409/`STATE_CONFLICT` 语义不变）。
+19. ~~`app/models/enums.py` 的 4 个枚举完全没人用~~ → **文件已删**（P2 批次），schemas 的 `Literal[...]` 是唯一事实来源。
 20. ~~`app/domain/`、`tests/unit/`、`tests/ai/` 都是空目录~~ → **已修**：AI 层落地时一并填上了 —— `app/domain/` 现有 `expiry.py` / `inventory.py` / `shopping.py`（真实领域规则，不再只是 `services/` 里的自由函数），`tests/unit/` 与 `tests/ai/` 也各有实测用例。**仍然空的是 `backend/scripts/`**，`backend/UNKNOWN.egg-info/` 仍是残留。**不要因为目录存在就以为有实现 —— 但也别再假设它还是空的。**
 21. `DashboardRepository` 直接调用兄弟仓库的静态方法 `InventoryRepository.status_conditions()`；`MealPlanService` 绕过 `InventoryService` 直接改数量，导致**写流水的规则散落在两处**。新增扣减路径时别再复制第三份。
 22. `GET /api/v1/inventory/expiring` 实际返回**过期 + 临期**（按 `expiry_date <= today+3` 过滤，不是 `>= today`），路由名有误导性。
 23. 已归档的库存即使带 `include_archived=true`，`GET /inventory/{id}` 仍返回 404（只有列表端点认这个参数）。
 24. `tests/api/test_errors.py:16,33` 在**全局 app** 上注册路由且不清理，会泄漏到后续测试。
-25. `scripts/dev.sh` 的 `backend-test` 镜像**永不重建**，改 `requirements-dev.txt` 后测试仍跑在旧依赖上（源码挂载了、依赖没有）。
+25. ~~`backend-test` 镜像永不重建~~ → **已修（P2 批次）**：`dev.sh cmd_test` 在 `run` 前先 `dc_test build --quiet backend-test`（requirements 无变化时命中 Docker 层缓存，秒级）。
 26. 迁移 `20261121_0002` 未用 `op.f()`，`shopping_items` 的数量检查在库里叫 `ck_shopping_items_ck_shopping_items_quantity_positive`（前缀重复）。**功能正常**（实测能拒绝 `quantity=0`）、**autogenerate 也不报漂移**，但迁移里引用该约束必须用这个名字。要修正应在**新增迁移**里改名（`backend/alembic/**` 归 B 组）。
 27. `scripts/install_docker.sh` **覆盖式重写** `/etc/docker/daemon.json`，会清掉公司环境自带的 registry-mirror / insecure-registries。
 28. ~~`frontend/Dockerfile` 用 `npm install` 且 lockfile glob 可选，镜像构建不可重现~~ → **已修**（PR #52）：改为 `COPY frontend/package.json frontend/package-lock.json ./` + `RUN npm ci`，lockfile 不再是可选 glob → 镜像构建可重现，与 CI 一致。
-29. CI 里**从不构建 Docker 镜像**，也不校验 `docker compose config`（只有本地 `check_env.sh` 校验）。
+29. CI 已加 `docker compose config -q` 校验（P2 批次）；仍**不构建 Docker 镜像**（构建耗时长，本地 `check_env.sh` 与部署流程兜底）。
 30. `scripts/` **不在 CI 的 ruff 覆盖范围内**（CI 只跑 `ruff check app tests`，工作目录 `backend/`）—— `scripts/seed.py` 实测有 5 条 lint 报错（1×I001 导入排序 + 4×RUF100 多余 `noqa`），长期无人发现。注意 `noqa: E402` 是有意义的标注（导入必须放在 `_bootstrap_import_path()` 之后），修 RUF100 前先确认 E402 是否真的未启用。
 31. **直连 compose 跑 pytest 时 2 个并发用例会假失败**：根 `.env` 的 `TEST_MAINTENANCE_DATABASE_URL` 写的是 `localhost:5432`，容器内 `localhost` 不是 db 服务 → `connection refused`。**只有 `scripts/dev.sh test` 会把主机名改写成 `db:5432`**。直连 compose 跑并发用例要自己补 `-e TEST_MAINTENANCE_DATABASE_URL=...@db:5432/...`。
 32. `scripts/seed.py` 的幂等清理**范围刻意收窄**到「演示账户 + 本脚本那组（名称, 单位）」，演示账户上手工添加的条目不会被清掉。清理顺序必须**先流水后库存**（`inventory_transactions.inventory_item_id` 是 ON DELETE RESTRICT）。

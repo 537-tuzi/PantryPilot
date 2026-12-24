@@ -453,16 +453,18 @@ dev/<成员名>    个人/组开发分支（如 dev/psh、dev/dyl 等，每日�
   SELECT/INSERT」**没有数据库层强制**，追加式审计目前**只靠应用代码自律**。需补最小权限应用账号。
 - **JWT 无吊销机制**：没有刷新端点、没有服务端登出、没有 `token_version`/`jti`/改密路径 ——
   令牌泄露后 **60 分钟内不可作废**；「登出」仅客户端清 token。
-- **登录/注册无限流**：依赖里也没有限流库，未知邮箱已用假哈希对齐耗时（消除用户枚举时序侧信道），
-  但**没有**速率限制。
-- **`X-Request-ID` 完全由客户端控制**，无字符/长度校验；**4xx 与认证失败不落日志**。
-- **`MealPlanRepository` 的 `FOR UPDATE` 查询未补 `populate_existing(True)`**（库存仓储已补），
-  理论上可能读到陈旧的 `quantity`/`version`。
+- **登录/注册限流已接入**（P2 闭环）：`slowapi` 按 IP 限次（注册 10/分钟、登录 5/分钟），
+  超限返回 429 `RATE_LIMITED`；未知邮箱已用假哈希对齐耗时（消除用户枚举时序侧信道）。
+- **`X-Request-ID` 已加字符白名单校验**（1~64 位 `[A-Za-z0-9._-]`，非法即重新生成）；
+  **4xx/5xx 已统一落结构化日志**（method/path/code + request_id，不落请求体）；
+  日志脱敏已覆盖 `api_key=`/`secret_key=`/`Authorization: Basic`/`Cookie`。
+- **`MealPlanRepository` 的锁查询已补 `populate_existing(True)`**（与库存仓储一致，
+  identity map 不再返回陈旧实体）。
 - **AI 成功路径未在默认配置里验收**：仓库**不带**任何 Key；`LLM_API_KEY` / `LLM_MODEL` 为空时（网页会提示
   「本实例尚未配置 AI 模型服务，请管理员在 `.env` 设置 …」，见 `502 AI_NOT_CONFIGURED`）
   端点返回 502、前端诚实降级。成功路径用仓内的 OpenAI 兼容测试替身
   `frontend/tests/e2e/fake-llm.mjs` 离线验证（不花钱、不外发数据）。
-- **CI 从不构建 Docker 镜像**，也不校验 `docker compose config`；`scripts/` 不在 ruff 覆盖范围内。
+- **CI 校验 `docker compose config`**，`scripts/` 不在 ruff 覆盖范围内（CI 不构建 Docker 镜像）。
 - **数据规模**：临期页前端渲染上限 100 条（超出部分引导到库存页分页查看）——
   首页统计与库存列表 total **口径不同是有意的**（首页卡已带脚注「不含已用完的食材」）。
 

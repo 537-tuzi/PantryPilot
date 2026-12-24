@@ -24,7 +24,9 @@ from app.ai.prompts import (
     meal_plan_messages,
 )
 from app.ai.provider import AIProvider, MealPlanContext
-from app.core.errors import AIOutputInvalidError, AIProviderError, AITimeoutError
+from app.ai.resilience import CircuitBreaker
+from app.ai.usage import TokenUsage
+from app.core.errors import AIOutputInvalidError, AIProviderError, AITimeoutError, AppError
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +86,7 @@ class OpenAICompatibleProvider(AIProvider):
         thinking_type: str = "",
         reasoning_effort: str = "",
         client: httpx.Client | None = None,
+        breaker: CircuitBreaker | None = None,
     ) -> None:
         if not base_url or not model:
             raise AIProviderError("AI provider requires LLM_BASE_URL and LLM_MODEL")
@@ -101,6 +104,10 @@ class OpenAICompatibleProvider(AIProvider):
         # 最近一次调用的结构化输出档位与尝试次数，供审计表记录（不参与业务判断）
         self._structured_mode = "json_object"
         self._attempts = 0
+        # 熔断器按 (端点, 模型) 维度共享（factory 注入）；直接构造时实例独立
+        self._breaker = breaker if breaker is not None else CircuitBreaker()
+        # 最近一次成功调用的 token 用量（网关没返回 usage 时为 None）
+        self._last_usage: TokenUsage | None = None
         self._owns_client = client is None
         self._client = client or httpx.Client(
             base_url=base_url.rstrip("/"),
@@ -127,6 +134,11 @@ class OpenAICompatibleProvider(AIProvider):
     def attempts(self) -> int:
         """最近一次调用实际发出的请求次数（含降档重试）。"""
         return max(self._attempts, 1)
+
+    @property
+    def last_usage(self) -> TokenUsage | None:
+        """最近一次成功调用的 token 用量；网关未返回时为 None。"""
+        return self._last_usage
 
     def parse_ingredient_drafts(self, text: str) -> list[IngredientDraft]:
         """把自然语言解析为待确认的录入草稿，不写数据库。"""
@@ -179,6 +191,25 @@ class OpenAICompatibleProvider(AIProvider):
             self._client.close()
 
     def _chat_json(self, system: str, user: str) -> Any:
+        """带熔断记账的一次 chat completions 调用。
+
+        只有「上游不可用类」失败计入熔断：网络/超时、5xx、429；
+        4xx（鉴权/额度/参数）与 422 输出不合规属业务失败，不打开熔断。
+        """
+        self._breaker.before_call()
+        try:
+            body = self._chat_json_once(system, user)
+        except (AITimeoutError, AIProviderError):
+            self._breaker.on_failure()
+            raise
+        except AppError as exc:
+            status = getattr(exc, "status_code", None) or 0
+            self._breaker.on_failure(counts_toward_breaker=status >= 500 or status == 429)
+            raise
+        self._breaker.on_success()
+        return body
+
+    def _chat_json_once(self, system: str, user: str) -> Any:
         """调用 chat completions 并解析出 JSON 对象。
 
         **降级阶梯**：厂商不支持某个可选参数时会直接 400（错误体里点名那个参数）。
@@ -226,6 +257,7 @@ class OpenAICompatibleProvider(AIProvider):
             body = response.json()
         except ValueError as exc:
             raise AIOutputInvalidError("AI provider returned non-JSON body") from exc
+        self._last_usage = _parse_usage(body)
         try:
             content = body["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError) as exc:
@@ -289,3 +321,17 @@ def _rejected_parameter(response: httpx.Response) -> str | None:
     if any(marker in body for marker in ("not supported", "unsupported")):
         return "response_format"
     return None
+
+
+def _parse_usage(body: dict[str, Any]) -> TokenUsage | None:
+    """从成功响应里提取 token 用量；网关没返回时返回 None（审计记「缺失」而非 0）。"""
+    usage = body.get("usage")
+    if not isinstance(usage, dict):
+        return None
+    try:
+        return TokenUsage(
+            input_tokens=int(usage.get("prompt_tokens") or 0),
+            output_tokens=int(usage.get("completion_tokens") or 0),
+        )
+    except (TypeError, ValueError):
+        return None
