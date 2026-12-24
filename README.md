@@ -7,7 +7,7 @@
 ![Backend](https://img.shields.io/badge/Backend-FastAPI%20%2B%20SQLAlchemy%202%20%2B%20PostgreSQL%2016-009688)
 ![AI](https://img.shields.io/badge/AI-OpenAI--Compatible%20Adapter-6366f1)
 
-基线版本：`1.1.0`（含 `CHANGELOG` `1.2.1` 及后续全闭环演进） ｜ 团队：6 人（A / B / C 三组）
+基线版本：`1.1.0`（含 `CHANGELOG` `1.2.1` 及后续全闭环演进） ｜ 团队：6 人（A / B / C 三组；代码研发 4 人：庞斯豪、丁雨龙、邹双声、吕志远）
 
 ---
 

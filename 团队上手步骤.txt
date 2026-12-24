@@ -51,8 +51,11 @@ PantryPilot（食刻管家）· 团队上手：五个 Git 步骤 + 统一容器�
                          backend/requirements*.txt  frontend/package.json
                          frontend/vite.config.ts  deploy/docker-compose.yml  .env.example
 
-  B1/B2 与 C1/C2 的具体人员由提交记录归属确定：谁先提交 backend/app/domain/ 与
-  backend/app/ai/ 的首个有效提交，谁就在该组。确定后回填《10_工程管理台账.xlsx》。
+  B/C 组人员已按提交记录归属确定（2026-12-24）：
+    A 组 = 庞斯豪（psh，GitHub 537-tuzi，兼 PO）+ 丁雨龙（dyl，GitHub ConleyDing）
+    B 组（后端）= 邹双声（zss，GitHub Zss661）
+    C 组（AI/质量工程）= 吕志远（lzy，GitHub SMoonink-zy）
+  已回填《10_工程管理台账.xlsx》与答辩 PPT 分工页（docs/PPT.md §11）。
 
 【第 4 步】开发、提交、推送
 --------------------------------------------------------------------------------
