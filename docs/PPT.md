@@ -164,10 +164,12 @@ node tests/e2e/core-loop.mjs http://localhost    # 核心闭环 16 步
 
 | 角色 | 人 | 职责 |
 |---|---|---|
-| PO / A1 | psh | 范围与优先级、验收结论、台账、前端实现与走查脚本 |
-| A2 | dyl | 前端实现、会话同步加固、前端重构 |
-| B1 / B2 | 待定（按提交记录归属） | FastAPI、领域服务、数据库、事务、迁移、测试 |
-| C1 / C2 | 待定（按提交记录归属） | Provider 适配、Prompt、Schema、AI 评测、集成测试、部署与开源交付 |
+| PO / A1 | psh（庞斯豪） | 范围与优先级、验收结论、台账、前端实现与走查脚本 |
+| A2 | dyl（丁雨龙） | 前端实现、会话同步加固、前端重构 |
+| B（后端） | zss（邹双声） | FastAPI、领域服务、数据库、事务、Alembic 迁移、后端测试 |
+| C（AI 与基建/质量） | lzy（吕志远） | Provider 适配、Prompt、Schema 与护栏、AI 评测、集成测试、部署与开源交付 |
+
+> 按提交记录归属核实：`git log` + GitHub PR 作者（Zss661=dev/zss、SMoonink-zy=dev/lzy、ConleyDing=dev/dyl、537-tuzi=dev/psh），与 `工程文档/01` §3.1 实名表一致；另 2 名成员负责演示汇报，无代码提交。
 
 > 目录归属唯一负责人 + 契约先行 + 每天同步 main —— 这三条把 6 人并行的冲突压到了可接受（`CLAUDE.md` §10 R-09）。
 
