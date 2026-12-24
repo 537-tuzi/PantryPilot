@@ -404,13 +404,13 @@ async function main() {
     await sleep(2500)
     const degraded = await pageText()
     record(
-      'AI 不可用时诚实降级（中文提示，非原始英文）',
-      degraded.includes('AI 服务暂时不可用') &&
+      'AI 未配置时诚实降级（中文提示，非原始英文）',
+      degraded.includes('尚未配置 AI 模型服务') &&
         !/not configured|Internal Server Error|AI provider is/i.test(degraded),
-      degraded.includes('AI 服务暂时不可用')
-        ? '提示「AI 服务暂时不可用」'
-        : '没找到降级提示 —— 多半是 AI **实际调用成功了**（环境里配了可用的模型）。' +
-          '场景 8 要拍的是降级画面，录制环境需让 AI 调用失败：见演示脚本「录制前准备」。' +
+      degraded.includes('尚未配置 AI 模型服务')
+        ? '提示「本实例尚未配置 AI 模型服务…」'
+        : '没找到未配置降级提示 —— 多半是 AI **实际调用成功了**（环境里配了可用的模型）。' +
+          '场景 8 要拍的是未配置降级画面，录制环境需让 AI 调用失败：见演示脚本「录制前准备」。' +
           `当前页面文本：${degraded.slice(0, 60)}`,
     )
     record('降级仍给出「重试识别」「改用手动录入」出路', degraded.includes('重试') || degraded.includes('手动'))
