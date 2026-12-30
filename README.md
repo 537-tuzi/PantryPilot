@@ -2,7 +2,7 @@
 
 > 面向独居青年与小家庭的 Web 食材管理与智能膳食规划应用。以家庭食材库存为**事实数据**，以 AI 的自然语言理解与膳食方案生成为**辅助能力**，帮助用户追踪库存在库数量、关注临期与过期风险、规划每日餐食并减少重复采购与浪费。
 
-[![CI](https://img.shields.io/badge/CI-GitHub%20Actions-2088FF?logo=githubactions&logoColor=white)](.github/workflows/ci.yml)
+[![CI](https://github.com/537-tuzi/PantryPilot/actions/workflows/ci.yml/badge.svg)](https://github.com/537-tuzi/PantryPilot/actions/workflows/ci.yml)
 ![Frontend](https://img.shields.io/badge/Frontend-Vue%203.5%20%2B%20TS%205.6%20%2B%20Element%20Plus-42b883)
 ![Backend](https://img.shields.io/badge/Backend-FastAPI%20%2B%20SQLAlchemy%202%20%2B%20PostgreSQL%2016-009688)
 ![AI](https://img.shields.io/badge/AI-OpenAI--Compatible%20Adapter-6366f1)
