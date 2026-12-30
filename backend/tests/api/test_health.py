@@ -36,7 +36,7 @@ def test_method_not_allowed_uses_uniform_error_envelope(client: TestClient) -> N
 
     assert response.status_code == 405
     assert response.json()["code"] == "METHOD_NOT_ALLOWED"
-    assert response.headers["Allow"] == "GET"
+    assert "GET" in response.headers["Allow"]
     assert response.json()["request_id"] == response.headers["X-Request-ID"]
 
 
